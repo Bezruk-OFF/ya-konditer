@@ -1,25 +1,56 @@
 {
   "expo": {
-    "name": "_yak_tmp",
-    "slug": "_yak_tmp",
-    "version": "1.0.0",
+    "name": "Я кондитер",
+    "slug": "ya-konditer",
+    "scheme": "yakonditer",
+    "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.bezrukov.yakonditer"
     },
     "android": {
+      "package": "com.bezrukov.yakonditer",
+      "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FDF3E7",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": true,
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-notifications",
+        {
+          "color": "#8B4A2B"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Приложение «Я кондитер» использует галерею, чтобы прикрепить фото изделия к каталогу.",
+          "cameraPermission": "Приложение «Я кондитер» использует камеру, чтобы сфотографировать готовое изделие для каталога."
+        }
+      ],
+      "expo-sharing"
+    ],
+    "experiments": {
+      "typedRoutes": true
     }
   }
 }
