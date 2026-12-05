@@ -41,13 +41,9 @@ yarn-error.*
 /ios
 /android
 
-# EAS
+# EAS и ключи подписи
 credentials/
 *.keystore
 
 # coverage
 coverage/
-
-# временные файлы документации
-docs-*.md
-docs-*.txt

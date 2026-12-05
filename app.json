@@ -7,10 +7,13 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.bezrukov.yakonditer"
+      "bundleIdentifier": "com.bezrukov.yakonditer",
+      "infoPlist": {
+        "CFBundleDisplayName": "Я кондитер"
+      }
     },
     "android": {
       "package": "com.bezrukov.yakonditer",
@@ -35,9 +38,19 @@
       "expo-router",
       "expo-sqlite",
       [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
+          "backgroundColor": "#FDF8F3"
+        }
+      ],
+      [
         "expo-notifications",
         {
-          "color": "#8B4A2B"
+          "color": "#8B4A2B",
+          "defaultChannel": "order-deadlines"
         }
       ],
       [
@@ -47,7 +60,10 @@
           "cameraPermission": "Приложение «Я кондитер» использует камеру, чтобы сфотографировать готовое изделие для каталога."
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "expo-image",
+      "expo-localization",
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true
