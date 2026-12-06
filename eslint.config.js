@@ -13,7 +13,20 @@ module.exports = [
       'android/**',
       'ios/**',
       'coverage/**',
+      // Генерируется drizzle-kit и перезаписывается при каждом `drizzle-kit generate`.
+      'src/data/migrations/**',
     ],
+  },
+  {
+    // Node-скрипты сборки: CommonJS, где `__dirname` — обычный глобал.
+    files: ['scripts/**/*.cjs'],
+    languageOptions: {
+      sourceType: 'commonjs',
+      globals: {
+        __dirname: 'readonly',
+        __filename: 'readonly',
+      },
+    },
   },
   {
     rules: {

@@ -16,17 +16,17 @@
 
 ## Стек
 
-| Слой | Технология |
-|---|---|
-| Платформа | Expo SDK 58, React Native 0.88, React 19 |
-| Язык | TypeScript 6, строгий режим с `noUncheckedIndexedAccess` |
-| Навигация | Expo Router — файловые маршруты в `app/` |
-| База данных | expo-sqlite + Drizzle ORM |
-| Состояние и формы | Zustand, React Hook Form, Zod |
-| Анимации и жесты | Reanimated 4 + Worklets, Gesture Handler |
-| Графики | react-native-gifted-charts (поверх react-native-svg) |
-| Тесты | Jest + jest-expo |
-| Сборка | EAS Build: профиль `preview` даёт `.apk` для Android |
+| Слой              | Технология                                               |
+| ----------------- | -------------------------------------------------------- |
+| Платформа         | Expo SDK 58, React Native 0.88, React 19                 |
+| Язык              | TypeScript 6, строгий режим с `noUncheckedIndexedAccess` |
+| Навигация         | Expo Router — файловые маршруты в `app/`                 |
+| База данных       | expo-sqlite + Drizzle ORM                                |
+| Состояние и формы | Zustand, React Hook Form, Zod                            |
+| Анимации и жесты  | Reanimated 4 + Worklets, Gesture Handler                 |
+| Графики           | react-native-gifted-charts (поверх react-native-svg)     |
+| Тесты             | Jest + jest-expo                                         |
+| Сборка            | EAS Build: профиль `preview` даёт `.apk` для Android     |
 
 ## Быстрый старт
 
@@ -41,37 +41,72 @@ npx expo start
 
 ## Скрипты
 
-| Команда | Что делает |
-|---|---|
-| `npm start` | dev-сервер Expo |
-| `npm run start:clear` | то же со сбросом кэша Metro |
-| `npm run start:tunnel` | туннель, если телефон и ПК в разных сетях |
-| `npm run android` / `npm run web` | запуск на Android или в браузере |
-| `npm run typecheck` | проверка типов без сборки |
-| `npm run lint` | ESLint |
-| `npm test` | юнит-тесты домена и утилит |
-| `npm run test:coverage` | тесты с отчётом покрытия |
-| `npm run check` | typecheck + lint + тесты одной командой |
-| `npm run doctor` | 20 проверок зависимостей и конфигурации Expo |
-| `npm run build:android:preview` | сборка APK в облаке EAS |
+| Команда                           | Что делает                                                |
+| --------------------------------- | --------------------------------------------------------- |
+| `npm start`                       | dev-сервер Expo                                           |
+| `npm run start:clear`             | то же со сбросом кэша Metro                               |
+| `npm run start:tunnel`            | туннель, если телефон и ПК в разных сетях                 |
+| `npm run android` / `npm run web` | запуск на Android или в браузере                          |
+| `npm run typecheck`               | проверка типов без сборки                                 |
+| `npm run lint`                    | ESLint                                                    |
+| `npm test`                        | юнит-тесты домена и утилит                                |
+| `npm run test:coverage`           | тесты с отчётом покрытия                                  |
+| `npm run check`                   | typecheck + lint + тесты одной командой                   |
+| `npm run doctor`                  | 20 проверок зависимостей и конфигурации Expo              |
+| `npm run db:generate`             | миграция по изменениям схемы + пересборка бандла миграций |
+| `npm run build:android:preview`   | сборка APK в облаке EAS                                   |
+
+> После любого изменения [`src/data/schema.ts`](src/data/schema.ts:1) запускайте `npm run db:generate`
+> и коммитьте появившуюся папку `src/data/migrations`. Миграции — единственный способ
+> поменять схему на устройстве пользователя: пересоздание таблиц стирает все заказы.
 
 ## Структура проекта
 
 ```
 app/                    маршруты Expo Router — только композиция экранов
-  _layout.tsx           корневой layout, провайдеры, заставка
+  _layout.tsx           провайдеры (SQLite + база), заставка, стек
   (tabs)/               Сегодня, Календарь, Заказы, Клиенты, Финансы
 src/
   domain/               чистая логика: деньги, статусы, себестоимость, налог
     money.ts            все денежные расчёты в копейках
-  data/                 схема БД, миграции, репозитории (этап 1)
+  data/                 данные: схема, миграции, подключение (этап 1)
+    schema.ts           восемь таблиц Drizzle
+    db.ts               настройки соединения, включая PRAGMA foreign_keys
+    DatabaseProvider.tsx подключение базы к экранам
+    migrations/         SQL-миграции и сгенерированный бандл
   features/             логика разделов (этапы 2–5)
   ui/                   Button, Card, MoneyText, EmptyState, токены темы
-  lib/                  dates.ts, env.ts, уведомления, экспорт
+  lib/                  dates.ts, ids.ts, env.ts, уведомления, экспорт
+scripts/                генератор бандла миграций для Metro
 ```
 
 Правило зависимостей: `app → features → domain/data → lib`. Домен не знает про базу данных
 и React, поэтому вся финансовая логика покрывается тестами без запуска эмулятора.
+
+## База данных
+
+Схема — в [`src/data/schema.ts`](src/data/schema.ts:1): `clients`, `client_addresses`, `products`,
+`orders`, `order_items`, `payments`, `expenses`, `settings`. Пять правил, которые действуют
+во всех таблицах:
+
+1. **Деньги — `integer` в копейках.** Единственное дробное поле — `order_items.qty`:
+   1,5 кг торта — норма, а копейка в себестоимости — уже ошибка.
+2. **Срок — календарная дата `YYYY-MM-DD`**, а моменты времени — ISO-8601 UTC.
+3. **Первичные ключи — UUID**: бэкап и будущая синхронизация не перенумеровывают строки.
+4. **Снимки** (`total_amount`, `unit_cost`, `customer_type`) фиксируют цены на момент заказа.
+5. **Справочники не удаляются**, а получают `archived_at`.
+
+Инициализация при старте — [`src/data/db.ts`](src/data/db.ts:1) и
+[`src/data/DatabaseProvider.tsx`](src/data/DatabaseProvider.tsx:1). Порядок обязателен:
+`PRAGMA foreign_keys = ON` → миграции → первый экран. Без первой строки SQLite
+не проверяет внешние ключи, и удаление клиента оставило бы заказы без владельца.
+
+На **Android и iOS** база работает всегда. На **web** — только в кросс-изолированном
+контексте: браузеру нужен `SharedArrayBuffer`, а его выдают лишь для `http://localhost`
+или HTTPS вместе с заголовками COEP/COOP из [`metro.config.js`](metro.config.js:1).
+Если открыть приложение по адресу вида `http://192.168.x.x:8081`, база не подключится,
+и приложение откроется в режиме предпросмотра вёрстки — без данных.
+Подробности в [`plans/LOCAL-DEV.md`](plans/LOCAL-DEV.md:52).
 
 ## Два решения, которые определяют весь проект
 
@@ -83,18 +118,24 @@ src/
 часового пояса или переходе на летнее время заказ «съедет» на день, и кондитер
 не найдёт его в календаре.
 
-## Статус: этап 0 завершён
+## Статус: этап 0 завершён, этап 1 в работе
 
-Готово:
+**Этап 0 — каркас.** Готово: Expo SDK 58 с Expo Router и таб-баром из пяти разделов,
+денежные расчёты и работа с датами, токены тёплой палитры и UI-кит,
+`eas.json` с профилями `development`, `preview`, `production`.
 
-- каркас Expo SDK 58 с Expo Router и таб-баром из пяти разделов;
-- [`src/domain/money.ts`](src/domain/money.ts:1) — денежные расчёты: разбор сумм
-  в свободной форме («1 250,50 ₽»), распределение скидки по позициям без потери копейки;
-- [`src/lib/dates.ts`](src/lib/dates.ts:1) — работа с дедлайнами, просрочкой
-  и русскими форматами дат;
-- [`src/ui/`](src/ui/theme.ts:1) — токены тёплой палитры и четыре переиспользуемых компонента;
-- 52 юнит-теста, `typecheck`, `lint` и все 20 проверок `expo-doctor` проходят;
-- сборка web подтверждена, `eas.json` с профилями `development`, `preview`, `production`.
+**Этап 1 — данные и домен.** Готово:
 
-Дальше — этап 1: схема базы данных в Drizzle, миграции, статусы заказов
-и расчёт остатка к оплате.
+- [`src/data/schema.ts`](src/data/schema.ts:1) — схема из восьми таблиц с индексами
+  и связями для запросов карточки заказа без N+1;
+- миграция `0000_ordinary_jackpot.sql` и `npm run db:generate` для следующих изменений;
+- [`src/data/db.ts`](src/data/db.ts:1) — настройки соединения, включая `PRAGMA foreign_keys`;
+- [`src/data/DatabaseProvider.tsx`](src/data/DatabaseProvider.tsx:1) — подключение базы
+  к экранам через `useDatabase()`;
+- сборка web подтверждена вместе с нативным модулем SQLite (WebAssembly).
+
+Осталось на этапе 1: конечный автомат статусов заказа, расчёт остатка к оплате,
+налог НПД и чистая прибыль, seed с демо-данными.
+
+Тесты: 150 штук, включая применение миграции к реальному SQLite в памяти —
+проверяется, что внешние ключи действительно запрещают сирот и каскадно удаляют позиции.

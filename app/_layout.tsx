@@ -1,9 +1,12 @@
 import { Stack } from 'expo-router';
+import { SQLiteProvider } from 'expo-sqlite';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { DatabaseProvider, initializeDatabase, isDatabaseSupported } from '@/data/DatabaseProvider';
+import { DATABASE_NAME } from '@/data/db';
 import { palette } from '@/ui/theme';
 
 /**
@@ -15,15 +18,26 @@ SplashScreen.setOptions({ duration: 400, fade: true });
 /**
  * Корневой layout приложения.
  *
- * Здесь только провайдеры и объявление навигационного стека: инициализация
- * базы данных и планировщика уведомлений появится на этапе 1 отдельным хуком,
- * чтобы файл оставался читаемым до конца жизни проекта.
+ * Порядок провайдеров повторяет путь данных:
+ *
+ * 1. `SQLiteProvider` открывает файл базы и вызывает `initializeDatabase` —
+ *    настройки соединения и миграции. Пока они не применились, экраны
+ *    не отрисовываются: показать пустой список заказов раньше времени значит
+ *    напугать кондитера «пропавшими» заказами.
+ * 2. `DatabaseProvider` создаёт экземпляр Drizzle и раздаёт его экранам.
+ * 3. Остальные провайдеры — жесты и безопасные зоны — про интерфейс.
+ *
+ * На web база подключается только при подтверждённой поддержке браузером
+ * (см. `isDatabaseSupported`). Иначе `SQLiteProvider` не монтируется вовсе:
+ * он открывает базу сразу при рендере и упал бы раньше любых проверок,
+ * показывая вместо интерфейса невнятную ошибку миграции. Так web остаётся
+ * режимом предпросмотра вёрстки, а работа с данными — на Android.
  *
  * GestureHandlerRootView обязателен для жестов (свайп по карточке заказа,
  * перетаскивание позиции в составе) и должен оборачивать всё приложение.
  */
 export default function RootLayout() {
-  return (
+  const screens = (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <StatusBar style="dark" />
@@ -37,5 +51,15 @@ export default function RootLayout() {
         </Stack>
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+
+  if (!isDatabaseSupported()) {
+    return screens;
+  }
+
+  return (
+    <SQLiteProvider databaseName={DATABASE_NAME} onInit={initializeDatabase}>
+      <DatabaseProvider>{screens}</DatabaseProvider>
+    </SQLiteProvider>
   );
 }

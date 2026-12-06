@@ -6,3 +6,5 @@ coverage
 android
 ios
 package-lock.json
+# Генерируется drizzle-kit: форматирование перезапишется при следующем generate.
+src/data/migrations

@@ -1,0 +1,198 @@
+/**
+ * Тесты сгенерированных миграций.
+ *
+ * Миграции — единственный способ менять схему на устройстве пользователя:
+ * пересоздание таблиц означает потерю заказов (правило 8 из `plans/PLAN.md`).
+ * Поэтому SQL проверяется как артефакт, а не «на глаз» при ревью:
+ *
+ * - журнал миграций, файлы и бандл `migrations.js` должны ссылаться друг на друга;
+ * - деньги обязаны остаться `integer` и в готовом DDL, а не только в схеме;
+ * - правила `ON DELETE` должны попасть в SQL, иначе внешние ключи бесполезны;
+ * - `PRAGMA foreign_keys` не должен попасть в миграцию: настройка соединения
+ *   применяется при каждом старте, а не один раз при создании таблиц.
+ *
+ * Файлы читаются напрямую: транзитивные импорты `.sql` не нужны,
+ * поэтому тест работает в Node без нативного SQLite.
+ */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import migrationsBundle from '@/data/migrations/bundle.generated';
+
+const MIGRATIONS_DIR = join(__dirname, '..', 'migrations');
+
+/** Все `.sql`-миграции в порядке имени файла. */
+function sqlMigrations(): { file: string; sql: string }[] {
+  return readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+    .map((file) => ({ file, sql: readFileSync(join(MIGRATIONS_DIR, file), 'utf8') }));
+}
+
+const JOURNAL = JSON.parse(readFileSync(join(MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')) as {
+  entries: { idx: number; tag: string }[];
+};
+
+/** Записи журнала, сгенерированного drizzle-kit. */
+const MIGRATION_ENTRIES = JOURNAL.entries;
+
+/** Склеенный SQL всех миграций — DDL итоговой схемы. */
+const DDL = sqlMigrations()
+  .map((migration) => migration.sql)
+  .join('\n');
+
+describe('журнал миграций', () => {
+  it('содержит хотя бы одну применённую миграцию', () => {
+    expect(JOURNAL.entries.length).toBeGreaterThan(0);
+  });
+
+  it('нумерует миграции последовательно с нуля', () => {
+    // Пропуск в нумерации ломает порядок применения на устройстве.
+    expect(JOURNAL.entries.map((entry) => entry.idx)).toEqual(
+      JOURNAL.entries.map((_, index) => index),
+    );
+  });
+
+  it('не содержит повторяющихся меток', () => {
+    const tags = JOURNAL.entries.map((entry) => entry.tag);
+    expect(new Set(tags).size).toBe(tags.length);
+  });
+});
+
+describe('согласованность артефактов', () => {
+  it('каждой записи журнала соответствует файл SQL', () => {
+    const files = new Set(sqlMigrations().map((migration) => migration.file));
+
+    for (const entry of JOURNAL.entries) {
+      expect({ tag: entry.tag, exists: files.has(`${entry.tag}.sql`) }).toEqual({
+        tag: entry.tag,
+        exists: true,
+      });
+    }
+  });
+
+  it('бандл содержит все миграции из каталога', () => {
+    // Бандл собирается скриптом из тех же файлов. Миграция, лежащая рядом,
+    // но не попавшая в бандл, не применится на устройстве и создаст
+    // расхождение схемы с базой.
+    const expectedKeys = MIGRATION_ENTRIES.map((entry) => migrationKeyOf(entry)).sort();
+
+    expect(Object.keys(migrationsBundle.migrations).sort()).toEqual(expectedKeys);
+  });
+
+  /**
+   * Ключ, по которому мигратор Drizzle ищет SQL в бандле.
+   *
+   * Формула скопирована из `drizzle-orm/expo-sqlite/migrator.js`:
+   * `migrations[`m${idx.toString().padStart(4, '0')}`]`.
+   * Именно по этому ключу, а не по `tag`: несовпадение приводит к ошибке
+   * «Missing migration: …» уже на устройстве, при первом запуске.
+   */
+  function migrationKeyOf(entry: { idx: number; tag: string }): string {
+    return `m${entry.idx.toString().padStart(4, '0')}`;
+  }
+
+  it('каждую запись журнала можно найти по ключу, который ищет мигратор', () => {
+    for (const entry of migrationsBundle.journal.entries) {
+      const key = migrationKeyOf(entry);
+
+      expect({ tag: entry.tag, sql: typeof migrationsBundle.migrations[key] }).toEqual({
+        tag: entry.tag,
+        sql: 'string',
+      });
+    }
+  });
+
+  it('SQL в бандле совпадает с файлом миграции', () => {
+    for (const migration of sqlMigrations()) {
+      const tag = migration.file.replace(/\.sql$/, '');
+      const entry = MIGRATION_ENTRIES.find((candidate) => candidate.tag === tag);
+
+      expect({
+        tag,
+        sql: migrationsBundle.migrations[migrationKeyOf(entry ?? { idx: -1, tag })],
+      }).toEqual({
+        tag,
+        sql: migration.sql,
+      });
+    }
+  });
+
+  it('журнал в бандле совпадает с журналом drizzle-kit', () => {
+    expect(migrationsBundle.journal.entries.map((entry) => entry.tag)).toEqual(
+      JOURNAL.entries.map((entry) => entry.tag),
+    );
+  });
+});
+
+describe('DDL первой миграции', () => {
+  const TABLES = [
+    'clients',
+    'client_addresses',
+    'products',
+    'orders',
+    'order_items',
+    'payments',
+    'expenses',
+    'settings',
+  ];
+
+  it.each(TABLES)('создаёт таблицу %s', (table) => {
+    expect(DDL).toContain(`CREATE TABLE \`${table}\``);
+  });
+
+  it('не пересоздаёт таблицы через DROP — данные пользователя не должны удаляться', () => {
+    expect(DDL).not.toMatch(/DROP\s+TABLE/i);
+  });
+
+  it('не пытается выставить PRAGMA: это работа кода инициализации', () => {
+    // PRAGMA привязан к соединению. В миграции он применился бы один раз
+    // и не действовал на последующих запусках приложения.
+    expect(DDL).not.toMatch(/PRAGMA\s+foreign_keys/i);
+  });
+
+  it('денежные колонки объявлены целыми числами', () => {
+    const MONEY_COLUMNS = [
+      'base_price',
+      'delivery_cost',
+      'discount',
+      'items_amount',
+      'total_amount',
+      'cost_snapshot',
+      'unit_price',
+      'unit_cost',
+      'amount',
+    ];
+
+    for (const column of MONEY_COLUMNS) {
+      expect({ column, integer: DDL.includes(`\`${column}\` integer`) }).toEqual({
+        column,
+        integer: true,
+      });
+    }
+  });
+
+  it('дробным остаётся только количество позиции', () => {
+    const realColumns = DDL.split('\n')
+      .filter((line) => line.includes(' real '))
+      .map((line) => line.trim());
+
+    expect(realColumns).toHaveLength(1);
+    expect(realColumns[0]).toContain('`qty` real');
+  });
+
+  it.each([
+    ['client_id', 'clients', 'cascade'],
+    ['order_id', 'orders', 'cascade'],
+    ['product_id', 'products', 'set null'],
+    ['delivery_address_id', 'client_addresses', 'set null'],
+  ])('внешний ключ %s → %s удаляется по правилу %s', (column, foreignTable, action) => {
+    const expected = `FOREIGN KEY (\`${column}\`) REFERENCES \`${foreignTable}\`(\`id\`) ON UPDATE no action ON DELETE ${action}`;
+    expect(DDL).toContain(expected);
+  });
+
+  it('запрещает удаление клиента, у которого есть заказы', () => {
+    expect(DDL).toContain('ON DELETE restrict');
+  });
+});
