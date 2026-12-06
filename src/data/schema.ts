@@ -28,6 +28,18 @@
 import { relations } from 'drizzle-orm';
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
+import { ORDER_STATUSES } from '@/domain/orderStatus';
+import type { OrderStatus } from '@/domain/orderStatus';
+
+/**
+ * Статусы заказа объявлены в домене (`src/domain/orderStatus.ts`) и
+ * переэкспортируются здесь для удобства: у статусов есть поведение — правила
+ * переходов, — поэтому их место рядом с логикой, а не среди перечислений схемы.
+ * Остальные перечисления ниже живут только здесь: у них нет поведения.
+ */
+export { ORDER_STATUSES };
+export type { OrderStatus };
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Перечисления
 //
@@ -38,19 +50,6 @@ import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core
 
 /** Тип клиента. Определяет ставку налога НПД: физлицо — 4 %, юрлицо — 6 %. */
 export const CUSTOMER_TYPES = ['individual', 'legal'] as const;
-
-/**
- * Статусы заказа — конечный автомат, а не свободный список.
- * Допустимые переходы описаны в `src/domain/orderStatus.ts`.
- */
-export const ORDER_STATUSES = [
-  'new',
-  'confirmed',
-  'in_progress',
-  'ready',
-  'delivered',
-  'cancelled',
-] as const;
 
 /** Способ получения заказа. */
 export const FULFILLMENTS = ['pickup', 'delivery'] as const;
@@ -105,7 +104,6 @@ export const SETTINGS_KEYS = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 export type CustomerType = (typeof CUSTOMER_TYPES)[number];
-export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export type Fulfillment = (typeof FULFILLMENTS)[number];
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];

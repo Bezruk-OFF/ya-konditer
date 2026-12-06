@@ -36,6 +36,11 @@ import {
   products,
   settings,
 } from '@/data/schema';
+import {
+  ORDER_STATUSES as DOMAIN_ORDER_STATUSES,
+  ORDER_STATUS_LABELS as DOMAIN_ORDER_STATUS_LABELS,
+  ORDER_STATUS_TRANSITIONS as DOMAIN_ORDER_STATUS_TRANSITIONS,
+} from '@/domain/orderStatus';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Хелперы introspection
@@ -393,6 +398,25 @@ describe('перечисления', () => {
       'delivered',
       'cancelled',
     ]);
+  });
+
+  it('схема и домен используют один список статусов', () => {
+    // Статусы объявлены в домене (у них есть правила переходов) и берутся
+    // схемой. Проверка ловит ситуацию, когда статус добавили в одном месте
+    // и забыли в другом: колонка `orders.status` разошлась бы с автоматом.
+    expect([...ORDER_STATUSES]).toEqual([...DOMAIN_ORDER_STATUSES]);
+  });
+
+  it('для каждого статуса домена есть подпись и правила переходов', () => {
+    // Если в домен добавили статус, но забыли описать переходы,
+    // он окажется «мёртвым»: попасть в него будет нельзя.
+    for (const status of DOMAIN_ORDER_STATUSES) {
+      expect({ status, label: DOMAIN_ORDER_STATUS_LABELS[status] }).toBeDefined();
+      expect({
+        status,
+        transitions: Array.isArray(DOMAIN_ORDER_STATUS_TRANSITIONS[status]?.slice()),
+      }).toEqual({ status, transitions: true });
+    }
   });
 
   it('тип клиента определяет ставку НПД: только физлицо и юрлицо', () => {
