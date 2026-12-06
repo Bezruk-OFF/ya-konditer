@@ -192,21 +192,24 @@ export function checkTransition(
     };
   }
 
+  const remaining = context.remainingKopecks ?? 0;
+  const paid = context.paidKopecks ?? 0;
+
   // Выдача неоплаченного заказа разрешена: кондитер знает свои договорённости
   // с клиентом, и запрет заставил бы его обходить приложение.
-  if (to === 'delivered' && (context.remainingKopecks ?? 0) > 0) {
+  if (to === 'delivered' && remaining > 0) {
     return {
       allowed: true,
-      warning: `Заказ не оплачен полностью: остаток ${formatKopecks(context.remainingKopecks ?? 0)}. Закрыть как выданный?`,
+      warning: `Заказ не оплачен полностью: остаток ${formatKopecks(remaining)}. Закрыть как выданный?`,
     };
   }
 
   // Отмена оплаченного заказа — повод напомнить про возврат денег:
   // иначе в отчёте останутся полученные суммы по отменённому заказу.
-  if (to === 'cancelled' && (context.paidKopecks ?? 0) > 0) {
+  if (to === 'cancelled' && paid > 0) {
     return {
       allowed: true,
-      warning: `По заказу получено ${formatKopecks(context.paidKopecks ?? 0)}. При отмене нужно вернуть деньги клиенту.`,
+      warning: `По заказу получено ${formatKopecks(paid)}. При отмене нужно вернуть деньги клиенту.`,
     };
   }
 
