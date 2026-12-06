@@ -23,6 +23,7 @@ import { Platform } from 'react-native';
 import { applyDatabasePragmas, isDatabaseAvailable } from './db';
 import migrations from './migrations/bundle.generated';
 import * as schema from './schema';
+import { isDatabaseEmpty, seedDemoData } from './seed';
 
 /** Экземпляр Drizzle с типизированной схемой и связями. */
 export function createDatabase(client: SQLiteDatabase) {
@@ -102,7 +103,17 @@ export function useDatabase(): AppDatabase {
 export async function initializeDatabase(client: SQLiteDatabase): Promise<void> {
   try {
     await applyDatabasePragmas(client);
-    await migrate(createDatabase(client), migrations);
+
+    const database = createDatabase(client);
+    await migrate(database, migrations);
+
+    // Демо-данные — только в режиме разработки и только в пустую базу.
+    // Проверка на пустоту важна: иначе каждый перезапуск удалял бы записи,
+    // созданные вручную во время проверки, и разработчик не смог бы понять,
+    // «пропали данные» или «сид перезаписал».
+    if (__DEV__ && isDatabaseEmpty(database)) {
+      seedDemoData(database);
+    }
   } catch (error) {
     const globals = globalThis as { crossOriginIsolated?: boolean };
     const cause = error instanceof Error ? error.cause : undefined;
