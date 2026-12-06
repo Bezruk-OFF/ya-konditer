@@ -23,6 +23,7 @@ import {
   isOrderStatus,
   isTerminalStatus,
   nextStatus,
+  transitionContextFromBalance,
 } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
 
@@ -366,6 +367,50 @@ describe('assertTransitionAllowed', () => {
     expect(() =>
       assertTransitionAllowed('ready', 'delivered', { remainingKopecks: 100 }),
     ).not.toThrow();
+  });
+});
+
+describe('связь с балансом', () => {
+  it('строит контекст перехода из баланса заказа', () => {
+    // Экран передаёт результат расчёта баланса, а не выковыривает поля вручную:
+    // иначе предупреждение и карточка заказа могли бы разойтись в числах.
+    const context = transitionContextFromBalance({ paid: 300_000, due: 700_000 });
+
+    expect(context).toEqual({ paidKopecks: 300_000, remainingKopecks: 700_000 });
+  });
+
+  it('предупреждает о выдаче неоплаченного заказа по данным баланса', () => {
+    const context = transitionContextFromBalance({ paid: 500_000, due: 500_000 });
+    const check = checkTransition('ready', 'delivered', context);
+
+    expect(check.allowed).toBe(true);
+    expect(check.warning).toContain(formatKopecks(500_000));
+  });
+
+  it('не предупреждает, когда баланс закрыт', () => {
+    const context = transitionContextFromBalance({ paid: 1_000_000, due: 0 });
+
+    expect(checkTransition('ready', 'delivered', context)).toEqual({ allowed: true });
+  });
+
+  it('предупреждает об отмене оплаченного заказа по данным баланса', () => {
+    const context = transitionContextFromBalance({ paid: 400_000, due: 600_000 });
+    const check = checkTransition('confirmed', 'cancelled', context);
+
+    expect(check.allowed).toBe(true);
+    expect(check.warning).toContain('вернуть');
+  });
+
+  it('переход без предупреждений не получает лишнего поля', () => {
+    // Экран различает «разрешено молча» и «разрешено с предупреждением»
+    // по наличию поля, поэтому пустое предупреждение недопустимо.
+    const check = checkTransition(
+      'new',
+      'confirmed',
+      transitionContextFromBalance({ paid: 0, due: 0 }),
+    );
+
+    expect(check.warning).toBeUndefined();
   });
 });
 
