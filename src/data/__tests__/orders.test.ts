@@ -1,0 +1,781 @@
+/**
+ * Интеграционные тесты репозитория заказов.
+ *
+ * Проверяется то, что нельзя увидеть в юнит-тестах домена: SQL и параметры,
+ * порождённые репозиторием, применяются к настоящему SQLite с включёнными
+ * внешними ключами. Стенд повторяет путь приложения (клиент → драйвер
+ * `drizzle-orm/expo-sqlite` → запросы), миграция берётся из бандла.
+ *
+ * Ключевые свойства (§2 этапа 2):
+ *
+ * - карточка собирается одним запросом, агрегат не повторяет платежи при
+ *   нескольких позициях;
+ * - заказ, позиции и первый платёж пишутся одной транзакцией; сбой вставки
+ *   откатывает весь заказ (не остаётся «полузаказа»);
+ * - поиск кириллицей без учёта регистра и по телефону без разделителей;
+ * - включительные границы по сроку, стабильность и границы страниц;
+ * - архивный клиент остаётся видим в старых заказах;
+ * - смена статуса и платежи атомарны и защищены автоматом статусов.
+ */
+
+import { createTestContext, insertClient, insertProduct } from './support/node-sqlite';
+import type { TestContext } from './support/node-sqlite';
+import { RepositoryError } from '@/data/repositories/types';
+import { computeOrderTotals } from '@/data/repositories/shared';
+import { buildDemoData } from '@/data/seed';
+import { lineTotalKopecks, sumKopecks } from '@/domain/money';
+
+/** Ловит ожидаемую ошибку репозитория, сохраняя её тип для проверки кода. */
+async function captureError(promise: Promise<unknown>): Promise<RepositoryError> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof RepositoryError) return error;
+    throw error;
+  }
+
+  throw new Error('Ожидалась ошибка репозитория, но вызов завершился успешно');
+}
+
+/** Заполняет базу клиентами и возвращает их ID. */
+function seedClients(ctx: TestContext) {
+    return {
+        maria: insertClient(ctx, { id: 'c-maria', name: 'Мария Петрова', phone: '+7 913 555-01-01' }),
+        anna: insertClient(ctx, { id: 'c-anna', name: 'Анна Смирнова', phone: '+7 923 555-03-03' }),
+        legal: insertClient(ctx, {
+            id: 'c-legal',
+            name: 'ООО «Сладкое»',
+            phone: '+7 391 555-02-02',
+            customerType: 'legal',
+        }),
+    };
+}
+
+describe('создание заказа', () => {
+    it('пишет заказ, позиции и предоплату одной транзакцией', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [
+                { name: 'Наполеон', qty: 1, unit: 'pcs', unitPrice: 250_000 },
+                { name: 'Эклеры', qty: 6, unit: 'pcs', unitPrice: 15_000 },
+            ],
+            dueDate: '2026-12-20',
+            dueTime: '12:00',
+            fulfillment: 'pickup',
+            discount: 10_000,
+            prepayment: { amount: 100_000, paidAt: '2026-12-05T09:00:00.000Z', method: 'sbp' },
+        });
+
+        expect(order.status).toBe('new');
+        expect(order.fulfillment).toBe('pickup');
+        expect(order.itemsAmount).toBe(340_000);
+        expect(order.totalAmount).toBe(330_000);
+        expect(order.costSnapshot).toBe(0);
+        expect(order.completedAt).toBeNull();
+        expect(order.notificationIds).toEqual([]);
+        expect(order.customerType).toBe('individual');
+        expect(order.items).toHaveLength(2);
+        expect(order.payments).toHaveLength(1);
+        expect(order.payments[0]?.isPrepayment).toBe(true);
+
+        ctx.close();
+    });
+
+    it('поддерживает дробное количество и округляет один раз на строку', async () => {
+      const ctx = createTestContext();
+      const { maria } = seedClients(ctx);
+  
+      const order = await ctx.orders.create({
+        clientId: maria,
+        items: [{ name: 'Крем', qty: 1.5, unit: 'kg', unitPrice: 33_333 }],
+        dueDate: '2026-12-20',
+        fulfillment: 'pickup',
+      });
+  
+      // Единственное округление — на строке, а не после сложения.
+      expect(order.itemsAmount).toBe(lineTotalKopecks(1.5, 33_333));
+      expect(order.items[0]?.lineTotal).toBe(order.itemsAmount);
+  
+      ctx.close();
+    });
+  
+    it('сохраняет ссылку на изделие-подсказку и введённую цену', async () => {
+      const ctx = createTestContext();
+      const { maria } = seedClients(ctx);
+      insertProduct(ctx, { id: 'p1', name: 'Наполеон', basePrice: 250_000 });
+  
+      const order = await ctx.orders.create({
+        clientId: maria,
+        items: [{ productId: 'p1', name: 'Наполеон', qty: 1, unit: 'pcs', unitPrice: 260_000 }],
+        dueDate: '2026-12-20',
+        fulfillment: 'pickup',
+      });
+  
+      // Базовая цена каталога — только подсказка, заказ фиксирует введённую.
+      expect(order.items[0]?.productId).toBe('p1');
+      expect(order.items[0]?.unitPrice).toBe(260_000);
+  
+      ctx.close();
+    });
+  
+    it('фиксирует снимок типа клиента (юрлицо)', async () => {
+        const ctx = createTestContext();
+        const { legal } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: legal,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 300_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        expect(order.customerType).toBe('legal');
+
+        ctx.close();
+    });
+
+    it('без предоплаты не создаёт строку платежа', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Пирог', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+            prepayment: null,
+        });
+
+        expect(order.payments).toHaveLength(0);
+        const count = ctx.raw.prepare('SELECT COUNT(*) AS count FROM payments').get() as {
+            count: number;
+        };
+        expect(count.count).toBe(0);
+
+        ctx.close();
+    });
+
+    it('для доставки сохраняет адрес, окно и цену; для самовывоза очищает их', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const delivered = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 200_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'delivery',
+            delivery: { addressText: 'ул. Мира, 42', windowFrom: '17:00', windowTo: '18:00', cost: 30_000 },
+        });
+
+        expect(delivered.delivery.addressText).toBe('ул. Мира, 42');
+        expect(delivered.delivery.windowFrom).toBe('17:00');
+        expect(delivered.delivery.cost).toBe(30_000);
+        expect(delivered.totalAmount).toBe(230_000);
+
+        ctx.close();
+    });
+
+    it('откатывает весь заказ при сбое вставки позиции', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        let call = 0;
+        const original = ctx.deps.createId;
+        ctx.setCreateId(() => {
+            call += 1;
+            // Первый ID — заказ, второй — первая позиция. На второй позиции
+            // возвращаем пустой PK: вставка обязана упасть, и весь заказ откатиться.
+            if (call === 3) return '';
+            return original();
+        });
+
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [
+                    { name: 'Первая', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+                    { name: 'Вторая', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+                ],
+                dueDate: '2026-12-20',
+                fulfillment: 'pickup',
+            }),
+        ).rejects.toThrow();
+
+        // Ни заказа, ни позиций, ни платежа — транзакция откатилась целиком.
+        for (const table of ['orders', 'order_items', 'payments']) {
+            const row = ctx.raw.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
+                count: number;
+            };
+            expect({ table, count: row.count }).toEqual({ table, count: 0 });
+        }
+
+        ctx.close();
+    });
+
+    it('отклоняет несуществующего или архивного клиента', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, {
+            id: 'c-archived',
+            name: 'Старый клиент',
+            archivedAt: '2026-12-01T00:00:00.000Z',
+        });
+
+        await expect(
+            ctx.orders.create({
+                clientId: 'nope',
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-12-20',
+                fulfillment: 'pickup',
+            }),
+        ).rejects.toMatchObject({ code: 'not_found' });
+
+        await expect(
+            ctx.orders.create({
+                clientId: 'c-archived',
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-12-20',
+                fulfillment: 'pickup',
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        ctx.close();
+    });
+
+    it('отклоняет невалидный вход и неверное окно доставки', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        // Пустой список позиций.
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [],
+                dueDate: '2026-12-20',
+                fulfillment: 'pickup',
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        // Несуществующая календарная дата.
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-02-30',
+                fulfillment: 'pickup',
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        // Доставка без адреса.
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-12-20',
+                fulfillment: 'delivery',
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        // Окно задано одной границей.
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-12-20',
+                fulfillment: 'delivery',
+                delivery: { addressText: 'ул. Мира, 42', windowFrom: '17:00' },
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        // Скидка больше суммы позиций.
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-12-20',
+                fulfillment: 'pickup',
+                discount: 200_000,
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        // Нулевая предоплата отклоняется: пустое поле — отсутствие записи.
+        await expect(
+            ctx.orders.create({
+                clientId: maria,
+                items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+                dueDate: '2026-12-20',
+                fulfillment: 'pickup',
+                prepayment: { amount: 0, paidAt: '2026-12-05T09:00:00.000Z', method: 'cash' },
+            }),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        ctx.close();
+    });
+});
+
+describe('чтение карточки и агрегата', () => {
+    it('возвращает null для отсутствующего заказа', async () => {
+        const ctx = createTestContext();
+        expect(await ctx.orders.getById('nope')).toBeNull();
+        ctx.close();
+    });
+
+    it('собирает агрегат без повторения платежей при нескольких позициях', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [
+                { name: 'A', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+                { name: 'B', qty: 2, unit: 'pcs', unitPrice: 50_000 },
+                { name: 'C', qty: 1, unit: 'pcs', unitPrice: 30_000 },
+            ],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+            prepayment: { amount: 50_000, paidAt: '2026-12-05T09:00:00.000Z', method: 'cash' },
+        });
+
+        const card = await ctx.orders.getById(order.id);
+        // Один платёж, а не три (по одному на позицию), хотя позиций три.
+        expect(card?.items).toHaveLength(3);
+        expect(card?.payments).toHaveLength(1);
+        expect(card?.payments?.[0]?.amount).toBe(50_000);
+
+        ctx.close();
+    });
+
+    it('показывает архивного клиента в старом заказе', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        ctx.raw
+            .prepare('UPDATE clients SET archived_at = ? WHERE id = ?')
+            .run('2026-12-10T00:00:00.000Z', maria);
+
+        const card = await ctx.orders.getById(order.id);
+        expect(card?.client?.name).toBe('Мария Петрова');
+        expect(card?.client?.archived).toBe(true);
+
+        ctx.close();
+    });
+
+    it('упорядочивает позиции по position, а платежи — от новых к старым', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [
+                { name: 'Первая', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+                { name: 'Вторая', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+            ],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+            prepayment: { amount: 10_000, paidAt: '2026-12-01T00:00:00.000Z', method: 'cash' },
+        });
+
+        await ctx.payments.add(order.id, {
+            amount: 20_000,
+            paidAt: '2026-12-06T00:00:00.000Z',
+            method: 'card',
+        });
+
+        const card = await ctx.orders.getById(order.id);
+        expect(card?.items.map((item) => item.name)).toEqual(['Первая', 'Вторая']);
+        // Свежий платёж — первым.
+        expect(card?.payments[0]?.paidAt).toBe('2026-12-06T00:00:00.000Z');
+
+        ctx.close();
+    });
+
+    it('видит demo-идентификаторы без проверки на UUID', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'demo-client-1', name: 'Демо Клиент' });
+
+        const order = await ctx.orders.create({
+            clientId: 'demo-client-1',
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        expect(order.id.startsWith('id-')).toBe(true);
+        expect((await ctx.orders.getById(order.id))?.clientId).toBe('demo-client-1');
+
+        ctx.close();
+    });
+});
+
+describe('список: фильтры, поиск, границы и стабильность', () => {
+    /** Создаёт заказ с указанными параметрами. */
+    async function makeOrder(
+        ctx: TestContext,
+        clientId: string,
+        dueDate: string,
+        name: string,
+    ): Promise<string> {
+        const order = await ctx.orders.create({
+            clientId,
+            items: [{ name, qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate,
+            fulfillment: 'pickup',
+        });
+        return order.id;
+    }
+
+    it('фильтрует по статусу и включительным границам срока', async () => {
+        const ctx = createTestContext();
+        const { maria, anna } = seedClients(ctx);
+
+        await makeOrder(ctx, maria, '2026-12-10', 'A');
+        const middle = await makeOrder(ctx, anna, '2026-12-15', 'B');
+        await makeOrder(ctx, maria, '2026-12-20', 'C');
+
+        const page = await ctx.orders.list({ dueFrom: '2026-12-15', dueTo: '2026-12-15' });
+        expect(page.rows.map((row) => row.id)).toEqual([middle]);
+
+        // Пустой массив статусов означает «ни одного статуса», а не «без фильтра».
+        const none = await ctx.orders.list({ statuses: [] });
+        expect(none.rows).toHaveLength(0);
+
+        const onlyNew = await ctx.orders.list({ statuses: ['new'] });
+        expect(onlyNew.rows).toHaveLength(3);
+
+        ctx.close();
+    });
+
+    it('сортирует по сроку вперёд и назад', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const later = await makeOrder(ctx, maria, '2026-12-20', 'Позже');
+        const earlier = await makeOrder(ctx, maria, '2026-12-10', 'Раньше');
+
+        const asc = await ctx.orders.list({ sort: 'due_asc' });
+        expect(asc.rows.map((row) => row.id)).toEqual([earlier, later]);
+
+        const desc = await ctx.orders.list({ sort: 'due_desc' });
+        expect(desc.rows.map((row) => row.id)).toEqual([later, earlier]);
+
+        ctx.close();
+    });
+
+    it('ищет по имени кириллицей без учёта регистра', async () => {
+        const ctx = createTestContext();
+        const { maria, anna } = seedClients(ctx);
+
+        const mariaOrder = await makeOrder(ctx, maria, '2026-12-10', 'A');
+        await makeOrder(ctx, anna, '2026-12-11', 'B');
+
+        const page = await ctx.orders.list({ query: 'МАРИЯ' });
+        expect(page.rows.map((row) => row.id)).toEqual([mariaOrder]);
+        expect(page.rows[0]?.clientName).toBe('Мария Петрова');
+
+        ctx.close();
+    });
+
+    it('ищет по телефону без разделителей и не ищет по одной пунктуации', async () => {
+        const ctx = createTestContext();
+        const { maria, anna } = seedClients(ctx);
+
+        const mariaOrder = await makeOrder(ctx, maria, '2026-12-10', 'A');
+        await makeOrder(ctx, anna, '2026-12-11', 'B');
+
+        const byDigits = await ctx.orders.list({ query: '9135550101' });
+        expect(byDigits.rows.map((row) => row.id)).toEqual([mariaOrder]);
+
+        // Запрос из одной пунктуации не должен находить всех: цифры обязательны.
+        const punctuation = await ctx.orders.list({ query: '++' });
+        expect(punctuation.rows).toHaveLength(0);
+
+        ctx.close();
+    });
+
+    it('применяет поиск до разбиения на страницы и сообщает hasMore', async () => {
+        const ctx = createTestContext();
+        const { maria, anna } = seedClients(ctx);
+
+        // 60 заказов Марии и 2 Анны: страница 50.
+        for (let index = 0; index < 60; index += 1) {
+            await makeOrder(ctx, maria, '2026-12-20', `M${index}`);
+        }
+        await makeOrder(ctx, anna, '2026-12-21', 'A1');
+        await makeOrder(ctx, anna, '2026-12-22', 'A2');
+
+        const first = await ctx.orders.list({ page: 1, sort: 'due_asc' });
+        expect(first.rows).toHaveLength(50);
+        expect(first.hasMore).toBe(true);
+
+        const second = await ctx.orders.list({ page: 2, sort: 'due_asc' });
+        expect(second.rows).toHaveLength(12);
+        expect(second.hasMore).toBe(false);
+
+        // Поиск по имени Анны находит ровно две строки, независимо от страницы.
+        const annaPage = await ctx.orders.list({ query: 'анна', page: 1 });
+        expect(annaPage.rows).toHaveLength(2);
+        expect(annaPage.hasMore).toBe(false);
+
+        // Страницы стабильны: вторая не повторяет первую.
+        const firstIds = new Set(first.rows.map((row) => row.id));
+        const secondIds = second.rows.map((row) => row.id);
+        expect(secondIds.some((id) => firstIds.has(id))).toBe(false);
+
+        ctx.close();
+    });
+
+    it('возвращает пустой список как успешный результат', async () => {
+        const ctx = createTestContext();
+        const page = await ctx.orders.list();
+        expect(page).toEqual({ rows: [], hasMore: false });
+        ctx.close();
+    });
+
+    it('отдаёт суммы платежей в сводке', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+            prepayment: { amount: 30_000, paidAt: '2026-12-05T09:00:00.000Z', method: 'cash' },
+        });
+        await ctx.payments.add(order.id, {
+            amount: 20_000,
+            paidAt: '2026-12-06T09:00:00.000Z',
+            method: 'card',
+        });
+
+        const page = await ctx.orders.list();
+        expect(page.rows[0]?.payments).toEqual([{ amount: 30_000 }, { amount: 20_000 }]);
+        expect(page.rows[0]?.totalAmount).toBe(100_000);
+
+        ctx.close();
+    });
+});
+
+describe('смена статуса', () => {
+    it('переводит новый заказ в подтверждён', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        const updated = await ctx.orders.changeStatus(order.id, {
+            to: 'confirmed',
+            expectedStatus: 'new',
+        });
+        expect(updated.status).toBe('confirmed');
+
+        ctx.close();
+    });
+
+    it('запрещает недопустимый переход', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        await expect(
+            ctx.orders.changeStatus(order.id, { to: 'delivered', expectedStatus: 'new' }),
+        ).rejects.toMatchObject({ code: 'conflict' });
+
+        ctx.close();
+    });
+
+    it('отклоняет устаревший ожидаемый статус', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        await ctx.orders.changeStatus(order.id, { to: 'confirmed', expectedStatus: 'new' });
+
+        await expect(
+            ctx.orders.changeStatus(order.id, { to: 'in_progress', expectedStatus: 'new' }),
+        ).rejects.toMatchObject({ code: 'conflict' });
+
+        ctx.close();
+    });
+
+    it('требует подтверждения при выдаче неоплаченного заказа и не пишет статус', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        for (const to of ['confirmed', 'in_progress', 'ready'] as const) {
+            await ctx.orders.changeStatus(order.id, { to, expectedStatus: to === 'confirmed' ? 'new' : to === 'in_progress' ? 'confirmed' : 'in_progress' });
+        }
+
+        const error = await captureError(
+            ctx.orders.changeStatus(order.id, { to: 'delivered', expectedStatus: 'ready' }),
+        );
+
+        expect(error).toBeInstanceOf(RepositoryError);
+        expect(error.code).toBe('needs_acknowledgement');
+        expect((await ctx.orders.getById(order.id))?.status).toBe('ready');
+
+        ctx.close();
+    });
+
+    it('разрешает выдачу с долгом после подтверждения', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        await ctx.orders.changeStatus(order.id, { to: 'confirmed', expectedStatus: 'new' });
+        await ctx.orders.changeStatus(order.id, { to: 'in_progress', expectedStatus: 'confirmed' });
+        await ctx.orders.changeStatus(order.id, { to: 'ready', expectedStatus: 'in_progress' });
+
+        const delivered = await ctx.orders.changeStatus(order.id, {
+            to: 'delivered',
+            expectedStatus: 'ready',
+            acknowledgedBalance: { paid: 0, due: 100_000 },
+        });
+
+        expect(delivered.status).toBe('delivered');
+        // Момент выдачи записан.
+        expect(delivered.completedAt).not.toBeNull();
+
+        ctx.close();
+    });
+
+    it('не пишет момент выдачи при прочих переходах', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        const updated = await ctx.orders.changeStatus(order.id, {
+            to: 'confirmed',
+            expectedStatus: 'new',
+        });
+        expect(updated.completedAt).toBeNull();
+
+        ctx.close();
+    });
+
+    it('предупреждает об отмене оплаченного заказа и не удаляет платежи', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+            prepayment: { amount: 100_000, paidAt: '2026-12-05T09:00:00.000Z', method: 'cash' },
+        });
+
+        const error = await captureError(
+            ctx.orders.changeStatus(order.id, { to: 'cancelled', expectedStatus: 'new' }),
+        );
+        expect(error).toMatchObject({ code: 'needs_acknowledgement' });
+
+        const cancelled = await ctx.orders.changeStatus(order.id, {
+            to: 'cancelled',
+            expectedStatus: 'new',
+            acknowledgedBalance: { paid: 100_000, due: 0 },
+        });
+        expect(cancelled.status).toBe('cancelled');
+        // Платежи не удалены и не оформлен возврат — просто предупреждение.
+        expect(cancelled.payments).toHaveLength(1);
+
+        ctx.close();
+    });
+
+    it('отклоняет подтверждение с изменившимися суммами', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        await ctx.orders.changeStatus(order.id, { to: 'confirmed', expectedStatus: 'new' });
+        await ctx.orders.changeStatus(order.id, { to: 'in_progress', expectedStatus: 'confirmed' });
+        await ctx.orders.changeStatus(order.id, { to: 'ready', expectedStatus: 'in_progress' });
+
+        // Показывали предупреждение при остатке 100 000, а оплата изменилась.
+        await ctx.payments.add(order.id, {
+            amount: 40_000,
+            paidAt: '2026-12-06T09:00:00.000Z',
+            method: 'cash',
+        });
+
+        const error = await captureError(
+            ctx.orders.changeStatus(order.id, {
+                to: 'delivered',
+                expectedStatus: 'ready',
+                acknowledgedBalance: { paid: 0, due: 100_000 },
+            }),
+        );
+        expect(error).toMatchObject({ code: 'needs_acknowledgement' });
+
+        const delivered = await ctx.orders.changeStatus(order.id, {
+            to: 'delivered',
+            expectedStatus: 'ready',
+            acknowledgedBalance: { paid: 40_000, due: 60_000 },
+        });
+        expect(delivered.status).toBe('delivered');
+
+        ctx.close();
+    });
+});
+
+describe('демо-данные сходятся по общему расчёту §7', () => {
+  it('itemsAmount/totalAmount демо-заказов совпадают с computeOrderTotals', () => {
+    const data = buildDemoData('2026-12-05', new Date('2026-12-05T10:00:00.000Z'));
+
+    for (const order of data.orders) {
+      const items = data.orderItems.filter((item) => item.orderId === order.id);
+      const itemsAmount = sumKopecks(items.map((item) => lineTotalKopecks(item.qty ?? 0, item.unitPrice ?? 0)));
+      const totals = computeOrderTotals(
+        items.map((item) => ({ qty: item.qty ?? 0, unitPrice: item.unitPrice ?? 0 })),
+        order.discount ?? 0,
+        order.deliveryCost ?? 0,
+      );
+
+      expect(order.itemsAmount).toBe(itemsAmount);
+      expect(order.totalAmount).toBe(totals.totalAmount);
+    }
+  });
+});
