@@ -1,0 +1,162 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  type ComponentRef,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  AccessibilityInfo,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Button } from './Button';
+import { fontSize, palette, radius, spacing } from './theme';
+
+export type SheetProps = {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  dismissible?: boolean;
+};
+
+/** Supply the initiator for explicit native screen-reader focus restoration.
+ * React Native Web's Modal already traps focus and restores its previous element.
+ */
+export const SheetTriggerContext = createContext<RefObject<ComponentRef<
+  typeof View
+> | null> | null>(null);
+
+export function Sheet({
+  visible,
+  title,
+  onClose,
+  children,
+  footer,
+  dismissible = true,
+}: SheetProps) {
+  const trigger = useContext(SheetTriggerContext);
+  const wasVisible = useRef(false);
+  useEffect(() => {
+    const closing = wasVisible.current && !visible;
+    wasVisible.current = visible;
+    if (!closing || Platform.OS === 'ios') return;
+    const frame = requestAnimationFrame(() => restoreTriggerFocus(trigger));
+    return () => cancelAnimationFrame(frame);
+  }, [trigger, visible]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !visible || typeof document === 'undefined') return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (dismissible) onClose();
+    };
+    document.addEventListener('keyup', escape, true);
+    return () => document.removeEventListener('keyup', escape, true);
+  }, [visible, dismissible, onClose]);
+  const requestClose = () => {
+    if (!dismissible) return;
+    Keyboard.dismiss();
+    onClose();
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType={Platform.OS === 'web' ? 'none' : 'fade'}
+      onRequestClose={requestClose}
+      onDismiss={() => restoreTriggerFocus(trigger)}
+      statusBarTranslucent
+      navigationBarTranslucent
+    >
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <Pressable
+          accessible={false}
+          importantForAccessibility="no"
+          tabIndex={-1}
+          style={StyleSheet.absoluteFill}
+          disabled={!dismissible}
+          onPress={requestClose}
+        />
+        <SafeAreaView
+          style={styles.sheet}
+          edges={['left', 'right', 'bottom']}
+          accessibilityViewIsModal
+        >
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={styles.content}
+          >
+            <View style={styles.header}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {title}
+              </Text>
+              <Button
+                title="Закрыть"
+                onPress={requestClose}
+                variant="ghost"
+                disabled={!dismissible}
+              />
+            </View>
+            {children}
+            {footer ? <View style={styles.footer}>{footer}</View> : null}
+          </ScrollView>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+function restoreTriggerFocus(trigger: RefObject<ComponentRef<typeof View> | null> | null) {
+  if (!trigger?.current) return;
+  trigger.current.focus();
+  if (Platform.OS !== 'web') AccessibilityInfo.sendAccessibilityEvent(trigger.current, 'focus');
+}
+
+const styles = StyleSheet.create({
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: palette.overlay },
+  sheet: {
+    width: '100%',
+    maxWidth: 600,
+    maxHeight: '91%',
+    flexShrink: 1,
+    alignSelf: 'center',
+    backgroundColor: palette.background,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+  },
+  content: { padding: spacing.lg, gap: spacing.md },
+  header: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  title: { flexShrink: 1, fontSize: fontSize.title, fontWeight: '700', color: palette.cocoa900 },
+  footer: {
+    gap: spacing.sm,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: palette.border,
+  },
+});

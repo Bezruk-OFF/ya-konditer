@@ -1,9 +1,11 @@
 import {
   addDaysToDateOnly,
+  addYearsToDateOnly,
   daysBetween,
   daysUntil,
   describeDueDate,
   endOfMonthDateOnly,
+  formatDateDots,
   formatDateWithWeekday,
   formatLongDate,
   formatMonthTitle,
@@ -38,6 +40,21 @@ describe('даты: проверка календарной даты', () => {
     expect(isDateOnly('')).toBe(false);
     expect(isDateOnly(null)).toBe(false);
     expect(isDateOnly(20261205)).toBe(false);
+  });
+});
+
+describe('даты: форматы и сдвиг по годам', () => {
+  it('форматирует дату точками как дд.мм.гггг', () => {
+    expect(formatDateDots('2026-12-05')).toBe('05.12.2026');
+    expect(formatDateDots('2026-01-01')).toBe('01.01.2026');
+    expect(formatDateDots('2026-02-30')).toBe('');
+  });
+
+  it('сдвигает год и приводит 29 февраля к 28-му в невисокосный год', () => {
+    expect(addYearsToDateOnly('2026-12-05', 1)).toBe('2027-12-05');
+    expect(addYearsToDateOnly('2026-12-05', -1)).toBe('2025-12-05');
+    expect(addYearsToDateOnly('2024-02-29', 1)).toBe('2025-02-28');
+    expect(addYearsToDateOnly('абв', 1)).toBe('абв');
   });
 });
 

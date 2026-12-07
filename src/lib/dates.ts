@@ -15,12 +15,12 @@
 
 import {
   addDays,
+  addYears,
   compareAsc,
   differenceInCalendarDays,
   endOfMonth,
   endOfWeek,
   format,
-  isSameDay,
   parseISO,
   startOfDay,
   startOfMonth,
@@ -80,6 +80,16 @@ export function addDaysToDateOnly(value: DateOnly, days: number): DateOnly {
   const parsed = parseDateOnly(value);
   if (parsed === null) return value;
   return toDateOnly(addDays(parsed, days));
+}
+
+/**
+ * Сдвигает календарную дату на нужное число лет.
+ * 29 февраля в невисокосный год приводится date-fns к 28 февраля.
+ */
+export function addYearsToDateOnly(value: DateOnly, years: number): DateOnly {
+  const parsed = parseDateOnly(value);
+  if (parsed === null) return value;
+  return toDateOnly(addYears(parsed, years));
 }
 
 /**
@@ -159,10 +169,35 @@ export function formatShortDate(value: DateOnly): string {
   return parsed === null ? '' : format(parsed, 'd MMM', { locale: ru });
 }
 
+/**
+ * Формат для полей выбора даты: «05.12.2026».
+ *
+ * В полях фильтров и подписях к календарю кондитеру привычнее точечный
+ * формат, чем длинная словесная дата: он короче и однозначен.
+ */
+export function formatDateDots(value: DateOnly): string {
+  const parsed = parseDateOnly(value);
+  return parsed === null ? '' : format(parsed, 'dd.MM.yyyy');
+}
+
 /** Формат для интерфейса: «5 декабря, пятница». */
 export function formatDateWithWeekday(value: DateOnly): string {
   const parsed = parseDateOnly(value);
   return parsed === null ? '' : format(parsed, 'd MMMM, EEEE', { locale: ru });
+}
+
+/**
+ * Момент времени для карточки: «5 дек 2026, 14:30».
+ *
+ * История платежей хранит момент получения денег как ISO-8601 UTC. Формат
+ * локализуется и приводится к местному времени телефона: кондитеру важно,
+ * когда деньги фактически пришли, а не в каком поясе записано событие.
+ */
+export function formatDateTime(value: IsoDateTime): string {
+  const parsed = parseISO(value);
+  return parsed === null || Number.isNaN(parsed.getTime())
+    ? ''
+    : format(parsed, 'd MMM yyyy, HH:mm', { locale: ru });
 }
 
 /** Название месяца и год: «Декабрь 2026». */
