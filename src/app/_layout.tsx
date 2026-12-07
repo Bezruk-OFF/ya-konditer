@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DatabaseProvider, initializeDatabase, isDatabaseSupported } from '@/data/DatabaseProvider';
 import { DATABASE_NAME } from '@/data/db';
+import { OrdersServiceProvider } from '@/features/orders/CompositionProvider';
 import { palette } from '@/ui/theme';
 
 /**
@@ -25,7 +26,9 @@ SplashScreen.setOptions({ duration: 400, fade: true });
  *    не отрисовываются: показать пустой список заказов раньше времени значит
  *    напугать кондитера «пропавшими» заказами.
  * 2. `DatabaseProvider` создаёт экземпляр Drizzle и раздаёт его экранам.
- * 3. Остальные провайдеры — жесты и безопасные зоны — про интерфейс.
+ * 3. `OrdersServiceProvider` собирает сервис заказов и единый кэш поверх этой
+ *    базы: «Сегодня», «Календарь» и карточка читают один снимок (§4).
+ * 4. Остальные провайдеры — жесты и безопасные зоны — про интерфейс.
  *
  * На web база подключается только при подтверждённой поддержке браузером
  * (см. `isDatabaseSupported`). Иначе `SQLiteProvider` не монтируется вовсе:
@@ -59,7 +62,9 @@ export default function RootLayout() {
 
   return (
     <SQLiteProvider databaseName={DATABASE_NAME} onInit={initializeDatabase}>
-      <DatabaseProvider>{screens}</DatabaseProvider>
+      <DatabaseProvider>
+        <OrdersServiceProvider>{screens}</OrdersServiceProvider>
+      </DatabaseProvider>
     </SQLiteProvider>
   );
 }

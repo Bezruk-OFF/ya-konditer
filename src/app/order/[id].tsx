@@ -1,0 +1,284 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useStore } from 'zustand';
+
+import { isDatabaseSupported } from '@/data/DatabaseProvider';
+import { RepositoryError } from '@/data/repositories/types';
+import type { AcknowledgedBalance } from '@/data/repositories/shared';
+import type { OrderStatus } from '@/domain/orderStatus';
+import { OrderCard } from '@/features/orders/components/OrderCard';
+import {
+    currentIsoDateTime,
+    PaymentSheet,
+} from '@/features/orders/components/PaymentSheet';
+import { useOrdersStore } from '@/features/orders/CompositionProvider';
+import {
+    useAddPayment,
+    useChangeOrderStatus,
+    useOrder,
+    useOrderBalance,
+    useToday,
+} from '@/features/orders/hooks';
+import {
+    orderCardActions,
+    orderMutationErrorMessage,
+    readAcknowledgement,
+} from '@/features/orders/orderCard';
+import { EmptyState } from '@/ui/EmptyState';
+import { fontSize, palette, spacing } from '@/ui/theme';
+
+/**
+ * Карточка заказа — пункт 5 плана и §5 `plans/STAGE-2-ORDERS.md`.
+ *
+ * Маршрут `/order/:id` поверх вкладок, в том числе по прямой ссылке; параметр
+ * читается через [`useLocalSearchParams()`](https://docs.expo.dev/router/reference/url-parameters/).
+ * Отсутствующий или неверный ID — «Заказ не найден» и выход к списку, не падение.
+ *
+ * Данные: полная карточка (`useOrder`) и **единый доменный баланс** по ID
+ * (`useOrderBalance`) — второй формулы остатка нет. Состав, платежи и деньги
+ * рисует презентационный [`OrderCard`](../../src/features/orders/components/OrderCard.tsx:1);
+ * подтверждения и запись принадлежат экрану.
+ *
+ * Смена статуса идемпотентна по `expectedStatus` (конкретная попытка перехода).
+ * Если репозиторий ответил `needs_acknowledgement`, показываем предупреждение
+ * и повторно подтверждаем с **актуальными суммами той же попытки** (§2.2).
+ */
+
+/** Ключ карточки в кэше: тот же, что у хука `useOrder`. */
+function orderKey(id: string): string {
+    return `order|${id}`;
+}
+
+/** На web без доступного SQLite показываем честное «данные недоступны». */
+export default function OrderScreen() {
+    if (!isDatabaseSupported()) {
+        return (
+            <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+                <View style={styles.content}>
+                    <Text accessibilityRole="header" style={styles.title}>
+                        Заказ
+                    </Text>
+                    <EmptyState
+                        title="Данные недоступны в этом режиме"
+                        description="Локальная база работает на Android: Expo Go, эмулятор или установленная сборка."
+                    />
+                </View>
+            </SafeAreaView>
+        );
+    }
+
+    return <OrderContent />;
+}
+
+function OrderContent() {
+    const params = useLocalSearchParams<{ id?: string }>();
+    const id = params.id === undefined || params.id === '' ? undefined : params.id;
+
+    const api = useOrdersStore();
+    const today = useToday();
+    const { detail, isLoading, isStale, isError, error, reload } = useOrder(id);
+    const balance = useOrderBalance(id);
+    const changeStatus = useChangeOrderStatus();
+    const addPayment = useAddPayment();
+
+    const [actionError, setActionError] = useState<string | null>(null);
+    const [paymentOpen, setPaymentOpen] = useState(false);
+    const [paymentError, setPaymentError] = useState<string | null>(null);
+
+    // Статус ключа отличает «ещё не читали» от «прочитали и нет заказа»:
+    // без этого первый кадр до начала чтения показал бы ложное «не найден».
+    const status = useStore(api, (state) => (id === undefined ? undefined : state.queries[orderKey(id)]?.status));
+    const settled = status !== undefined && status !== 'loading';
+
+    // После мутации выборка помечается устаревшей — перечитываем карточку (§4).
+    useEffect(() => {
+        if (isStale) void reload();
+    }, [isStale, reload]);
+
+    const goBack = () => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/orders');
+    };
+
+    /** Отправляет переход; при предупреждении — подтверждает повторно. */
+    const runStatus = async (to: OrderStatus, acknowledged?: AcknowledgedBalance) => {
+        if (detail === undefined) return;
+        setActionError(null);
+
+        try {
+            await changeStatus.submit(id as string, {
+                to,
+                expectedStatus: detail.status,
+                ...(acknowledged === undefined ? {} : { acknowledgedBalance: acknowledged }),
+            });
+        } catch (caught) {
+            const ack = readAcknowledgement(caught);
+            if (ack !== null) {
+                Alert.alert('Подтвердите действие', ack.warning, [
+                    { text: 'Отмена', style: 'cancel' },
+                    { text: 'Подтвердить', onPress: () => void runStatus(ack.to, ack.balance) },
+                ]);
+                return;
+            }
+
+            setActionError(orderMutationErrorMessage(caught));
+            // При конфликте состояние изменилось в другом месте — перечитываем карточку.
+            if (caught instanceof RepositoryError && caught.code === 'conflict') void reload();
+        }
+    };
+
+    /** Запрос статусного действия: отмена всегда требует подтверждения. */
+    const requestStatus = (to: OrderStatus) => {
+        if (to === 'cancelled') {
+            Alert.alert(
+                'Отменить заказ?',
+                'История платежей сохранится. Если по заказу были получены деньги, приложение предупредит о возврате.',
+                [
+                    { text: 'Не отменять', style: 'cancel' },
+                    { text: 'Отменить заказ', style: 'destructive', onPress: () => void runStatus('cancelled') },
+                ],
+            );
+            return;
+        }
+        void runStatus(to);
+    };
+
+    const runPayment = async (input: {
+        amount: number;
+        method: 'cash' | 'card' | 'sbp' | 'other';
+        note: string | null;
+    }) => {
+        setPaymentError(null);
+        try {
+            await addPayment.submit(id as string, {
+                amount: input.amount,
+                // Сохраняется фактический момент получения денег, а не «обещали заплатить».
+                paidAt: currentIsoDateTime(),
+                method: input.method,
+                note: input.note,
+            });
+            setPaymentOpen(false);
+        } catch (caught) {
+            setPaymentError(orderMutationErrorMessage(caught));
+            if (caught instanceof RepositoryError && caught.code === 'conflict') void reload();
+        }
+    };
+
+    const showInitialLoading = !settled && detail === undefined;
+    const notFound = settled && !isError && detail === undefined;
+    const isUpdating = detail !== undefined && (isStale || isLoading);
+
+    const actions = detail === undefined ? null : orderCardActions(detail.status, balance !== undefined);
+    const busy = changeStatus.busy || addPayment.busy;
+
+    return (
+        <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+            <ScrollView contentContainerStyle={styles.content}>
+                <View style={styles.header}>
+                  <BackButton onPress={goBack} />
+                  <Text accessibilityRole="header" style={styles.title}>
+                    Заказ
+                  </Text>
+                </View>
+
+                {isUpdating ? (
+                    <Text accessibilityLiveRegion="polite" style={styles.updating}>
+                        Обновляем карточку…
+                    </Text>
+                ) : null}
+
+                {showInitialLoading ? (
+                    <View style={styles.centered}>
+                        <ActivityIndicator color={palette.cocoa500} />
+                        <Text style={styles.stateText}>Загружаем заказ…</Text>
+                    </View>
+                ) : isError ? (
+                    <EmptyState
+                        title="Не удалось загрузить заказ"
+                        description={orderMutationErrorMessage(error)}
+                        actionTitle="Повторить"
+                        onAction={() => void reload()}
+                    />
+                ) : notFound ? (
+                    <EmptyState
+                        title="Заказ не найден"
+                        description="Возможно, ссылка устарела или заказ был удалён."
+                        actionTitle="К списку заказов"
+                        onAction={goBack}
+                    />
+                ) : detail !== undefined && balance !== undefined && actions !== null ? (
+                    <>
+                        {actionError !== null ? (
+                            <View style={styles.errorCard}>
+                                <Text accessibilityRole="alert" style={styles.errorText}>
+                                    {actionError}
+                                </Text>
+                            </View>
+                        ) : null}
+
+                        <OrderCard
+                            order={detail}
+                            balance={balance}
+                            actions={actions}
+                            onStatusPress={requestStatus}
+                            onAddPayment={() => {
+                                setPaymentError(null);
+                                setPaymentOpen(true);
+                            }}
+                            busy={busy}
+                        />
+                    </>
+                ) : null}
+            </ScrollView>
+
+            {detail !== undefined && balance !== undefined ? (
+                <PaymentSheet
+                    visible={paymentOpen}
+                    due={balance.due}
+                    balanceOrder={detail}
+                    today={today}
+                    busy={addPayment.busy}
+                    error={paymentError}
+                    onClose={() => {
+                        if (addPayment.busy) return;
+                        setPaymentOpen(false);
+                    }}
+                    onSubmit={(input) => void runPayment(input)}
+                />
+            ) : null}
+        </SafeAreaView>
+    );
+}
+
+/** Кнопка «Назад» в шапке карточки. */
+function BackButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Text
+      accessibilityRole="button"
+      accessibilityLabel="Назад"
+      onPress={onPress}
+      style={styles.back}
+    >
+      Назад
+    </Text>
+  );
+}
+
+const styles = StyleSheet.create({
+    screen: { flex: 1, backgroundColor: palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.sm },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
+    updating: { fontSize: fontSize.small, color: palette.textMuted },
+    centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
+    stateText: { fontSize: fontSize.body, color: palette.textMuted },
+    errorCard: {
+        backgroundColor: palette.dangerSoft,
+        borderRadius: 12,
+        padding: spacing.md,
+    },
+    errorText: { fontSize: fontSize.body, color: palette.danger },
+});
