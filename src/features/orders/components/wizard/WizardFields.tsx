@@ -1,0 +1,225 @@
+import { Controller, useFormContext, type FieldPathByValue } from 'react-hook-form';
+import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native';
+import type { ComponentRef, ReactNode, Ref } from 'react';
+
+import { Card } from '@/ui/Card';
+import { Field, type FieldProps } from '@/ui/Field';
+import { MoneyText } from '@/ui/MoneyText';
+import { TimeField } from '@/ui/TimeField';
+import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import type { OrderDraft } from '../../orderWizard';
+
+export function DraftField({
+  name,
+  ...props
+}: Omit<FieldProps, 'value' | 'onChangeText' | 'onBlur'> & {
+  name: FieldPathByValue<OrderDraft, string>;
+}) {
+  const { control } = useFormContext<OrderDraft>();
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field }) => (
+        <Field {...props} value={field.value} onChangeText={field.onChange} onBlur={field.onBlur} />
+      )}
+    />
+  );
+}
+
+/** Поле времени с маской: двоеточие подставляется автоматически. */
+export function DraftTimeField({
+  name,
+  ...props
+}: Omit<FieldProps, 'value' | 'onChangeText' | 'onBlur'> & {
+  name: FieldPathByValue<OrderDraft, string>;
+}) {
+  const { control } = useFormContext<OrderDraft>();
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field }) => (
+        <TimeField
+          {...props}
+          value={field.value}
+          onChangeText={field.onChange}
+          onBlur={field.onBlur}
+        />
+      )}
+    />
+  );
+}
+
+export function WizardSection({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Card>
+      <View style={styles.stack}>
+        <Text accessibilityRole="header" style={styles.title}>
+          {title}
+        </Text>
+        {description ? <Text style={styles.hint}>{description}</Text> : null}
+        {children}
+      </View>
+    </Card>
+  );
+}
+
+export function WizardError({ message }: { message?: string | null }) {
+  return message ? (
+    <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+      {message}
+    </Text>
+  ) : null;
+}
+
+export function WizardHint({ children }: { children: ReactNode }) {
+  return <Text style={styles.hint}>{children}</Text>;
+}
+
+export function LabeledChoices<T extends string>({
+  label,
+  options,
+  labels,
+  value,
+  onChange,
+  disabled,
+  error,
+}: {
+  label: string;
+  options: readonly T[];
+  labels: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+  disabled?: boolean;
+  error?: string;
+}) {
+  return (
+    <View style={styles.group} accessibilityRole="radiogroup" accessibilityLabel={label}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.choices}>
+        {options.map((option) => (
+          <Choice
+            key={option}
+            label={labels[option]}
+            selected={option === value}
+            disabled={disabled}
+            onPress={() => onChange(option)}
+            radio
+          />
+        ))}
+      </View>
+      <WizardError message={error} />
+    </View>
+  );
+}
+
+export function Choice({
+  label,
+  secondary,
+  disabled,
+  selected,
+  onPress,
+  triggerRef,
+  radio,
+  fullWidth,
+}: {
+  label: string;
+  secondary?: string;
+  disabled?: boolean;
+  selected?: boolean;
+  onPress: () => void;
+  triggerRef?: Ref<ComponentRef<typeof Pressable>>;
+  radio?: boolean;
+  fullWidth?: boolean;
+}) {
+  return (
+    <Pressable
+      ref={triggerRef}
+      accessibilityRole={radio ? 'radio' : 'button'}
+      accessibilityLabel={[label, secondary].filter(Boolean).join(', ')}
+      accessibilityState={radio ? { checked: !!selected, disabled } : { selected, disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.choice,
+        fullWidth && styles.fullWidth,
+        selected && styles.selected,
+        (pressed || disabled) && styles.dimmed,
+      ]}
+    >
+      <Text style={styles.label}>
+        {selected ? '✓ ' : ''}
+        {label}
+      </Text>
+      {secondary ? <Text style={styles.hint}>{secondary}</Text> : null}
+    </Pressable>
+  );
+}
+
+export function AmountRow({
+  label,
+  value,
+  emphasis,
+}: {
+  label: string;
+  value: number | null;
+  emphasis?: boolean;
+}) {
+  const style: TextStyle = emphasis ? styles.amountStrong : styles.amount;
+  return (
+    <View style={styles.amountRow}>
+      <Text style={style}>{label}</Text>
+      {value === null ? (
+        <Text accessibilityLabel="Сумма пока не рассчитана" style={style}>
+          —
+        </Text>
+      ) : (
+        <MoneyText value={value} style={style} />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: spacing.md },
+  title: { color: palette.cocoa900, fontWeight: '700', fontSize: fontSize.subtitle },
+  label: { color: palette.cocoa900, fontWeight: '600', fontSize: fontSize.small },
+  hint: { color: palette.cocoa700, fontSize: fontSize.small },
+  error: { color: palette.danger, fontSize: fontSize.small },
+  group: { gap: spacing.sm },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  choice: {
+    minHeight: hitSlopSize,
+    minWidth: hitSlopSize,
+    maxWidth: '100%',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: palette.surface,
+    borderColor: palette.borderStrong,
+    borderWidth: 1,
+    borderRadius: radius.md,
+  },
+  fullWidth: { alignSelf: 'stretch' },
+  selected: { backgroundColor: palette.caramelSoft, borderColor: palette.caramel },
+  dimmed: { opacity: 0.68 },
+  amountRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  amount: { color: palette.cocoa700, fontSize: fontSize.body },
+  amountStrong: { color: palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '700' },
+});

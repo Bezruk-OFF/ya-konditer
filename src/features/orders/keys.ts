@@ -1,0 +1,106 @@
+/**
+ * Ключи кэша заказов и фильтры выборок.
+ *
+ * Кэш общий для «Сегодня», «Календаря», «Заказов» и карточки (см. §4
+ * `plans/STAGE-2-ORDERS.md`): фильтры и страница входят в ключ, поэтому
+ * выборки не смешиваются. Ключ — детерминированная строка, а не массив:
+ * так его удобно сравнивать в тестах и хранить в `Record`.
+ *
+ * «Сегодня» и «Календарь» — те же запросы списка заказов, но с тегом
+ * (`today|`, `calendar|`). По префиксу инвалидация адресует нужное подмножество
+ * при смене дня или статуса, не трогая остальные.
+ *
+ * Список активных статусов выводится из домена (`isActiveStatus`), а не
+ * задаётся вторым массивом на экране: правило принадлежит домену статусов.
+ */
+
+import type { DateOnly } from '@/lib/dates';
+import { addDaysToDateOnly, endOfMonthDateOnly, startOfMonthDateOnly } from '@/lib/dates';
+import { isActiveStatus, ORDER_STATUSES } from '@/domain/orderStatus';
+import type { OrderStatus } from '@/domain/orderStatus';
+import type { OrderFilters, SortDirection } from '@/data/repositories/shared';
+
+/** Активные статусы: не выдан и не отменён. Вход фильтров «Сегодня»/календаря. */
+export const ACTIVE_STATUSES: OrderStatus[] = ORDER_STATUSES.filter(isActiveStatus);
+
+/** Размер выдачи быстрого поиска справочников по умолчанию. */
+export const DEFAULT_OPTION_LIMIT = 20;
+
+/** Сортировка по сроку; по умолчанию — вперёд (хронологически). */
+function sortToken(sort: SortDirection | undefined): string {
+    return sort ?? 'due_asc';
+}
+
+/** Статусы фильтра в детерминированном виде: `*` — без ограничения. */
+function statusToken(statuses: readonly OrderStatus[] | undefined): string {
+    if (statuses === undefined) return '*';
+    return [...statuses].sort().join(',');
+}
+
+/**
+ * Ключ выборки списка заказов.
+ *
+ * `tag` отделяет однотипные выборки: обычные «Заказы» (`orders`), «Сегодня»
+ * (`today`) и «Календарь» (`calendar`). Все параметры, влияющие на состав и
+ * порядок строк, входят в ключ — включая страницу и поисковую строку.
+ */
+export function ordersQueryKey(filters: OrderFilters = {}, tag = 'orders'): string {
+    const query = (filters.query ?? '').trim().toLowerCase();
+    return [
+        tag,
+        statusToken(filters.statuses),
+        filters.dueFrom ?? '',
+        filters.dueTo ?? '',
+        query,
+        sortToken(filters.sort),
+        filters.page === undefined ? 'all' : String(filters.page),
+    ].join('|');
+}
+
+/** Фильтры «Сегодня»: активные заказы со сроком до завтра включительно. */
+export function todayFilters(day: DateOnly): OrderFilters {
+  return {
+    statuses: ACTIVE_STATUSES,
+    dueTo: addDaysToDateOnly(day, 1),
+    sort: 'due_asc',
+  };
+}
+
+/** Ключ выборки «Сегодня» для указанного локального дня. */
+export function todayQueryKey(day: DateOnly): string {
+    return ordersQueryKey(todayFilters(day), 'today');
+}
+
+/** Фильтры календаря: активные заказы месяца в хронологическом порядке. */
+export function calendarFilters(month: DateOnly): OrderFilters {
+    const first = startOfMonthDateOnly(month);
+    return {
+        statuses: ACTIVE_STATUSES,
+        dueFrom: first,
+        dueTo: endOfMonthDateOnly(first),
+        sort: 'due_asc',
+    };
+}
+
+/** Ключ выборки календаря; месяц нормализуется к первому числу. */
+export function calendarQueryKey(month: DateOnly): string {
+    return ordersQueryKey(calendarFilters(month), 'calendar');
+}
+
+/** Ключ выборки обычного списка «Заказы». */
+export function ordersListKey(filters: OrderFilters = {}): string {
+    return ordersQueryKey(filters, 'orders');
+}
+
+/** Префикс ключей «Сегодня» — по нему инвалидация находит дневные выборки. */
+export const TODAY_KEY_PREFIX = 'today|';
+
+/** Ключ поиска клиентов. */
+export function clientsQueryKey(query: string, limit: number): string {
+    return `clients|${(query ?? '').trim().toLowerCase()}|${limit}`;
+}
+
+/** Ключ поиска изделий. */
+export function productsQueryKey(query: string, limit: number): string {
+    return `products|${(query ?? '').trim().toLowerCase()}|${limit}`;
+}

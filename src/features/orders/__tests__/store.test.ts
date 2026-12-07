@@ -1,0 +1,461 @@
+/**
+ * Тесты общего кэша заказов (стор, ключи, инвалидация).
+ *
+ * Стенд — настоящий SQLite (`node:sqlite`) из `src/data/__tests__/support`:
+ * проверяются именно те запросы, которые порождают репозитории, а не их копия.
+ * Стор React-независим, поэтому весь слой §4 проверяется без устройства:
+ *
+ * - ключи выборок и их детерминированность;
+ * - дедупликация одновременных чтений по ключу;
+ * - отбрасывание ответов чтения, устаревших после мутации;
+ * - правила инвалидации при создании, смене статуса, платеже, настройке и
+ *   быстром создании справочника;
+ * - единый баланс по ID и текущему дню (через доменный селектор).
+ */
+
+import { calculateOrderBalance } from '@/domain/balance';
+import { ORDER_STATUSES, isActiveStatus } from '@/domain/orderStatus';
+import type {
+    AddPaymentInput,
+    CreateOrderInput,
+    OrderFilters,
+} from '@/data/repositories/shared';
+import { createTestContext, insertClient } from '@/data/__tests__/support/node-sqlite';
+import type { TestContext } from '@/data/__tests__/support/node-sqlite';
+
+import { createOrdersStore } from '../store';
+import type { OrdersService } from '../service';
+import {
+    ACTIVE_STATUSES,
+    calendarFilters,
+    calendarQueryKey,
+    clientsQueryKey,
+    ordersQueryKey,
+    productsQueryKey,
+    todayFilters,
+    todayQueryKey,
+} from '../keys';
+
+const TODAY = '2026-12-05';
+
+/** Собирает сервис над репозиториями тестового стенда и стор над ним. */
+function makeStore(ctx: TestContext) {
+    const service: OrdersService = {
+        db: ctx.db,
+        deps: ctx.deps,
+        orders: ctx.orders,
+        clients: ctx.clients,
+        payments: ctx.payments,
+        products: ctx.products,
+        settings: ctx.settings,
+    };
+
+    const api = createOrdersStore(service);
+    api.setToday(TODAY);
+
+    return { api, service };
+}
+
+/** Простое создание заказа для тестов. */
+function orderInput(clientId: string, dueDate = '2026-12-06'): CreateOrderInput {
+    return {
+        clientId,
+        items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 300_000 }],
+        dueDate,
+        fulfillment: 'pickup',
+    };
+}
+
+/** Ожидаемая сводка платежей для сравнения. */
+function paymentInput(amount: number): AddPaymentInput {
+    return { amount, paidAt: '2026-12-05T09:00:00.000Z', method: 'cash' };
+}
+
+describe('ключи кэша', () => {
+    it('строит детерминированный ключ с тегом, статусами, датами, поиском и страницей', () => {
+        const filters: OrderFilters = {
+            statuses: ['ready', 'new'],
+            dueFrom: '2026-12-01',
+            dueTo: '2026-12-31',
+            query: '  МАРИЯ ',
+            sort: 'due_desc',
+            page: 2,
+        };
+
+        // Статусы нормализуются сортировкой, поиск — нижним регистром и trim.
+        expect(ordersQueryKey(filters)).toBe(
+            'orders|new,ready|2026-12-01|2026-12-31|мария|due_desc|2',
+        );
+        // Порядок статусов во входе не влияет на ключ.
+        expect(ordersQueryKey({ ...filters, statuses: ['new', 'ready'] })).toBe(
+            ordersQueryKey(filters),
+        );
+    });
+
+    it('без ограничений подставляет отсутствие фильтра, а не пустой набор статусов', () => {
+      expect(ordersQueryKey({})).toBe('orders|*||||due_asc|all');
+    });
+
+    it('«Сегодня»: активные статусы и срок до завтра включительно', () => {
+        const filters = todayFilters(TODAY);
+        expect(filters.statuses).toEqual(ACTIVE_STATUSES);
+        expect(filters.dueTo).toBe('2026-12-06');
+        expect(filters.dueFrom).toBeUndefined();
+        expect(todayQueryKey(TODAY).startsWith('today|')).toBe(true);
+    });
+
+    it('календарь: активные заказы месяца, границы — первое и последнее число', () => {
+        const filters = calendarFilters('2026-12-15');
+        expect(filters.statuses).toEqual(ACTIVE_STATUSES);
+        expect(filters.dueFrom).toBe('2026-12-01');
+        expect(filters.dueTo).toBe('2026-12-31');
+        // Месяц нормализуется к первому числу: ключ от 15-го и от 1-го совпадает.
+        expect(calendarQueryKey('2026-12-15')).toBe(calendarQueryKey('2026-12-01'));
+    });
+
+    it('активные статусы выводятся из домена, а не задаются вторым массивом', () => {
+        expect(ACTIVE_STATUSES).toEqual(ORDER_STATUSES.filter(isActiveStatus));
+    });
+
+    it('ключи справочников нормализуют запрос', () => {
+        expect(clientsQueryKey(' Мария ', 10)).toBe('clients|мария|10');
+        expect(productsQueryKey('НАПОЛЕОН', 5)).toBe('products|наполеон|5');
+    });
+});
+
+describe('чтение выборок', () => {
+    it('загружает список, кладёт сводки по ID и делает их доступными селектору', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        await api.createOrder(orderInput('c1'));
+        await api.loadOrders({});
+
+        const state = api.getState();
+        const rows = api.selectors.orderList(state);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.clientName).toBe('Мария');
+        expect(api.selectors.queryMeta(state, ordersQueryKey({}))?.status).toBe('ready');
+    });
+
+    it('передаёт фильтры в репозиторий как есть', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api, service } = makeStore(ctx);
+
+        const captured: OrderFilters[] = [];
+        const original = service.orders.list;
+        service.orders.list = (filters) => {
+            captured.push(filters ?? {});
+            return original(filters);
+        };
+
+        const filters: OrderFilters = { statuses: ['new'], dueFrom: '2026-12-01' };
+        await api.loadOrders(filters);
+
+        expect(captured[0]).toEqual(filters);
+    });
+
+    it('дедуплицирует одновременные чтения по одному ключу', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api, service } = makeStore(ctx);
+
+        let listCalls = 0;
+        const original = service.orders.list;
+        service.orders.list = (filters) => {
+            listCalls += 1;
+            return original(filters);
+        };
+
+        await Promise.all([api.loadOrders({}), api.loadOrders({}), api.loadOrders({})]);
+
+        expect(listCalls).toBe(1);
+    });
+
+    it('отсутствующий заказ — не ошибка: карточки нет, но запрос «готов»', async () => {
+        const ctx = createTestContext();
+        const { api } = makeStore(ctx);
+
+        await api.loadOrder('нет-такого');
+
+        const state = api.getState();
+        expect(api.selectors.orderDetail(state, 'нет-такого')).toBeUndefined();
+        expect(api.selectors.queryMeta(state, 'order|нет-такого')?.status).toBe('ready');
+    });
+
+    it('ошибка чтения фиксируется как error и повторяется при следующем вызове', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api, service } = makeStore(ctx);
+
+        const original = service.orders.list;
+        let fail = true;
+        service.orders.list = (filters) => {
+            if (fail) return Promise.reject(new Error('сбой чтения'));
+            return original(filters);
+        };
+
+        await api.loadOrders({});
+        expect(api.selectors.queryMeta(api.getState(), ordersQueryKey({}))?.status).toBe('error');
+
+        fail = false;
+        await api.loadOrders({});
+        expect(api.selectors.queryMeta(api.getState(), ordersQueryKey({}))?.status).toBe('ready');
+    });
+});
+
+describe('инвалидация при мутациях', () => {
+    it('создание инвалидирует страницы, «Сегодня» и календарь, включая пустые результаты', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        // Закэшированный пустой результат: фильтр по статусу, которого нет.
+        const emptyFilters: OrderFilters = { statuses: ['delivered'] };
+        await api.loadOrders(emptyFilters);
+        await api.loadCalendar('2026-12-15');
+        const ordersKey = ordersQueryKey(emptyFilters);
+        const calendarKey = calendarQueryKey('2026-12-15');
+
+        // Пока мутаций не было, данные свежие.
+        expect(api.selectors.isQueryStale(api.getState(), ordersKey)).toBe(false);
+
+        await api.createOrder(orderInput('c1'));
+
+        const state = api.getState();
+        expect(api.selectors.isQueryStale(state, ordersKey)).toBe(true);
+        expect(api.selectors.isQueryStale(state, calendarKey)).toBe(true);
+    });
+
+    it('смена статуса помечает устаревшими выборки, зависящие от членства', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const created = await api.createOrder(orderInput('c1'));
+        await api.loadOrders({});
+        await api.loadCalendar('2026-12-06');
+        await api.loadToday(TODAY);
+
+        const ordersKey = ordersQueryKey({});
+        const calendarKey = calendarQueryKey('2026-12-06');
+        const todayKey = todayQueryKey(TODAY);
+
+        await api.changeStatus(created.id, { to: 'confirmed', expectedStatus: 'new' });
+
+        const state = api.getState();
+        expect(api.selectors.isQueryStale(state, ordersKey)).toBe(true);
+        expect(api.selectors.isQueryStale(state, calendarKey)).toBe(true);
+        expect(api.selectors.isQueryStale(state, todayKey)).toBe(true);
+    });
+
+    it('платёж меняет баланс и «Сегодня», но не состав календаря и «Заказов»', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const created = await api.createOrder(orderInput('c1'));
+        await api.loadOrders({});
+        await api.loadCalendar('2026-12-06');
+        await api.loadToday(TODAY);
+
+        const ordersKey = ordersQueryKey({});
+        const calendarKey = calendarQueryKey('2026-12-06');
+        const todayKey = todayQueryKey(TODAY);
+
+        await api.addPayment(created.id, paymentInput(100_000));
+
+        const state = api.getState();
+        // Состав по статусу/периоду и календарь не меняются — остаются свежими.
+        expect(api.selectors.isQueryStale(state, ordersKey)).toBe(false);
+        expect(api.selectors.isQueryStale(state, calendarKey)).toBe(false);
+        // «Сегодня» пересобирает группы из тех же кандидатов — помечается.
+        expect(api.selectors.isQueryStale(state, todayKey)).toBe(true);
+
+        // Баланс обновился без второго запроса: деньги считаются из снимка.
+        expect(api.selectors.orderDueToday(state, created.id)).toBe(200_000);
+    });
+
+    it('отбрасывает ответ чтения, устаревший после мутации, и сохраняет признак устаревания', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const key = ordersQueryKey({});
+        const original = ctx.orders.list;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        ctx.orders.list = async (filters) => {
+            await gate;
+            return original(filters);
+        };
+
+        const pending = api.loadOrders({});
+        await Promise.resolve();
+
+        // Мутация приходит, пока чтение в полёте: ключ помечается устаревшим.
+        await api.createOrder(orderInput('c1'));
+        release();
+        await pending;
+
+        const state = api.getState();
+        // Ответ устаревшего чтения не применился: страницы для ключа нет.
+        expect(state.pages[key]).toBeUndefined();
+        expect(api.selectors.isQueryStale(state, key)).toBe(true);
+        expect(state.droppedReads).toBeGreaterThan(0);
+    });
+
+    it('устаревшая выборка перечитывается по следующему вызову без force', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const filters: OrderFilters = { statuses: ['new'] };
+        await api.loadOrders(filters);
+        expect(api.selectors.orderList(api.getState(), filters)).toHaveLength(0);
+
+        await api.createOrder(orderInput('c1'));
+
+        // Ключ устарел; повторный вызов без force перечитывает его.
+        await api.loadOrders(filters);
+
+        const state = api.getState();
+        expect(api.selectors.isQueryStale(state, ordersQueryKey(filters))).toBe(false);
+        expect(api.selectors.orderList(state, filters)).toHaveLength(1);
+    });
+
+    it('смена локального дня помечает «Сегодня» устаревшей', async () => {
+        const ctx = createTestContext();
+        const { api } = makeStore(ctx);
+
+        await api.loadToday(TODAY);
+        expect(api.selectors.isQueryStale(api.getState(), todayQueryKey(TODAY))).toBe(false);
+
+        api.setToday('2026-12-06');
+
+        expect(api.getState().today).toBe('2026-12-06');
+        expect(api.selectors.isQueryStale(api.getState(), todayQueryKey(TODAY))).toBe(true);
+    });
+});
+
+describe('настройки и справочники', () => {
+    it('читает штатный снимок со значениями по умолчанию', async () => {
+        const ctx = createTestContext();
+        const { api } = makeStore(ctx);
+
+        await api.loadSettings();
+
+        const state = api.getState();
+        expect(state.settingsLoaded).toBe(true);
+        expect(state.settings.daily_order_limit).toBe(3);
+        expect(state.settings.currency).toBe('RUB');
+    });
+
+    it('запись настройки обновляет общий снимок, не перечитывая заказы', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        await api.loadOrders({});
+        const revisionBefore = api.getState().dataRevision;
+
+        await api.setSetting('daily_order_limit', 5);
+
+        const state = api.getState();
+        expect(state.settings.daily_order_limit).toBe(5);
+        // Заказы не инвалидируются и ревизия данных не меняется.
+        expect(state.dataRevision).toBe(revisionBefore);
+        expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
+    });
+
+    it('быстрое создание клиента обновляет варианты поиска и не трогает заказы', async () => {
+        const ctx = createTestContext();
+        const { api } = makeStore(ctx);
+
+        await api.loadOrders({});
+        const revisionBefore = api.getState().dataRevision;
+
+        const option = await api.createClient({ name: 'Новый клиент' });
+
+        const state = api.getState();
+        expect(option.name).toBe('Новый клиент');
+        expect(state.clientOptions[clientsQueryKey('Новый клиент', 20)]).toEqual([option]);
+        expect(state.dataRevision).toBe(revisionBefore);
+    });
+
+    it('быстрое создание изделия обновляет варианты поиска', async () => {
+        const ctx = createTestContext();
+        const { api } = makeStore(ctx);
+
+        const option = await api.createProduct({ name: 'Эклер', basePrice: 15_000 });
+
+        const state = api.getState();
+        expect(state.productOptions[productsQueryKey('Эклер', 20)]).toEqual([option]);
+    });
+
+    it('запоздавший ответ поиска клиентов не перезаписывает более свежий', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const original = ctx.clients.search;
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        let call = 0;
+        ctx.clients.search = async (query, limit) => {
+            call += 1;
+            if (call === 1) await firstGate;
+            return original(query, limit);
+        };
+
+        const slow = api.searchClients('', 20);
+        const fast = api.searchClients('', 20);
+        await fast;
+        releaseFirst();
+        await slow;
+
+        // Побеждает свежий (второй) ответ; устаревший отброшен.
+        expect(api.getState().droppedReads).toBeGreaterThan(0);
+        expect(api.getState().clientOptions[clientsQueryKey('', 20)]).toBeDefined();
+    });
+});
+
+describe('селекторы баланса', () => {
+    it('считает баланс той же доменной формулой, что и репозиторий', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const created = await api.createOrder(orderInput('c1', TODAY));
+        await api.loadOrders({});
+
+        const state = api.getState();
+        const summary = api.selectors.orderSummary(state, created.id);
+        expect(summary).toBeDefined();
+
+        const expected = calculateOrderBalance(summary!, TODAY);
+        expect(api.selectors.orderBalance(state, created.id)).toEqual(expected);
+        expect(api.selectors.orderDueToday(state, created.id)).toBe(300_000);
+    });
+
+    it('после полной оплаты остаток нулевой, переплата вынесена отдельно', async () => {
+        const ctx = createTestContext();
+        insertClient(ctx, { id: 'c1', name: 'Мария' });
+        const { api } = makeStore(ctx);
+
+        const created = await api.createOrder(orderInput('c1', TODAY));
+        await api.addPayment(created.id, paymentInput(350_000));
+
+        const state = api.getState();
+        const balance = api.selectors.orderBalance(state, created.id);
+        expect(balance?.due).toBe(0);
+        expect(balance?.overpaid).toBe(50_000);
+        expect(balance?.isOverpaid).toBe(true);
+    });
+});

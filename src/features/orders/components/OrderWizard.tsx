@@ -1,0 +1,331 @@
+import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
+import { useCallback, useRef, useState, type ComponentRef } from 'react';
+import { FormProvider, useForm, useWatch } from 'react-hook-form';
+import {
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { RepositoryError } from '@/data/repositories/types';
+import { Button } from '@/ui/Button';
+import { Card } from '@/ui/Card';
+import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
+import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { useCreateOrder, useSettings, useToday } from '../hooks';
+import {
+  changeDraftClient,
+  evaluateOrderDraft,
+  newOrderDraft,
+  nextWizardStep,
+  orderWizardError,
+  previousWizardStep,
+  WIZARD_STEPS,
+  type OrderDraft,
+  type WizardField,
+  type WizardStep,
+} from '../orderWizard';
+import { WizardClientStep } from './wizard/WizardCatalog';
+import { AmountRow, Choice, WizardError, WizardHint } from './wizard/WizardFields';
+import { WizardDetailsStep, WizardItemsStep } from './wizard/WizardSteps';
+
+export function OrderWizard({ dueDate }: { dueDate: unknown }) {
+  const [initialDraft] = useState(() => newOrderDraft(dueDate, new Date()));
+  const form = useForm<OrderDraft>({ defaultValues: initialDraft, shouldUnregister: false });
+  const draft = useWatch({ control: form.control }) as OrderDraft;
+  const [step, setStep] = useState<WizardStep>(0);
+  const [attempted, setAttempted] = useState<WizardStep[]>([]);
+  const [saveError, setSaveError] = useState<string>();
+  const [clientOpen, setClientOpen] = useState(false);
+  const [productOpen, setProductOpen] = useState(false);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [exitRequested, setExitRequested] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const repeatRemoval = useRef<(() => void) | null>(null);
+  const submitInFlight = useRef(false);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const backTrigger = useRef<ComponentRef<typeof Pressable>>(null);
+  const settings = useSettings();
+  const today = useToday();
+  const { submit, busy } = useCreateOrder();
+  const amounts = evaluateOrderDraft(draft, today, settings.values.prepayment_threshold);
+  const isDirty = form.formState.isDirty;
+  const saving = busy || quickBusy;
+
+  const moveTo = useCallback((next: WizardStep) => {
+    Keyboard.dismiss();
+    setStep(next);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, []);
+  const askExit = useCallback((repeat?: () => void) => {
+    Keyboard.dismiss();
+    repeatRemoval.current = repeat ?? null;
+    setExitRequested(true);
+  }, []);
+  const disablePrevention = usePreventRemove(
+    !leaving && (saving || isDirty || step > 0 || clientOpen || productOpen || exitRequested),
+    ({ repeat }) => {
+      if (submitInFlight.current || saving) return;
+      if (clientOpen) {
+        setClientOpen(false);
+        return;
+      }
+      if (productOpen) {
+        setProductOpen(false);
+        return;
+      }
+      if (exitRequested) {
+        setExitRequested(false);
+        return;
+      }
+      const previous = previousWizardStep(step);
+      if (previous !== null) moveTo(previous);
+      else askExit(repeat);
+    },
+  );
+  const leave = useCallback(() => {
+    setLeaving(true);
+    disablePrevention();
+    const repeat = repeatRemoval.current;
+    if (repeat) repeat();
+    else if (router.canGoBack()) router.back();
+    else router.replace('/orders');
+  }, [disablePrevention]);
+  const back = useCallback(() => {
+    if (saving || leaving || submitInFlight.current) return;
+    const previous = previousWizardStep(step);
+    if (previous !== null) moveTo(previous);
+    else if (isDirty) askExit();
+    else leave();
+  }, [askExit, isDirty, leave, leaving, moveTo, saving, step]);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        back();
+        return true;
+      });
+      return () => subscription.remove();
+    }, [back]),
+  );
+  const fieldError = (field: WizardField) =>
+    amounts.issues.find((issue) => issue.field === field && attempted.includes(issue.step))
+      ?.message;
+  const advance = () => {
+    const issues = evaluateOrderDraft(
+      form.getValues(),
+      today,
+      settings.values.prepayment_threshold,
+    ).issues;
+    setAttempted((prior) => (prior.includes(step) ? prior : [...prior, step]));
+    moveTo(nextWizardStep(step, issues));
+  };
+  const save = async () => {
+    if (submitInFlight.current || saving) return;
+    const evaluation = evaluateOrderDraft(
+      form.getValues(),
+      today,
+      settings.values.prepayment_threshold,
+    );
+    setAttempted([0, 1, 2]);
+    if (!evaluation.input) {
+      moveTo(evaluation.issues[0]?.step ?? 2);
+      return;
+    }
+    Keyboard.dismiss();
+    submitInFlight.current = true;
+    setSaveError(undefined);
+    try {
+      const order = await submit(evaluation.input);
+      if (!order) return;
+      // Preserve the originating tab beneath the new card. A direct link has
+      // no prior tab, so the card's existing fallback returns to /orders.
+      setLeaving(true);
+      disablePrevention();
+      router.replace({ pathname: '/order/[id]', params: { id: order.id } });
+    } catch (error) {
+      setSaveError(orderWizardError(error, 'заказ'));
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      if (
+        error instanceof RepositoryError &&
+        (error.code === 'conflict' || error.code === 'not_found')
+      ) {
+        setRefreshKey((value) => value + 1);
+        moveTo(0);
+      }
+    } finally {
+      submitInFlight.current = false;
+    }
+  };
+
+  return (
+    <FormProvider {...form}>
+      <Stack.Screen options={{ gestureEnabled: false }} />
+      <SafeAreaView style={styles.screen}>
+        <KeyboardAvoidingView
+          style={styles.keyboard}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <ScrollView
+            ref={scroll}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={styles.content}
+          >
+            <View style={styles.header}>
+              <Choice label="Назад" onPress={back} disabled={saving} triggerRef={backTrigger} />
+              <Text accessibilityRole="header" style={styles.title}>
+                Новый заказ
+              </Text>
+            </View>
+            <View
+              style={styles.progress}
+              accessibilityLabel={`Шаг ${step + 1} из 3. ${WIZARD_STEPS[step]}`}
+            >
+              <Text accessibilityLiveRegion="polite" style={styles.stepTitle}>
+                Шаг {step + 1} из 3 · {WIZARD_STEPS[step]}
+              </Text>
+              <View style={styles.progressBars} accessible={false}>
+                {WIZARD_STEPS.map((name, index) => (
+                  <View key={name} style={[styles.bar, index <= step && styles.barActive]} />
+                ))}
+              </View>
+            </View>
+            <WizardError message={saveError} />
+            {attempted.includes(step) && amounts.issues.some((issue) => issue.step === step) ? (
+              <WizardError message="Проверьте отмеченные поля, чтобы продолжить." />
+            ) : null}
+            {step === 0 ? (
+              <WizardClientStep
+                client={draft.client}
+                error={fieldError('client')}
+                open={clientOpen}
+                onOpenChange={setClientOpen}
+                onQuickBusy={setQuickBusy}
+                refreshKey={refreshKey}
+                onSelect={(client) => {
+                  const next = changeDraftClient(form.getValues(), client);
+                  form.setValue('client', client, { shouldDirty: true });
+                  form.setValue('delivery', next.delivery, { shouldDirty: true });
+                }}
+              />
+            ) : null}
+            {step === 1 ? (
+              <WizardItemsStep
+                draft={draft}
+                amounts={amounts}
+                error={fieldError}
+                productOpen={productOpen}
+                onProductOpen={() => setProductOpen(true)}
+                onProductClose={() => setProductOpen(false)}
+                onQuickBusy={setQuickBusy}
+              />
+            ) : null}
+            {step === 2 ? (
+              <>
+                <WizardDetailsStep
+                  draft={draft}
+                  amounts={amounts}
+                  error={fieldError}
+                  busy={saving}
+                />
+                {settings.isError ? (
+                  <Card muted>
+                    <View style={styles.stack}>
+                      <WizardError message="Не удалось загрузить настройку подсказки о предоплате." />
+                      <WizardHint>
+                        Показан ориентир по умолчанию. Сумму фактической оплаты можно указать
+                        вручную.
+                      </WizardHint>
+                      <Button
+                        title="Повторить загрузку настроек"
+                        variant="secondary"
+                        onPress={() => void settings.reload()}
+                      />
+                    </View>
+                  </Card>
+                ) : !settings.loaded ? (
+                  <WizardHint>Загружаем настройку подсказки о предоплате…</WizardHint>
+                ) : null}
+              </>
+            ) : null}
+          </ScrollView>
+          <View style={styles.footer}>
+            <View style={styles.footerContent}>
+              {step > 0 ? <AmountRow label="Итого" value={amounts.totalAmount} emphasis /> : null}
+              {busy ? (
+                <Text accessibilityLiveRegion="polite" style={styles.message}>
+                  Сохраняем заказ…
+                </Text>
+              ) : null}
+              <Button
+                title={step < 2 ? 'Далее' : 'Сохранить заказ'}
+                onPress={step < 2 ? advance : () => void save()}
+                loading={busy}
+                disabled={quickBusy || leaving}
+                fullWidth
+              />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+      <SheetTriggerContext.Provider value={backTrigger}>
+        <Sheet
+          visible={exitRequested}
+          title="Выйти из мастера?"
+          onClose={() => setExitRequested(false)}
+          footer={
+            <>
+              <Button title="Продолжить оформление" onPress={() => setExitRequested(false)} />
+              <Button title="Выйти без сохранения" variant="danger" onPress={leave} />
+            </>
+          }
+        >
+          <WizardHint>
+            Черновик заказа будет удалён. Клиенты и изделия, которые вы уже сохранили, останутся в
+            справочниках.
+          </WizardHint>
+        </Sheet>
+      </SheetTriggerContext.Provider>
+    </FormProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
+  keyboard: { flex: 1 },
+  content: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    padding: spacing.lg,
+    paddingBottom: spacing.xxl,
+    gap: spacing.lg,
+  },
+  header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700', flexShrink: 1 },
+  progress: { gap: spacing.sm },
+  stepTitle: { color: palette.cocoa700, fontSize: fontSize.body, fontWeight: '600' },
+  progressBars: { flexDirection: 'row', gap: spacing.sm },
+  bar: { flex: 1, height: spacing.xs, backgroundColor: palette.border, borderRadius: radius.pill },
+  barActive: { backgroundColor: palette.cocoa500 },
+  stack: { gap: spacing.md },
+  footer: { backgroundColor: palette.surface, borderTopWidth: 1, borderTopColor: palette.border },
+  footerContent: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    gap: spacing.sm,
+  },
+  message: { color: palette.cocoa700, fontSize: fontSize.small },
+});
