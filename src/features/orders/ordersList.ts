@@ -43,14 +43,14 @@ export const FILTER_STATUSES: readonly OrderStatus[] = SIMPLE_VISIBLE_STATUSES;
 
 /** Значения панели фильтров вкладки «Заказы». */
 export interface OrdersListFilterValues {
-    /** Выбранные статусы. Пустой набор — «Все»: без ограничения по статусу. */
-    statuses: OrderStatus[];
-    /** Включительная нижняя граница срока; пустая строка — граница не задана. */
-    dueFrom: DateOnly | '';
-    /** Включительная верхняя граница срока; пустая строка — граница не задана. */
-    dueTo: DateOnly | '';
-    /** Поисковая строка: имя клиента или телефон. */
-    query: string;
+  /** Выбранные статусы. Пустой набор — «Все»: без ограничения по статусу. */
+  statuses: OrderStatus[];
+  /** Включительная нижняя граница срока; пустая строка — граница не задана. */
+  dueFrom: DateOnly | '';
+  /** Включительная верхняя граница срока; пустая строка — граница не задана. */
+  dueTo: DateOnly | '';
+  /** Поисковая строка: имя клиента или телефон. */
+  query: string;
 }
 
 /**
@@ -58,15 +58,15 @@ export interface OrdersListFilterValues {
  * Именно этот набор считается «без активных фильтров» для кнопки сброса.
  */
 export const DEFAULT_ORDERS_LIST_FILTERS: OrdersListFilterValues = {
-    statuses: ['in_progress'],
-    dueFrom: '',
-    dueTo: '',
-    query: '',
+  statuses: ['in_progress'],
+  dueFrom: '',
+  dueTo: '',
+  query: '',
 };
 
 /** Порядок чипов-статусов: доменный порядок среди видимых значений. */
 export function statusFilterOrder(): readonly OrderStatus[] {
-    return FILTER_STATUSES;
+  return FILTER_STATUSES;
 }
 
 /**
@@ -76,34 +76,34 @@ export function statusFilterOrder(): readonly OrderStatus[] {
  * детерминированным независимо от того, как кондитер выбирал чипы.
  */
 export function toggleStatusFilter(
-    statuses: readonly OrderStatus[],
-    status: OrderStatus,
+  statuses: readonly OrderStatus[],
+  status: OrderStatus,
 ): OrderStatus[] {
-    const selected = new Set(statuses);
-    if (selected.has(status)) selected.delete(status);
-    else selected.add(status);
+  const selected = new Set(statuses);
+  if (selected.has(status)) selected.delete(status);
+  else selected.add(status);
 
-    return ORDER_STATUSES.filter((candidate) => selected.has(candidate));
+  return ORDER_STATUSES.filter((candidate) => selected.has(candidate));
 }
 
 /** «Все статусы»: пустой набор означает отсутствие фильтра по статусу. */
 export function selectAllStatuses(): OrderStatus[] {
-    return [];
+  return [];
 }
 
 /** Совпадают ли наборы статусов независимо от порядка. */
 function sameStatuses(left: readonly OrderStatus[], right: readonly OrderStatus[]): boolean {
-    return left.length === right.length && left.every((status) => right.includes(status));
+  return left.length === right.length && left.every((status) => right.includes(status));
 }
 
 /** Отличаются ли фильтры от состояния по умолчанию («В работе», без границ и поиска). */
 export function hasActiveFilters(values: OrdersListFilterValues): boolean {
-    return (
-        !sameStatuses(values.statuses, DEFAULT_ORDERS_LIST_FILTERS.statuses) ||
-        values.dueFrom !== '' ||
-        values.dueTo !== '' ||
-        values.query.trim() !== ''
-    );
+  return (
+    !sameStatuses(values.statuses, DEFAULT_ORDERS_LIST_FILTERS.statuses) ||
+    values.dueFrom !== '' ||
+    values.dueTo !== '' ||
+    values.query.trim() !== ''
+  );
 }
 
 /**
@@ -113,30 +113,27 @@ export function hasActiveFilters(values: OrdersListFilterValues): boolean {
  * «фильтра нет» и «фильтр пустой».
  */
 export function toOrderFilters(values: OrdersListFilterValues): OrderFilters {
-    const filters: OrderFilters = { sort: ORDERS_LIST_SORT };
+  const filters: OrderFilters = { sort: ORDERS_LIST_SORT };
 
-    if (values.statuses.length > 0) filters.statuses = [...values.statuses];
-    if (values.dueFrom !== '') filters.dueFrom = values.dueFrom;
-    if (values.dueTo !== '') filters.dueTo = values.dueTo;
+  if (values.statuses.length > 0) filters.statuses = [...values.statuses];
+  if (values.dueFrom !== '') filters.dueFrom = values.dueFrom;
+  if (values.dueTo !== '') filters.dueTo = values.dueTo;
 
-    const query = values.query.trim();
-    if (query !== '') filters.query = query;
+  const query = values.query.trim();
+  if (query !== '') filters.query = query;
 
-    return filters;
+  return filters;
 }
 
 /** Фильтры конкретной страницы: страница входит в ключ выборки (§4). */
-export function ordersListPageFilters(
-    values: OrdersListFilterValues,
-    page: number,
-): OrderFilters {
-    return { ...toOrderFilters(values), page };
+export function ordersListPageFilters(values: OrdersListFilterValues, page: number): OrderFilters {
+  return { ...toOrderFilters(values), page };
 }
 
 /** Ошибка периода: начало позже конца. Для `YYYY-MM-DD` сравнение лексикографично. */
 export function periodError(dueFrom: DateOnly | '', dueTo: DateOnly | ''): string | null {
-    if (dueFrom !== '' && dueTo !== '' && dueFrom > dueTo) {
-        return 'Начало периода позже конца';
-    }
-    return null;
+  if (dueFrom !== '' && dueTo !== '' && dueFrom > dueTo) {
+    return 'Начало периода позже конца';
+  }
+  return null;
 }

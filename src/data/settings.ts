@@ -37,49 +37,49 @@ export type Currency = 'RUB';
 
 /** Строгий набор значений для каждого ключа. */
 export interface SettingsValues {
-    currency: Currency;
-    tax_mode: TaxMode;
-    /** Проценты от 0 до 100; дробные ставки допустимы. */
-    tax_rate_individual: number;
-    tax_rate_legal: number;
-    /** Положительное безопасное целое, заказов в день. */
-    daily_order_limit: number;
-    /**
-     * Включён ли дневной лимит. Выключенное состояние — отдельный флаг, а не
-     * значение лимита: число в `daily_order_limit` сохраняется. При выключении
-     * календарь показывает только число заказов, без категорий и свободных мест.
-     */
-    daily_order_limit_enabled: boolean;
-    revenue_basis: RevenueBasis;
-    /** Целые проценты от 0 до 100; 0 выключает подсказку о предоплате. */
-    prepayment_threshold: number;
-    tax_in_net_profit: boolean;
-    /** Неотрицательное безопасное целое, копейки в час. */
-    labor_rate_per_hour: number;
-    /** Неотрицательное безопасное целое, копейки. */
-    packaging_cost_default: number;
+  currency: Currency;
+  tax_mode: TaxMode;
+  /** Проценты от 0 до 100; дробные ставки допустимы. */
+  tax_rate_individual: number;
+  tax_rate_legal: number;
+  /** Положительное безопасное целое, заказов в день. */
+  daily_order_limit: number;
+  /**
+   * Включён ли дневной лимит. Выключенное состояние — отдельный флаг, а не
+   * значение лимита: число в `daily_order_limit` сохраняется. При выключении
+   * календарь показывает только число заказов, без категорий и свободных мест.
+   */
+  daily_order_limit_enabled: boolean;
+  revenue_basis: RevenueBasis;
+  /** Целые проценты от 0 до 100; 0 выключает подсказку о предоплате. */
+  prepayment_threshold: number;
+  tax_in_net_profit: boolean;
+  /** Неотрицательное безопасное целое, копейки в час. */
+  labor_rate_per_hour: number;
+  /** Неотрицательное безопасное целое, копейки. */
+  packaging_cost_default: number;
 }
 
 /** Диагностика повреждённого значения: ключ, сырая строка и причина. */
 export interface SettingsIssue {
-    key: SettingsKey;
-    raw: string;
-    reason: string;
+  key: SettingsKey;
+  raw: string;
+  reason: string;
 }
 
 /** Результат чтения всех настроек вместе с диагностикой. */
 export interface SettingsSnapshot {
-    values: SettingsValues;
-    issues: SettingsIssue[];
+  values: SettingsValues;
+  issues: SettingsIssue[];
 }
 
 /** Публичный контракт репозитория настроек. */
 export interface SettingsRepository {
-    get<K extends SettingsKey>(key: K): Promise<SettingsValues[K]>;
-    getAll(): Promise<SettingsValues>;
-    set<K extends SettingsKey>(key: K, value: SettingsValues[K]): Promise<void>;
-    /** Снимок вместе с диагностикой повреждённых строк (только чтение). */
-    readSnapshot(): Promise<SettingsSnapshot>;
+  get<K extends SettingsKey>(key: K): Promise<SettingsValues[K]>;
+  getAll(): Promise<SettingsValues>;
+  set<K extends SettingsKey>(key: K, value: SettingsValues[K]): Promise<void>;
+  /** Снимок вместе с диагностикой повреждённых строк (только чтение). */
+  readSnapshot(): Promise<SettingsSnapshot>;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -88,28 +88,28 @@ export interface SettingsRepository {
 
 /** Дробное число 0..100 включительно. */
 const percentSchema = z
-    .number()
-    .finite('Ставка должна быть конечным числом')
-    .min(0, 'Ставка не может быть отрицательной')
-    .max(100, 'Ставка не может превышать 100 %');
+  .number()
+  .finite('Ставка должна быть конечным числом')
+  .min(0, 'Ставка не может быть отрицательной')
+  .max(100, 'Ставка не может превышать 100 %');
 
 /** Положительное безопасное целое. */
 const positiveIntegerSchema = z
-    .number()
-    .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
-    .refine((value) => value > 0, { message: 'Значение должно быть больше нуля' });
+  .number()
+  .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
+  .refine((value) => value > 0, { message: 'Значение должно быть больше нуля' });
 
 /** Неотрицательное безопасное целое. */
 const nonNegativeIntegerSchema = z
-    .number()
-    .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
-    .refine((value) => value >= 0, { message: 'Значение не может быть отрицательным' });
+  .number()
+  .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
+  .refine((value) => value >= 0, { message: 'Значение не может быть отрицательным' });
 
 /** Целые проценты 0..100. */
 const integerPercentSchema = z
-    .number()
-    .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
-    .refine((value) => value >= 0 && value <= 100, { message: 'Значение должно быть от 0 до 100' });
+  .number()
+  .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
+  .refine((value) => value >= 0 && value <= 100, { message: 'Значение должно быть от 0 до 100' });
 
 /**
  * Описание одного ключа реестра.
@@ -118,122 +118,122 @@ const integerPercentSchema = z
  * подставит дефолт и зафиксирует диагностику, не перезаписывая базу.
  */
 interface SettingDefinition<K extends SettingsKey> {
-    /** Схема значения: используется при записи. */
-    schema: z.ZodType<SettingsValues[K]>;
-    /** Дефолт. */
-    defaultValue: SettingsValues[K];
-    /** Разбор сырой строки; `null` — строка повреждена. */
-    parseRaw: (raw: string) => SettingsValues[K] | null;
-    /** Сериализация значения в строку хранения. */
-    serialize: (value: SettingsValues[K]) => string;
+  /** Схема значения: используется при записи. */
+  schema: z.ZodType<SettingsValues[K]>;
+  /** Дефолт. */
+  defaultValue: SettingsValues[K];
+  /** Разбор сырой строки; `null` — строка повреждена. */
+  parseRaw: (raw: string) => SettingsValues[K] | null;
+  /** Сериализация значения в строку хранения. */
+  serialize: (value: SettingsValues[K]) => string;
 }
 
 /** Парсер числа заданного вида: строка разбирается строго, без `truthy`. */
 function numberParser(validate: (value: number) => boolean) {
-    return (raw: string): number | null => {
-        if (!/^-?\d+(\.\d+)?$/.test(raw)) return null;
-        const value = Number(raw);
-        return Number.isFinite(value) && validate(value) ? value : null;
-    };
+  return (raw: string): number | null => {
+    if (!/^-?\d+(\.\d+)?$/.test(raw)) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && validate(value) ? value : null;
+  };
 }
 
 /** Реестр: каждому ключу сопоставлены тип, схема и дефолт. */
 const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
-    currency: {
-        // v1: только RUB, без переключения валюты.
-        schema: z.literal('RUB'),
-        defaultValue: 'RUB',
-        parseRaw: (raw) => (raw === 'RUB' ? 'RUB' : null),
-        serialize: (value) => value,
-    },
-    tax_mode: {
-        schema: z.enum(['none', 'npd']),
-        defaultValue: DEFAULT_TAX_SETTINGS.mode,
-        parseRaw: (raw) => (raw === 'none' || raw === 'npd' ? raw : null),
-        serialize: (value) => value,
-    },
-    tax_rate_individual: {
-        schema: percentSchema,
-        defaultValue: DEFAULT_TAX_SETTINGS.rates.individualPercent,
-        parseRaw: numberParser((value) => value >= 0 && value <= 100),
-        serialize: (value) => String(value),
-    },
-    tax_rate_legal: {
-        schema: percentSchema,
-        defaultValue: DEFAULT_TAX_SETTINGS.rates.legalPercent,
-        parseRaw: numberParser((value) => value >= 0 && value <= 100),
-        serialize: (value) => String(value),
-    },
-    daily_order_limit: {
-        schema: positiveIntegerSchema,
-        defaultValue: 3,
-        parseRaw: numberParser((value) => Number.isSafeInteger(value) && value > 0),
-        serialize: (value) => String(value),
-    },
-    daily_order_limit_enabled: {
-        schema: z.boolean(),
-        // Лимит включён по умолчанию: выключение — осознанное действие в ЛК.
-        // Булевы — только 'true'/'false', без приведения truthy.
-        defaultValue: true,
-        parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-        serialize: (value) => (value ? 'true' : 'false'),
-    },
-    revenue_basis: {
-        schema: z.enum(['due_date', 'payment_date']),
-        defaultValue: 'due_date',
-        parseRaw: (raw) => (raw === 'due_date' || raw === 'payment_date' ? raw : null),
-        serialize: (value) => value,
-    },
-    prepayment_threshold: {
-        schema: integerPercentSchema,
-        defaultValue: 50,
-        parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 100),
-        serialize: (value) => String(value),
-    },
-    tax_in_net_profit: {
-        schema: z.boolean(),
-        // Булевы — только 'true'/'false', без приведения truthy.
-        defaultValue: true,
-        parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-        serialize: (value) => (value ? 'true' : 'false'),
-    },
-    labor_rate_per_hour: {
-        schema: nonNegativeIntegerSchema,
-        defaultValue: 0,
-        parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
-        serialize: (value) => String(value),
-    },
-    packaging_cost_default: {
-        schema: nonNegativeIntegerSchema,
-        defaultValue: 0,
-        parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
-        serialize: (value) => String(value),
-    },
+  currency: {
+    // v1: только RUB, без переключения валюты.
+    schema: z.literal('RUB'),
+    defaultValue: 'RUB',
+    parseRaw: (raw) => (raw === 'RUB' ? 'RUB' : null),
+    serialize: (value) => value,
+  },
+  tax_mode: {
+    schema: z.enum(['none', 'npd']),
+    defaultValue: DEFAULT_TAX_SETTINGS.mode,
+    parseRaw: (raw) => (raw === 'none' || raw === 'npd' ? raw : null),
+    serialize: (value) => value,
+  },
+  tax_rate_individual: {
+    schema: percentSchema,
+    defaultValue: DEFAULT_TAX_SETTINGS.rates.individualPercent,
+    parseRaw: numberParser((value) => value >= 0 && value <= 100),
+    serialize: (value) => String(value),
+  },
+  tax_rate_legal: {
+    schema: percentSchema,
+    defaultValue: DEFAULT_TAX_SETTINGS.rates.legalPercent,
+    parseRaw: numberParser((value) => value >= 0 && value <= 100),
+    serialize: (value) => String(value),
+  },
+  daily_order_limit: {
+    schema: positiveIntegerSchema,
+    defaultValue: 3,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value > 0),
+    serialize: (value) => String(value),
+  },
+  daily_order_limit_enabled: {
+    schema: z.boolean(),
+    // Лимит включён по умолчанию: выключение — осознанное действие в ЛК.
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  revenue_basis: {
+    schema: z.enum(['due_date', 'payment_date']),
+    defaultValue: 'due_date',
+    parseRaw: (raw) => (raw === 'due_date' || raw === 'payment_date' ? raw : null),
+    serialize: (value) => value,
+  },
+  prepayment_threshold: {
+    schema: integerPercentSchema,
+    defaultValue: 50,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 100),
+    serialize: (value) => String(value),
+  },
+  tax_in_net_profit: {
+    schema: z.boolean(),
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  labor_rate_per_hour: {
+    schema: nonNegativeIntegerSchema,
+    defaultValue: 0,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
+    serialize: (value) => String(value),
+  },
+  packaging_cost_default: {
+    schema: nonNegativeIntegerSchema,
+    defaultValue: 0,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
+    serialize: (value) => String(value),
+  },
 };
 
 /** Дефолтный снимок всех настроек. */
 export function defaultSettings(): SettingsValues {
-    const values = {} as SettingsValues;
+  const values = {} as SettingsValues;
 
-    for (const key of SETTINGS_KEYS) {
-        (values as unknown as Record<string, unknown>)[key] = DEFINITIONS[key].defaultValue;
-    }
+  for (const key of SETTINGS_KEYS) {
+    (values as unknown as Record<string, unknown>)[key] = DEFINITIONS[key].defaultValue;
+  }
 
-    return values;
+  return values;
 }
 
 /** Проверяет, что значение — известный ключ настроек. */
 export function isSettingsKey(value: unknown): value is SettingsKey {
-    return typeof value === 'string' && (SETTINGS_KEYS as readonly string[]).includes(value);
+  return typeof value === 'string' && (SETTINGS_KEYS as readonly string[]).includes(value);
 }
 
 /** Обёртка хранения: сбой БД становится отдельной ошибкой, а не дефолтом. */
 function storageFailure(message: string, error: unknown): RepositoryError {
-    return new RepositoryError(
-        'storage',
-        `${message}: ${error instanceof Error ? error.message : String(error)}`,
-        error,
-    );
+  return new RepositoryError(
+    'storage',
+    `${message}: ${error instanceof Error ? error.message : String(error)}`,
+    error,
+  );
 }
 
 /**
@@ -243,97 +243,96 @@ function storageFailure(message: string, error: unknown): RepositoryError {
  * проверять обновление `updated_at`.
  */
 export function createSettingsRepository(
-    db: SqlExecutor,
-    deps?: { now?: () => string },
+  db: SqlExecutor,
+  deps?: { now?: () => string },
 ): SettingsRepository {
-    const now = deps?.now ?? (() => new Date().toISOString());
+  const now = deps?.now ?? (() => new Date().toISOString());
 
-    /** Читает сырые строки одним запросом. */
-    function readRaw(): Map<string, string> {
-        let rows: { key: string; value: string }[];
+  /** Читает сырые строки одним запросом. */
+  function readRaw(): Map<string, string> {
+    let rows: { key: string; value: string }[];
 
-        try {
-            rows = db.select({ key: settings.key, value: settings.value }).from(settings).all();
-        } catch (error) {
-            throw storageFailure('Не удалось прочитать настройки', error);
-        }
-
-        return new Map(rows.map((row) => [row.key, row.value]));
+    try {
+      rows = db.select({ key: settings.key, value: settings.value }).from(settings).all();
+    } catch (error) {
+      throw storageFailure('Не удалось прочитать настройки', error);
     }
 
-    /** Разбирает сырые строки в типизированный снимок вместе с диагностикой. */
-    function parseSnapshot(rawRows: Map<string, string>): SettingsSnapshot {
-        const values = defaultSettings();
-        const issues: SettingsIssue[] = [];
+    return new Map(rows.map((row) => [row.key, row.value]));
+  }
 
-        for (const key of SETTINGS_KEYS) {
-            const raw = rawRows.get(key);
-            // Отсутствующий ключ — дефолт без диагностики: это нормальный старт.
-            if (raw === undefined) continue;
+  /** Разбирает сырые строки в типизированный снимок вместе с диагностикой. */
+  function parseSnapshot(rawRows: Map<string, string>): SettingsSnapshot {
+    const values = defaultSettings();
+    const issues: SettingsIssue[] = [];
 
-            const definition = DEFINITIONS[key];
-            const parsed = definition.parseRaw(raw);
+    for (const key of SETTINGS_KEYS) {
+      const raw = rawRows.get(key);
+      // Отсутствующий ключ — дефолт без диагностики: это нормальный старт.
+      if (raw === undefined) continue;
 
-            if (parsed === null) {
-                // Повреждённая строка: дефолт и диагностика, но база не перезаписывается.
-                issues.push({ key, raw, reason: 'Значение повреждено, использован дефолт' });
-                continue;
-            }
+      const definition = DEFINITIONS[key];
+      const parsed = definition.parseRaw(raw);
 
-            (values as unknown as Record<string, unknown>)[key] = parsed;
-        }
+      if (parsed === null) {
+        // Повреждённая строка: дефолт и диагностика, но база не перезаписывается.
+        issues.push({ key, raw, reason: 'Значение повреждено, использован дефолт' });
+        continue;
+      }
 
-        return { values, issues };
+      (values as unknown as Record<string, unknown>)[key] = parsed;
     }
 
-    return {
-        async readSnapshot() {
-            return parseSnapshot(readRaw());
-        },
+    return { values, issues };
+  }
 
-        async getAll() {
-            return parseSnapshot(readRaw()).values;
-        },
+  return {
+    async readSnapshot() {
+      return parseSnapshot(readRaw());
+    },
 
-        async get(key) {
-            const definition = DEFINITIONS[key];
-            const raw = readRaw().get(key);
+    async getAll() {
+      return parseSnapshot(readRaw()).values;
+    },
 
-            if (raw === undefined) return definition.defaultValue;
+    async get(key) {
+      const definition = DEFINITIONS[key];
+      const raw = readRaw().get(key);
 
-            const parsed = definition.parseRaw(raw);
-            return parsed === null ? definition.defaultValue : parsed;
-        },
+      if (raw === undefined) return definition.defaultValue;
 
-        async set(key, value) {
-            if (!isSettingsKey(key)) {
-                throw new RepositoryError('validation', `Неизвестный ключ настройки: ${String(key)}`);
-            }
+      const parsed = definition.parseRaw(raw);
+      return parsed === null ? definition.defaultValue : parsed;
+    },
 
-            const definition = DEFINITIONS[key] as SettingDefinition<SettingsKey>;
-            const result = definition.schema.safeParse(value);
+    async set(key, value) {
+      if (!isSettingsKey(key)) {
+        throw new RepositoryError('validation', `Неизвестный ключ настройки: ${String(key)}`);
+      }
 
-            if (!result.success) {
-                throw new RepositoryError('validation', `Некорректное значение настройки «${key}»`, {
-                    issues: result.error.issues,
-                });
-            }
+      const definition = DEFINITIONS[key] as SettingDefinition<SettingsKey>;
+      const result = definition.schema.safeParse(value);
 
-            const serialized = definition.serialize(result.data as never);
-            const timestamp = now();
+      if (!result.success) {
+        throw new RepositoryError('validation', `Некорректное значение настройки «${key}»`, {
+          issues: result.error.issues,
+        });
+      }
 
-            try {
-                db.insert(settings)
-                    .values({ key, value: serialized, updatedAt: timestamp })
-                    .onConflictDoUpdate({
-                        target: settings.key,
-                        set: { value: serialized, updatedAt: timestamp },
-                    })
-                    .run();
-            } catch (error) {
-                throw storageFailure('Не удалось сохранить настройку', error);
-            }
-        },
-    };
+      const serialized = definition.serialize(result.data as never);
+      const timestamp = now();
+
+      try {
+        db.insert(settings)
+          .values({ key, value: serialized, updatedAt: timestamp })
+          .onConflictDoUpdate({
+            target: settings.key,
+            set: { value: serialized, updatedAt: timestamp },
+          })
+          .run();
+      } catch (error) {
+        throw storageFailure('Не удалось сохранить настройку', error);
+      }
+    },
+  };
 }
-

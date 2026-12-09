@@ -39,100 +39,100 @@ import type { SqlExecutor } from './types';
 
 /** Клиент в объёме карточки заказа. Архивный клиент остаётся видим. */
 export interface OrderClientView {
-    id: string;
-    name: string;
-    phone: string | null;
-    messenger: string | null;
-    customerType: CustomerType;
-    note: string | null;
-    tags: string[];
-    /** Клиент в архиве: в старых заказах он всё равно показывается. */
-    archived: boolean;
+  id: string;
+  name: string;
+  phone: string | null;
+  messenger: string | null;
+  customerType: CustomerType;
+  note: string | null;
+  tags: string[];
+  /** Клиент в архиве: в старых заказах он всё равно показывается. */
+  archived: boolean;
 }
 
 /** Позиция заказа с готовой суммой строки (округление один раз на строку). */
 export interface OrderItemView {
-    id: string;
-    productId: string | null;
-    name: string;
-    qty: number;
-    unit: Unit;
-    unitPrice: Kopecks;
-    unitCost: Kopecks;
-    position: number;
-    /** Сумма строки: `lineTotalKopecks(qty, unitPrice)`. */
-    lineTotal: Kopecks;
+  id: string;
+  productId: string | null;
+  name: string;
+  qty: number;
+  unit: Unit;
+  unitPrice: Kopecks;
+  unitCost: Kopecks;
+  position: number;
+  /** Сумма строки: `lineTotalKopecks(qty, unitPrice)`. */
+  lineTotal: Kopecks;
 }
 
 /** Платёж в составе карточки. */
 export interface OrderPaymentView {
-    id: string;
-    amount: Kopecks;
-    paidAt: IsoDateTime;
-    method: PaymentMethod;
-    isPrepayment: boolean;
-    note: string | null;
-    createdAt: IsoDateTime;
+  id: string;
+  amount: Kopecks;
+  paidAt: IsoDateTime;
+  method: PaymentMethod;
+  isPrepayment: boolean;
+  note: string | null;
+  createdAt: IsoDateTime;
 }
 
 /** Доставка в составе карточки. */
 export interface OrderDeliveryView {
-    addressId: string | null;
-    addressText: string | null;
-    windowFrom: string | null;
-    windowTo: string | null;
-    cost: Kopecks;
+  addressId: string | null;
+  addressText: string | null;
+  windowFrom: string | null;
+  windowTo: string | null;
+  cost: Kopecks;
 }
 
 /** Полная карточка заказа. */
 export interface OrderDetail {
-    id: string;
-    status: OrderStatus;
-    clientId: string;
-    /** Может быть `null`, только если клиент удалён (FK restrict это запрещает). */
-    client: OrderClientView | null;
-    dueDate: DateOnly;
-    dueTime: string | null;
-    fulfillment: Fulfillment;
-    delivery: OrderDeliveryView;
-    discount: Kopecks;
-    itemsAmount: Kopecks;
-    totalAmount: Kopecks;
-    costSnapshot: Kopecks;
-    customerType: CustomerType;
-    note: string | null;
-    notificationIds: string[];
-    createdAt: IsoDateTime;
-    updatedAt: IsoDateTime;
-    completedAt: IsoDateTime | null;
-    items: OrderItemView[];
-    payments: OrderPaymentView[];
+  id: string;
+  status: OrderStatus;
+  clientId: string;
+  /** Может быть `null`, только если клиент удалён (FK restrict это запрещает). */
+  client: OrderClientView | null;
+  dueDate: DateOnly;
+  dueTime: string | null;
+  fulfillment: Fulfillment;
+  delivery: OrderDeliveryView;
+  discount: Kopecks;
+  itemsAmount: Kopecks;
+  totalAmount: Kopecks;
+  costSnapshot: Kopecks;
+  customerType: CustomerType;
+  note: string | null;
+  notificationIds: string[];
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+  completedAt: IsoDateTime | null;
+  items: OrderItemView[];
+  payments: OrderPaymentView[];
 }
 
 /** Сводка заказа для списков: имя клиента и суммы платежей отдельно друг от друга. */
 export interface OrderSummary {
-    id: string;
-    status: OrderStatus;
-    clientId: string;
-    clientName: string;
-    /** Архивный клиент остаётся видим в списках старых заказов. */
-    clientArchived: boolean;
-    dueDate: DateOnly;
-    dueTime: string | null;
-    fulfillment: Fulfillment;
-    itemsAmount: Kopecks;
-    discount: Kopecks;
-    deliveryCost: Kopecks;
-    /** Сохранённый итог заказа. */
-    totalAmount: Kopecks;
-    /** Суммы всех платежей отдельно: вход для `calculateOrderBalance`. */
-    payments: { amount: Kopecks }[];
+  id: string;
+  status: OrderStatus;
+  clientId: string;
+  clientName: string;
+  /** Архивный клиент остаётся видим в списках старых заказов. */
+  clientArchived: boolean;
+  dueDate: DateOnly;
+  dueTime: string | null;
+  fulfillment: Fulfillment;
+  itemsAmount: Kopecks;
+  discount: Kopecks;
+  deliveryCost: Kopecks;
+  /** Сохранённый итог заказа. */
+  totalAmount: Kopecks;
+  /** Суммы всех платежей отдельно: вход для `calculateOrderBalance`. */
+  payments: { amount: Kopecks }[];
 }
 
 /** Страница результатов списка. Пустой список — успешный результат. */
 export interface OrderPage {
-    rows: OrderSummary[];
-    hasMore: boolean;
+  rows: OrderSummary[];
+  hasMore: boolean;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -223,48 +223,48 @@ export interface ChangeStatusInput {
  * скидка плюс доставка. Используется и мастером, и репозиторием — одна формула.
  */
 export function computeOrderTotals(
-    items: readonly { qty: number; unitPrice: Kopecks }[],
-    discount: Kopecks,
-    deliveryCost: Kopecks,
+  items: readonly { qty: number; unitPrice: Kopecks }[],
+  discount: Kopecks,
+  deliveryCost: Kopecks,
 ): { itemsAmount: Kopecks; totalAmount: Kopecks } {
-    const itemsAmount = sumKopecks(items.map((item) => lineTotalKopecks(item.qty, item.unitPrice)));
+  const itemsAmount = sumKopecks(items.map((item) => lineTotalKopecks(item.qty, item.unitPrice)));
 
-    return { itemsAmount, totalAmount: itemsAmount - discount + deliveryCost };
+  return { itemsAmount, totalAmount: itemsAmount - discount + deliveryCost };
 }
 
 /** Разница сумм платежей как вход баланса: карточка и сводка дают одно число. */
 export function paymentAmounts(payments: readonly { amount: Kopecks }[]): { amount: Kopecks }[] {
-    return payments.map((payment) => ({ amount: payment.amount }));
+  return payments.map((payment) => ({ amount: payment.amount }));
 }
 
 /** Позиции: по порядковому номеру, затем по ID. */
 function sortItems(items: readonly OrderItem[]): OrderItem[] {
-    return [...items].sort((left, right) => {
-        if (left.position !== right.position) return left.position - right.position;
-        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-    });
+  return [...items].sort((left, right) => {
+    if (left.position !== right.position) return left.position - right.position;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
 }
 
 /** Платежи: от новых к старым по моменту оплаты, затем по ID. */
 function sortPayments(payments: readonly Payment[]): Payment[] {
-    return [...payments].sort((left, right) => {
-        if (left.paidAt !== right.paidAt) return left.paidAt < right.paidAt ? 1 : -1;
-        return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
-    });
+  return [...payments].sort((left, right) => {
+    if (left.paidAt !== right.paidAt) return left.paidAt < right.paidAt ? 1 : -1;
+    return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
+  });
 }
 
 /** Клиент карточки: архивный остаётся видим, но помечен. */
 function mapClient(client: Client): OrderClientView {
-    return {
-        id: client.id,
-        name: client.name,
-        phone: client.phone,
-        messenger: client.messenger,
-        customerType: client.customerType,
-        note: client.note,
-        tags: client.tags ?? [],
-        archived: client.archivedAt !== null,
-    };
+  return {
+    id: client.id,
+    name: client.name,
+    phone: client.phone,
+    messenger: client.messenger,
+    customerType: client.customerType,
+    note: client.note,
+    tags: client.tags ?? [],
+    archived: client.archivedAt !== null,
+  };
 }
 
 /**
@@ -274,65 +274,65 @@ function mapClient(client: Client): OrderClientView {
  * «Заказ не найден». Ошибка чтения базой наружу не превращается в `null`.
  */
 export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null {
-    const row = db.query.orders
-        .findFirst({
-            where: (orders, { eq }) => eq(orders.id, id),
-            with: {
-                client: true,
-                items: true,
-                payments: true,
-            },
-        })
-        .sync();
+  const row = db.query.orders
+    .findFirst({
+      where: (orders, { eq }) => eq(orders.id, id),
+      with: {
+        client: true,
+        items: true,
+        payments: true,
+      },
+    })
+    .sync();
 
-    if (row === undefined) return null;
+  if (row === undefined) return null;
 
-    return {
-        id: row.id,
-        status: row.status,
-        clientId: row.clientId,
-        client: row.client ? mapClient(row.client) : null,
-        dueDate: row.dueDate,
-        dueTime: row.dueTime,
-        fulfillment: row.fulfillment,
-        delivery: {
-            addressId: row.deliveryAddressId,
-            addressText: row.deliveryAddressText,
-            windowFrom: row.deliveryWindowFrom,
-            windowTo: row.deliveryWindowTo,
-            cost: row.deliveryCost,
-        },
-        discount: row.discount,
-        itemsAmount: row.itemsAmount,
-        totalAmount: row.totalAmount,
-        costSnapshot: row.costSnapshot,
-        customerType: row.customerType,
-        note: row.note,
-        notificationIds: row.notificationIds ?? [],
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-        completedAt: row.completedAt,
-        items: sortItems(row.items).map((item) => ({
-            id: item.id,
-            productId: item.productId,
-            name: item.name,
-            qty: item.qty,
-            unit: item.unit,
-            unitPrice: item.unitPrice,
-            unitCost: item.unitCost,
-            position: item.position,
-            lineTotal: lineTotalKopecks(item.qty, item.unitPrice),
-        })),
-        payments: sortPayments(row.payments).map((payment) => ({
-            id: payment.id,
-            amount: payment.amount,
-            paidAt: payment.paidAt,
-            method: payment.method,
-            isPrepayment: payment.isPrepayment,
-            note: payment.note,
-            createdAt: payment.createdAt,
-        })),
-    };
+  return {
+    id: row.id,
+    status: row.status,
+    clientId: row.clientId,
+    client: row.client ? mapClient(row.client) : null,
+    dueDate: row.dueDate,
+    dueTime: row.dueTime,
+    fulfillment: row.fulfillment,
+    delivery: {
+      addressId: row.deliveryAddressId,
+      addressText: row.deliveryAddressText,
+      windowFrom: row.deliveryWindowFrom,
+      windowTo: row.deliveryWindowTo,
+      cost: row.deliveryCost,
+    },
+    discount: row.discount,
+    itemsAmount: row.itemsAmount,
+    totalAmount: row.totalAmount,
+    costSnapshot: row.costSnapshot,
+    customerType: row.customerType,
+    note: row.note,
+    notificationIds: row.notificationIds ?? [],
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    completedAt: row.completedAt,
+    items: sortItems(row.items).map((item) => ({
+      id: item.id,
+      productId: item.productId,
+      name: item.name,
+      qty: item.qty,
+      unit: item.unit,
+      unitPrice: item.unitPrice,
+      unitCost: item.unitCost,
+      position: item.position,
+      lineTotal: lineTotalKopecks(item.qty, item.unitPrice),
+    })),
+    payments: sortPayments(row.payments).map((payment) => ({
+      id: payment.id,
+      amount: payment.amount,
+      paidAt: payment.paidAt,
+      method: payment.method,
+      isPrepayment: payment.isPrepayment,
+      note: payment.note,
+      createdAt: payment.createdAt,
+    })),
+  };
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -378,18 +378,18 @@ export function matchesNameOrPhone(
 
 /** Строка отчётного списка: только нужные колонки заказа и имя клиента. */
 export interface OrderListRow {
-    id: string;
-    clientId: string;
-    status: OrderStatus;
-    dueDate: DateOnly;
-    dueTime: string | null;
-    fulfillment: Fulfillment;
-    itemsAmount: Kopecks;
-    discount: Kopecks;
-    deliveryCost: Kopecks;
-    totalAmount: Kopecks;
-    clientName: string;
-    clientArchivedAt: string | null;
+  id: string;
+  clientId: string;
+  status: OrderStatus;
+  dueDate: DateOnly;
+  dueTime: string | null;
+  fulfillment: Fulfillment;
+  itemsAmount: Kopecks;
+  discount: Kopecks;
+  deliveryCost: Kopecks;
+  totalAmount: Kopecks;
+  clientName: string;
+  clientArchivedAt: string | null;
 }
 
 /**
@@ -399,24 +399,24 @@ export interface OrderListRow {
  * сделал бы 50 запросов (N+1). Пустой список ID даёт пустую карту без запроса.
  */
 export function readPaymentAmountsByOrder(
-    db: SqlExecutor,
-    orderIds: readonly string[],
+  db: SqlExecutor,
+  orderIds: readonly string[],
 ): Map<string, { amount: Kopecks }[]> {
-    const result = new Map<string, { amount: Kopecks }[]>();
-    if (orderIds.length === 0) return result;
+  const result = new Map<string, { amount: Kopecks }[]>();
+  if (orderIds.length === 0) return result;
 
-    for (const id of orderIds) result.set(id, []);
+  for (const id of orderIds) result.set(id, []);
 
-    // Инъекции нет: значения передаются параметрами через `inArray`.
-    const rows = db
-        .select({ orderId: paymentsTable.orderId, amount: paymentsTable.amount })
-        .from(paymentsTable)
-        .where(inArray(paymentsTable.orderId, [...orderIds]))
-        .all();
+  // Инъекции нет: значения передаются параметрами через `inArray`.
+  const rows = db
+    .select({ orderId: paymentsTable.orderId, amount: paymentsTable.amount })
+    .from(paymentsTable)
+    .where(inArray(paymentsTable.orderId, [...orderIds]))
+    .all();
 
-    for (const row of rows) {
-        result.get(row.orderId)?.push({ amount: row.amount });
-    }
-
-    return result;
+  for (const row of rows) {
+    result.get(row.orderId)?.push({ amount: row.amount });
   }
+
+  return result;
+}

@@ -23,351 +23,349 @@ import { DEFAULT_TAX_SETTINGS } from '@/domain/tax';
 import { createTestContext } from './support/node-sqlite';
 
 describe('реестр настроек: дефолты', () => {
-    it('отдаёт дефолты, не переписывая базу', async () => {
-        const ctx = createTestContext();
-        const values = await ctx.settings.getAll();
+  it('отдаёт дефолты, не переписывая базу', async () => {
+    const ctx = createTestContext();
+    const values = await ctx.settings.getAll();
 
-        expect(values).toEqual({
-            currency: 'RUB',
-            tax_mode: DEFAULT_TAX_SETTINGS.mode,
-            tax_rate_individual: DEFAULT_TAX_SETTINGS.rates.individualPercent,
-            tax_rate_legal: DEFAULT_TAX_SETTINGS.rates.legalPercent,
-            daily_order_limit: 3,
-            daily_order_limit_enabled: true,
-            revenue_basis: 'due_date',
-            prepayment_threshold: 50,
-            tax_in_net_profit: true,
-            labor_rate_per_hour: 0,
-            packaging_cost_default: 0,
-        });
-
-        // Дефолты не засеваются: база осталась пустой.
-        const rows = ctx.raw.prepare('SELECT COUNT(*) AS count FROM settings').get() as {
-            count: number;
-        };
-        expect(rows.count).toBe(0);
-
-        ctx.close();
+    expect(values).toEqual({
+      currency: 'RUB',
+      tax_mode: DEFAULT_TAX_SETTINGS.mode,
+      tax_rate_individual: DEFAULT_TAX_SETTINGS.rates.individualPercent,
+      tax_rate_legal: DEFAULT_TAX_SETTINGS.rates.legalPercent,
+      daily_order_limit: 3,
+      daily_order_limit_enabled: true,
+      revenue_basis: 'due_date',
+      prepayment_threshold: 50,
+      tax_in_net_profit: true,
+      labor_rate_per_hour: 0,
+      packaging_cost_default: 0,
     });
 
-    it('покрывает все ключи реестра ровно один раз', async () => {
-        const ctx = createTestContext();
-        const values = await ctx.settings.getAll();
+    // Дефолты не засеваются: база осталась пустой.
+    const rows = ctx.raw.prepare('SELECT COUNT(*) AS count FROM settings').get() as {
+      count: number;
+    };
+    expect(rows.count).toBe(0);
 
-        expect(Object.keys(values).sort()).toEqual([...SETTINGS_KEYS].sort());
-        expect(new Set(SETTINGS_KEYS).size).toBe(SETTINGS_KEYS.length);
+    ctx.close();
+  });
 
-        ctx.close();
-    });
+  it('покрывает все ключи реестра ровно один раз', async () => {
+    const ctx = createTestContext();
+    const values = await ctx.settings.getAll();
+
+    expect(Object.keys(values).sort()).toEqual([...SETTINGS_KEYS].sort());
+    expect(new Set(SETTINGS_KEYS).size).toBe(SETTINGS_KEYS.length);
+
+    ctx.close();
+  });
 });
 
 describe('чтение типизированных значений', () => {
-    it('разбирает числа, булевы и enum из строк', async () => {
-        const ctx = createTestContext();
+  it('разбирает числа, булевы и enum из строк', async () => {
+    const ctx = createTestContext();
 
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('tax_rate_individual', '4.5', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('tax_mode', 'npd', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('tax_in_net_profit', 'false', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('labor_rate_per_hour', '0', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('tax_rate_individual', '4.5', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('tax_mode', 'npd', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('tax_in_net_profit', 'false', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('labor_rate_per_hour', '0', '2026-12-05T10:00:00.000Z');
 
-        expect(await ctx.settings.get('tax_rate_individual')).toBe(4.5);
-        expect(await ctx.settings.get('tax_mode')).toBe('npd');
-        // `false` — это значение, а не «пусто».
-        expect(await ctx.settings.get('tax_in_net_profit')).toBe(false);
-        // Ноль — валидное значение, а не повод подставить дефолт.
-        expect(await ctx.settings.get('labor_rate_per_hour')).toBe(0);
+    expect(await ctx.settings.get('tax_rate_individual')).toBe(4.5);
+    expect(await ctx.settings.get('tax_mode')).toBe('npd');
+    // `false` — это значение, а не «пусто».
+    expect(await ctx.settings.get('tax_in_net_profit')).toBe(false);
+    // Ноль — валидное значение, а не повод подставить дефолт.
+    expect(await ctx.settings.get('labor_rate_per_hour')).toBe(0);
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('не приводит truthy-строки к булеву', async () => {
-        const ctx = createTestContext();
+  it('не приводит truthy-строки к булеву', async () => {
+    const ctx = createTestContext();
 
-        for (const raw of ['1', 'yes', 'True', 'true ', 'TRUE']) {
-            ctx.raw
-                .prepare(
-                    'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-                )
-                .run('tax_in_net_profit', raw, '2026-12-05T10:00:00.000Z');
+    for (const raw of ['1', 'yes', 'True', 'true ', 'TRUE']) {
+      ctx.raw
+        .prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        )
+        .run('tax_in_net_profit', raw, '2026-12-05T10:00:00.000Z');
 
-            // Дефолт `true` — но из-за повреждённой строки; главное, что не «truthy».
-            expect(await ctx.settings.get('tax_in_net_profit')).toBe(true);
-        }
+      // Дефолт `true` — но из-за повреждённой строки; главное, что не «truthy».
+      expect(await ctx.settings.get('tax_in_net_profit')).toBe(true);
+    }
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('даёт дефолт и диагностику на повреждённую строку, не перезаписывая её', async () => {
-        const ctx = createTestContext();
+  it('даёт дефолт и диагностику на повреждённую строку, не перезаписывая её', async () => {
+    const ctx = createTestContext();
 
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('daily_order_limit', 'много', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('tax_rate_legal', '999', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('revenue_basis', 'payment', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('daily_order_limit', 'много', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('tax_rate_legal', '999', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('revenue_basis', 'payment', '2026-12-05T10:00:00.000Z');
 
-        const snapshot = await ctx.settings.readSnapshot();
+    const snapshot = await ctx.settings.readSnapshot();
 
-        expect(snapshot.values.daily_order_limit).toBe(3);
-        expect(snapshot.values.tax_rate_legal).toBe(6);
-        expect(snapshot.values.revenue_basis).toBe('due_date');
-        expect(snapshot.issues.map((issue) => issue.key).sort()).toEqual([
-            'daily_order_limit',
-            'revenue_basis',
-            'tax_rate_legal',
-        ]);
+    expect(snapshot.values.daily_order_limit).toBe(3);
+    expect(snapshot.values.tax_rate_legal).toBe(6);
+    expect(snapshot.values.revenue_basis).toBe('due_date');
+    expect(snapshot.issues.map((issue) => issue.key).sort()).toEqual([
+      'daily_order_limit',
+      'revenue_basis',
+      'tax_rate_legal',
+    ]);
 
-        // Повреждённые строки НЕ перезаписаны: пользователь не должен терять ввод
-        // из-за того, что приложение не смогло его прочитать.
-        const stored = ctx.raw
-            .prepare('SELECT value FROM settings WHERE key = ?')
-            .get('daily_order_limit') as { value: string };
-        expect(stored.value).toBe('много');
+    // Повреждённые строки НЕ перезаписаны: пользователь не должен терять ввод
+    // из-за того, что приложение не смогло его прочитать.
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('daily_order_limit') as { value: string };
+    expect(stored.value).toBe('много');
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('пустая строка не превращается в ноль', async () => {
-        const ctx = createTestContext();
+  it('пустая строка не превращается в ноль', async () => {
+    const ctx = createTestContext();
 
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('packaging_cost_default', '', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('packaging_cost_default', '', '2026-12-05T10:00:00.000Z');
 
-        expect(await ctx.settings.get('packaging_cost_default')).toBe(0);
-        // Но именно дефолт, а не разобранное значение: пустая строка — повреждение.
-        const snapshot = await ctx.settings.readSnapshot();
-        expect(snapshot.issues.map((issue) => issue.key)).toContain('packaging_cost_default');
+    expect(await ctx.settings.get('packaging_cost_default')).toBe(0);
+    // Но именно дефолт, а не разобранное значение: пустая строка — повреждение.
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('packaging_cost_default');
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('принимает границы: 0 и 100 для процентов, 1 для лимита', async () => {
-        const ctx = createTestContext();
+  it('принимает границы: 0 и 100 для процентов, 1 для лимита', async () => {
+    const ctx = createTestContext();
 
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('prepayment_threshold', '100', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('tax_rate_individual', '0', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('daily_order_limit', '1', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('prepayment_threshold', '100', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('tax_rate_individual', '0', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('daily_order_limit', '1', '2026-12-05T10:00:00.000Z');
 
-        expect(await ctx.settings.get('prepayment_threshold')).toBe(100);
-        expect(await ctx.settings.get('tax_rate_individual')).toBe(0);
-        expect(await ctx.settings.get('daily_order_limit')).toBe(1);
+    expect(await ctx.settings.get('prepayment_threshold')).toBe(100);
+    expect(await ctx.settings.get('tax_rate_individual')).toBe(0);
+    expect(await ctx.settings.get('daily_order_limit')).toBe(1);
 
-        // Выход за границы — дефолт.
-        ctx.raw
-            .prepare(
-                'UPDATE settings SET value = ? WHERE key = ?',
-            )
-            .run('150', 'prepayment_threshold');
-        expect(await ctx.settings.get('prepayment_threshold')).toBe(50);
+    // Выход за границы — дефолт.
+    ctx.raw
+      .prepare('UPDATE settings SET value = ? WHERE key = ?')
+      .run('150', 'prepayment_threshold');
+    expect(await ctx.settings.get('prepayment_threshold')).toBe(50);
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 });
 
 describe('дневной лимит: состояние «выключено»', () => {
-    it('читает false как выключенное состояние, сохраняя число лимита', async () => {
-        const ctx = createTestContext();
+  it('читает false как выключенное состояние, сохраняя число лимита', async () => {
+    const ctx = createTestContext();
 
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('daily_order_limit', '3', '2026-12-05T10:00:00.000Z');
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('daily_order_limit_enabled', 'false', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('daily_order_limit', '3', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('daily_order_limit_enabled', 'false', '2026-12-05T10:00:00.000Z');
 
-        expect(await ctx.settings.get('daily_order_limit_enabled')).toBe(false);
-        // Признак «выключено» — отдельный флаг: значение лимита не подменяется.
-        expect(await ctx.settings.get('daily_order_limit')).toBe(3);
+    expect(await ctx.settings.get('daily_order_limit_enabled')).toBe(false);
+    // Признак «выключено» — отдельный флаг: значение лимита не подменяется.
+    expect(await ctx.settings.get('daily_order_limit')).toBe(3);
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('отсутствующий ключ даёт дефолт true без диагностики', async () => {
-        const ctx = createTestContext();
+  it('отсутствующий ключ даёт дефолт true без диагностики', async () => {
+    const ctx = createTestContext();
 
-        expect(await ctx.settings.get('daily_order_limit_enabled')).toBe(true);
-        const snapshot = await ctx.settings.readSnapshot();
-        expect(snapshot.issues).toEqual([]);
+    expect(await ctx.settings.get('daily_order_limit_enabled')).toBe(true);
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('битое значение даёт дефолт true и диагностику, не перезаписывая строку', async () => {
-        const ctx = createTestContext();
+  it('битое значение даёт дефолт true и диагностику, не перезаписывая строку', async () => {
+    const ctx = createTestContext();
 
-        // «1» и «TRUE» — не булево: приводить truthy к true нельзя.
-        ctx.raw
-            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-            .run('daily_order_limit_enabled', '1', '2026-12-05T10:00:00.000Z');
+    // «1» и «TRUE» — не булево: приводить truthy к true нельзя.
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('daily_order_limit_enabled', '1', '2026-12-05T10:00:00.000Z');
 
-        const snapshot = await ctx.settings.readSnapshot();
-        expect(snapshot.values.daily_order_limit_enabled).toBe(true);
-        expect(snapshot.issues.map((issue) => issue.key)).toContain('daily_order_limit_enabled');
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.daily_order_limit_enabled).toBe(true);
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('daily_order_limit_enabled');
 
-        const stored = ctx.raw
-            .prepare('SELECT value FROM settings WHERE key = ?')
-            .get('daily_order_limit_enabled') as { value: string };
-        expect(stored.value).toBe('1');
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('daily_order_limit_enabled') as { value: string };
+    expect(stored.value).toBe('1');
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('сериализует false как строку «false»', async () => {
-        const ctx = createTestContext();
+  it('сериализует false как строку «false»', async () => {
+    const ctx = createTestContext();
 
-        await ctx.settings.set('daily_order_limit_enabled', false);
+    await ctx.settings.set('daily_order_limit_enabled', false);
 
-        const row = ctx.raw
-            .prepare('SELECT value FROM settings WHERE key = ?')
-            .get('daily_order_limit_enabled') as { value: string };
-        expect(row.value).toBe('false');
+    const row = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('daily_order_limit_enabled') as { value: string };
+    expect(row.value).toBe('false');
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 
-    it('отклоняет несовместимый тип значения', async () => {
-        const ctx = createTestContext();
+  it('отклоняет несовместимый тип значения', async () => {
+    const ctx = createTestContext();
 
-        await expect(
-            ctx.settings.set('daily_order_limit_enabled', 'true' as unknown as boolean),
-        ).rejects.toMatchObject({ code: 'validation' });
+    await expect(
+      ctx.settings.set('daily_order_limit_enabled', 'true' as unknown as boolean),
+    ).rejects.toMatchObject({ code: 'validation' });
 
-        ctx.close();
-    });
+    ctx.close();
+  });
 });
 
 describe('запись настроек', () => {
-    it('пишет значение и обновляет время', async () => {
-        const ctx = createTestContext();
-        ctx.setNow('2026-12-05T10:00:00.000Z');
+  it('пишет значение и обновляет время', async () => {
+    const ctx = createTestContext();
+    ctx.setNow('2026-12-05T10:00:00.000Z');
 
-        await ctx.settings.set('daily_order_limit', 5);
+    await ctx.settings.set('daily_order_limit', 5);
 
-        const row = ctx.raw
-            .prepare('SELECT value, updated_at FROM settings WHERE key = ?')
-            .get('daily_order_limit') as { value: string; updated_at: string };
-        expect(row).toEqual({ value: '5', updated_at: '2026-12-05T10:00:00.000Z' });
-        expect(await ctx.settings.get('daily_order_limit')).toBe(5);
+    const row = ctx.raw
+      .prepare('SELECT value, updated_at FROM settings WHERE key = ?')
+      .get('daily_order_limit') as { value: string; updated_at: string };
+    expect(row).toEqual({ value: '5', updated_at: '2026-12-05T10:00:00.000Z' });
+    expect(await ctx.settings.get('daily_order_limit')).toBe(5);
 
-        ctx.close();
+    ctx.close();
+  });
+
+  it('делает upsert и обновляет время при повторной записи', async () => {
+    const ctx = createTestContext();
+
+    ctx.setNow('2026-12-05T10:00:00.000Z');
+    await ctx.settings.set('tax_mode', 'npd');
+
+    ctx.setNow('2026-12-06T11:00:00.000Z');
+    await ctx.settings.set('tax_mode', 'none');
+
+    const rows = ctx.raw
+      .prepare('SELECT value, updated_at FROM settings WHERE key = ?')
+      .all('tax_mode') as { value: string; updated_at: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual({ value: 'none', updated_at: '2026-12-06T11:00:00.000Z' });
+
+    ctx.close();
+  });
+
+  it('сериализует булево как true/false', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('tax_in_net_profit', false);
+    const row = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('tax_in_net_profit') as { value: string };
+    expect(row.value).toBe('false');
+
+    ctx.close();
+  });
+
+  it('отклоняет несовместимый тип значения', async () => {
+    const ctx = createTestContext();
+
+    // Ставка не может быть строкой.
+    await expect(
+      ctx.settings.set('tax_rate_individual', '4' as unknown as number),
+    ).rejects.toMatchObject({ code: 'validation' });
+
+    // Лимит не может быть дробным.
+    await expect(ctx.settings.set('daily_order_limit', 2.5)).rejects.toMatchObject({
+      code: 'validation',
     });
 
-    it('делает upsert и обновляет время при повторной записи', async () => {
-        const ctx = createTestContext();
-
-        ctx.setNow('2026-12-05T10:00:00.000Z');
-        await ctx.settings.set('tax_mode', 'npd');
-
-        ctx.setNow('2026-12-06T11:00:00.000Z');
-        await ctx.settings.set('tax_mode', 'none');
-
-        const rows = ctx.raw
-            .prepare('SELECT value, updated_at FROM settings WHERE key = ?')
-            .all('tax_mode') as { value: string; updated_at: string }[];
-        expect(rows).toHaveLength(1);
-        expect(rows[0]).toEqual({ value: 'none', updated_at: '2026-12-06T11:00:00.000Z' });
-
-        ctx.close();
+    // Проценты не выходят за 0..100.
+    await expect(ctx.settings.set('prepayment_threshold', 101)).rejects.toMatchObject({
+      code: 'validation',
     });
 
-    it('сериализует булево как true/false', async () => {
-        const ctx = createTestContext();
+    // Булево строго типизировано.
+    await expect(
+      ctx.settings.set('tax_in_net_profit', 'true' as unknown as boolean),
+    ).rejects.toMatchObject({ code: 'validation' });
 
-        await ctx.settings.set('tax_in_net_profit', false);
-        const row = ctx.raw
-            .prepare('SELECT value FROM settings WHERE key = ?')
-            .get('tax_in_net_profit') as { value: string };
-        expect(row.value).toBe('false');
-
-        ctx.close();
-    });
-
-    it('отклоняет несовместимый тип значения', async () => {
-        const ctx = createTestContext();
-
-        // Ставка не может быть строкой.
-        await expect(
-            ctx.settings.set('tax_rate_individual', '4' as unknown as number),
-        ).rejects.toMatchObject({ code: 'validation' });
-
-        // Лимит не может быть дробным.
-        await expect(ctx.settings.set('daily_order_limit', 2.5)).rejects.toMatchObject({
-            code: 'validation',
-        });
-
-        // Проценты не выходят за 0..100.
-        await expect(ctx.settings.set('prepayment_threshold', 101)).rejects.toMatchObject({
-            code: 'validation',
-        });
-
-        // Булево строго типизировано.
-        await expect(
-            ctx.settings.set('tax_in_net_profit', 'true' as unknown as boolean),
-        ).rejects.toMatchObject({ code: 'validation' });
-
-        ctx.close();
-    });
+    ctx.close();
+  });
 });
 
 describe('демо-значения seed — корректные переопределения, не источник дефолтов', () => {
-    it('читает значения, совпадающие с seed', async () => {
-        const ctx = createTestContext();
-        const now = '2026-12-05T10:00:00.000Z';
-        const seedValues: [string, string][] = [
-            ['currency', 'RUB'],
-            ['tax_mode', 'npd'],
-            ['tax_rate_individual', '4'],
-            ['tax_rate_legal', '6'],
-            ['tax_in_net_profit', 'true'],
-            ['labor_rate_per_hour', '50000'],
-            ['packaging_cost_default', '5000'],
-            ['daily_order_limit', '3'],
-            ['daily_order_limit_enabled', 'true'],
-            ['revenue_basis', 'due_date'],
-            ['prepayment_threshold', '50'],
-        ];
+  it('читает значения, совпадающие с seed', async () => {
+    const ctx = createTestContext();
+    const now = '2026-12-05T10:00:00.000Z';
+    const seedValues: [string, string][] = [
+      ['currency', 'RUB'],
+      ['tax_mode', 'npd'],
+      ['tax_rate_individual', '4'],
+      ['tax_rate_legal', '6'],
+      ['tax_in_net_profit', 'true'],
+      ['labor_rate_per_hour', '50000'],
+      ['packaging_cost_default', '5000'],
+      ['daily_order_limit', '3'],
+      ['daily_order_limit_enabled', 'true'],
+      ['revenue_basis', 'due_date'],
+      ['prepayment_threshold', '50'],
+    ];
 
-        for (const [key, value] of seedValues) {
-            ctx.raw
-                .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-                .run(key, value, now);
-        }
+    for (const [key, value] of seedValues) {
+      ctx.raw
+        .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+        .run(key, value, now);
+    }
 
-        const snapshot = await ctx.settings.readSnapshot();
-        expect(snapshot.issues).toEqual([]);
-        expect(snapshot.values).toEqual({
-            currency: 'RUB',
-            tax_mode: 'npd',
-            tax_rate_individual: 4,
-            tax_rate_legal: 6,
-            tax_in_net_profit: true,
-            labor_rate_per_hour: 50000,
-            packaging_cost_default: 5000,
-            daily_order_limit: 3,
-            daily_order_limit_enabled: true,
-            revenue_basis: 'due_date',
-            prepayment_threshold: 50,
-        });
-
-        ctx.close();
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+    expect(snapshot.values).toEqual({
+      currency: 'RUB',
+      tax_mode: 'npd',
+      tax_rate_individual: 4,
+      tax_rate_legal: 6,
+      tax_in_net_profit: true,
+      labor_rate_per_hour: 50000,
+      packaging_cost_default: 5000,
+      daily_order_limit: 3,
+      daily_order_limit_enabled: true,
+      revenue_basis: 'due_date',
+      prepayment_threshold: 50,
     });
+
+    ctx.close();
+  });
 });

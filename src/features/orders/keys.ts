@@ -28,13 +28,13 @@ export const DEFAULT_OPTION_LIMIT = 20;
 
 /** Сортировка по сроку; по умолчанию — вперёд (хронологически). */
 function sortToken(sort: SortDirection | undefined): string {
-    return sort ?? 'due_asc';
+  return sort ?? 'due_asc';
 }
 
 /** Статусы фильтра в детерминированном виде: `*` — без ограничения. */
 function statusToken(statuses: readonly OrderStatus[] | undefined): string {
-    if (statuses === undefined) return '*';
-    return [...statuses].sort().join(',');
+  if (statuses === undefined) return '*';
+  return [...statuses].sort().join(',');
 }
 
 /**
@@ -45,16 +45,16 @@ function statusToken(statuses: readonly OrderStatus[] | undefined): string {
  * порядок строк, входят в ключ — включая страницу и поисковую строку.
  */
 export function ordersQueryKey(filters: OrderFilters = {}, tag = 'orders'): string {
-    const query = (filters.query ?? '').trim().toLowerCase();
-    return [
-        tag,
-        statusToken(filters.statuses),
-        filters.dueFrom ?? '',
-        filters.dueTo ?? '',
-        query,
-        sortToken(filters.sort),
-        filters.page === undefined ? 'all' : String(filters.page),
-    ].join('|');
+  const query = (filters.query ?? '').trim().toLowerCase();
+  return [
+    tag,
+    statusToken(filters.statuses),
+    filters.dueFrom ?? '',
+    filters.dueTo ?? '',
+    query,
+    sortToken(filters.sort),
+    filters.page === undefined ? 'all' : String(filters.page),
+  ].join('|');
 }
 
 /** Фильтры «Сегодня»: активные заказы со сроком до завтра включительно. */
@@ -68,28 +68,28 @@ export function todayFilters(day: DateOnly): OrderFilters {
 
 /** Ключ выборки «Сегодня» для указанного локального дня. */
 export function todayQueryKey(day: DateOnly): string {
-    return ordersQueryKey(todayFilters(day), 'today');
+  return ordersQueryKey(todayFilters(day), 'today');
 }
 
 /** Фильтры календаря: активные заказы месяца в хронологическом порядке. */
 export function calendarFilters(month: DateOnly): OrderFilters {
-    const first = startOfMonthDateOnly(month);
-    return {
-        statuses: ACTIVE_STATUSES,
-        dueFrom: first,
-        dueTo: endOfMonthDateOnly(first),
-        sort: 'due_asc',
-    };
+  const first = startOfMonthDateOnly(month);
+  return {
+    statuses: ACTIVE_STATUSES,
+    dueFrom: first,
+    dueTo: endOfMonthDateOnly(first),
+    sort: 'due_asc',
+  };
 }
 
 /** Ключ выборки календаря; месяц нормализуется к первому числу. */
 export function calendarQueryKey(month: DateOnly): string {
-    return ordersQueryKey(calendarFilters(month), 'calendar');
+  return ordersQueryKey(calendarFilters(month), 'calendar');
 }
 
 /** Ключ выборки обычного списка «Заказы». */
 export function ordersListKey(filters: OrderFilters = {}): string {
-    return ordersQueryKey(filters, 'orders');
+  return ordersQueryKey(filters, 'orders');
 }
 
 /** Префикс ключей «Сегодня» — по нему инвалидация находит дневные выборки. */
@@ -97,10 +97,10 @@ export const TODAY_KEY_PREFIX = 'today|';
 
 /** Ключ поиска клиентов. */
 export function clientsQueryKey(query: string, limit: number): string {
-    return `clients|${(query ?? '').trim().toLowerCase()}|${limit}`;
+  return `clients|${(query ?? '').trim().toLowerCase()}|${limit}`;
 }
 
 /** Ключ поиска изделий. */
 export function productsQueryKey(query: string, limit: number): string {
-    return `products|${(query ?? '').trim().toLowerCase()}|${limit}`;
+  return `products|${(query ?? '').trim().toLowerCase()}|${limit}`;
 }

@@ -13,11 +13,7 @@ import { create } from 'zustand';
 
 import type { OrderStatus } from '@/domain/orderStatus';
 
-import {
-  DEFAULT_ORDERS_LIST_FILTERS,
-  selectAllStatuses,
-  toggleStatusFilter,
-} from './ordersList';
+import { DEFAULT_ORDERS_LIST_FILTERS, selectAllStatuses, toggleStatusFilter } from './ordersList';
 import type { OrdersListFilterValues } from './ordersList';
 
 export interface OrdersListState extends OrdersListFilterValues {

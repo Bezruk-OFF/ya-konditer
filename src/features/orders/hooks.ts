@@ -24,7 +24,12 @@ import { useStore } from 'zustand';
 import { today as localToday } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 
-import type { AddPaymentInput, ChangeStatusInput, CreateOrderInput, OrderFilters } from '@/data/repositories/shared';
+import type {
+  AddPaymentInput,
+  ChangeStatusInput,
+  CreateOrderInput,
+  OrderFilters,
+} from '@/data/repositories/shared';
 import type { ClientOption, CreateClientInput } from '@/data/repositories/clients';
 import type { CreateProductInput, ProductOption } from '@/data/repositories/products';
 import type { SettingsKey, SettingsValues } from '@/data/settings';
@@ -35,28 +40,28 @@ import type { OrdersStoreState } from './store';
 
 /** Метаданные ключа запроса плюс удобные флаги для экрана. */
 export interface QueryInfo {
-    isLoading: boolean;
-    isStale: boolean;
-    isError: boolean;
-    error: unknown;
+  isLoading: boolean;
+  isStale: boolean;
+  isError: boolean;
+  error: unknown;
 }
 
 /** Приводит метаданные ключа к флагам для интерфейса. */
 function queryInfo(state: OrdersStoreState, key: string): QueryInfo {
-    const meta = state.queries[key];
-    return {
-        isLoading: meta?.status === 'loading',
-        isStale: meta?.stale === true,
-        isError: meta?.status === 'error',
-        error: meta?.error,
-    };
+  const meta = state.queries[key];
+  return {
+    isLoading: meta?.status === 'loading',
+    isStale: meta?.stale === true,
+    isError: meta?.status === 'error',
+    error: meta?.error,
+  };
 }
 
 /** Сколько миллисекунд осталось до ближайшей местной полуночи. */
 function msUntilNextLocalMidnight(from: Date): number {
-    const next = new Date(from);
-    next.setHours(24, 0, 0, 0);
-    return next.getTime() - from.getTime();
+  const next = new Date(from);
+  next.setHours(24, 0, 0, 0);
+  return next.getTime() - from.getTime();
 }
 
 /**
@@ -67,244 +72,246 @@ function msUntilNextLocalMidnight(from: Date): number {
  * может не сработать, но при `active` день синхронизируется заново.
  */
 export function useToday(): DateOnly {
-    const api = useOrdersStore();
-    const day = useStore(api, (state) => state.today);
+  const api = useOrdersStore();
+  const day = useStore(api, (state) => state.today);
 
-    useEffect(() => {
-        const sync = () => api.setToday(localToday());
+  useEffect(() => {
+    const sync = () => api.setToday(localToday());
 
-        // Синхронизируем сразу: при холодном старте могла смениться дата.
-        sync();
+    // Синхронизируем сразу: при холодном старте могла смениться дата.
+    sync();
 
-        let timer: ReturnType<typeof setTimeout>;
-        const schedule = () => {
-            timer = setTimeout(
-                () => {
-                    sync();
-                    schedule();
-                },
-                Math.max(1_000, msUntilNextLocalMidnight(new Date())),
-            );
-        };
-        schedule();
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timer = setTimeout(
+        () => {
+          sync();
+          schedule();
+        },
+        Math.max(1_000, msUntilNextLocalMidnight(new Date())),
+      );
+    };
+    schedule();
 
-        const subscription = AppState.addEventListener('change', (status) => {
-            if (status === 'active') sync();
-        });
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status === 'active') sync();
+    });
 
-        return () => {
-            clearTimeout(timer);
-            subscription.remove();
-        };
-    }, [api]);
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [api]);
 
-    return day;
+  return day;
 }
 
 /** Активные заказы «Сегодня»: три секции строит компонент из готовых балансов. */
 export function useTodayOrders() {
-    const api = useOrdersStore();
-    const day = useToday();
-    const state = useStore(api, (current) => current);
+  const api = useOrdersStore();
+  const day = useToday();
+  const state = useStore(api, (current) => current);
 
-    useEffect(() => {
-        void api.loadToday(day);
-    }, [api, day]);
+  useEffect(() => {
+    void api.loadToday(day);
+  }, [api, day]);
 
-    const reload = useCallback(() => api.loadToday(day, { force: true }), [api, day]);
-    const rows = useMemo(() => api.selectors.todayOrders(state), [api, state]);
+  const reload = useCallback(() => api.loadToday(day, { force: true }), [api, day]);
+  const rows = useMemo(() => api.selectors.todayOrders(state), [api, state]);
 
-    return {
-        rows,
-        ...queryInfo(state, todayQueryKey(day)),
-        reload,
-    };
+  return {
+    rows,
+    ...queryInfo(state, todayQueryKey(day)),
+    reload,
+  };
 }
 
 /** Активные заказы месяца для календаря; месячный результат группируется по дням. */
 export function useCalendarOrders(month: DateOnly) {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
-    const key = calendarQueryKey(month);
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
+  const key = calendarQueryKey(month);
 
-    useEffect(() => {
-        void api.loadCalendar(month);
-    }, [api, month]);
+  useEffect(() => {
+    void api.loadCalendar(month);
+  }, [api, month]);
 
-    const reload = useCallback(() => api.loadCalendar(month, { force: true }), [api, month]);
-    const rows = useMemo(() => api.selectors.calendarOrders(state, month), [api, state, month]);
+  const reload = useCallback(() => api.loadCalendar(month, { force: true }), [api, month]);
+  const rows = useMemo(() => api.selectors.calendarOrders(state, month), [api, state, month]);
 
-    return {
-        rows,
-        ...queryInfo(state, key),
-        reload,
-    };
+  return {
+    rows,
+    ...queryInfo(state, key),
+    reload,
+  };
 }
 
 /** Список «Заказы» по фильтрам; в ключ входят фильтры и страница. */
 export function useOrders(filters: OrderFilters = {}) {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
-    const key = ordersQueryKey(filters);
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
+  const key = ordersQueryKey(filters);
 
-    // Запускаем чтение по зависимости от ключа, а не от объекта фильтров:
-    // новый объект с теми же значениями не должен вызывать повторный запрос.
-    useEffect(() => {
-        void api.loadOrders(filters);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [api, key]);
+  // Запускаем чтение по зависимости от ключа, а не от объекта фильтров:
+  // новый объект с теми же значениями не должен вызывать повторный запрос.
+  useEffect(() => {
+    void api.loadOrders(filters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, key]);
 
-    const reload = useCallback(() => api.loadOrders(filters, { force: true }), [api, filters]);
-    const rows = useMemo(() => api.selectors.orderList(state, filters), [api, state, filters]);
-    const hasMore = useMemo(() => api.selectors.hasMore(state, filters), [api, state, filters]);
+  const reload = useCallback(() => api.loadOrders(filters, { force: true }), [api, filters]);
+  const rows = useMemo(() => api.selectors.orderList(state, filters), [api, state, filters]);
+  const hasMore = useMemo(() => api.selectors.hasMore(state, filters), [api, state, filters]);
 
-    return {
-        rows,
-        hasMore,
-        ...queryInfo(state, key),
-        reload,
-    };
+  return {
+    rows,
+    hasMore,
+    ...queryInfo(state, key),
+    reload,
+  };
 }
 
 /** Полная карточка заказа: загружается по требованию по ID. */
 export function useOrder(id: string | undefined) {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
 
-    useEffect(() => {
-        if (id === undefined || id === '') return;
-        void api.loadOrder(id);
-    }, [api, id]);
+  useEffect(() => {
+    if (id === undefined || id === '') return;
+    void api.loadOrder(id);
+  }, [api, id]);
 
-    const reload = useCallback(() => {
-        if (id === undefined || id === '') return Promise.resolve();
-        return api.loadOrder(id, { force: true });
-    }, [api, id]);
+  const reload = useCallback(() => {
+    if (id === undefined || id === '') return Promise.resolve();
+    return api.loadOrder(id, { force: true });
+  }, [api, id]);
 
-    const detail = id === undefined ? undefined : state.details[id];
-    const key = id === undefined ? '' : `order|${id}`;
+  const detail = id === undefined ? undefined : state.details[id];
+  const key = id === undefined ? '' : `order|${id}`;
 
-    return {
-        detail,
-        ...(key === '' ? { isLoading: false, isStale: false, isError: false, error: undefined } : queryInfo(state, key)),
-        reload,
-    };
+  return {
+    detail,
+    ...(key === ''
+      ? { isLoading: false, isStale: false, isError: false, error: undefined }
+      : queryInfo(state, key)),
+    reload,
+  };
 }
 
 /** Единый баланс заказа на текущий день: одна формула для всех представлений. */
 export function useOrderBalance(id: string | undefined) {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
 
-    return useMemo(() => {
-        if (id === undefined) return undefined;
-        return api.selectors.orderBalance(state, id);
-    }, [api, state, id]);
+  return useMemo(() => {
+    if (id === undefined) return undefined;
+    return api.selectors.orderBalance(state, id);
+  }, [api, state, id]);
 }
 
 /** Защита от повторного submit: одна запись в полёте на обработчик. */
 function useMutation<Args extends unknown[], Result>(
-    run: (...args: Args) => Promise<Result>,
+  run: (...args: Args) => Promise<Result>,
 ): { submit: (...args: Args) => Promise<Result | undefined>; busy: boolean } {
-    const [busy, setBusy] = useState(false);
-    const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
 
-    const submit = useCallback(
-        async (...args: Args): Promise<Result | undefined> => {
-            if (inFlight.current) return undefined;
-            inFlight.current = true;
-            setBusy(true);
-            try {
-                return await run(...args);
-            } finally {
-                inFlight.current = false;
-                setBusy(false);
-            }
-        },
-        [run],
-    );
+  const submit = useCallback(
+    async (...args: Args): Promise<Result | undefined> => {
+      if (inFlight.current) return undefined;
+      inFlight.current = true;
+      setBusy(true);
+      try {
+        return await run(...args);
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    },
+    [run],
+  );
 
-    return { submit, busy };
+  return { submit, busy };
 }
 
 /** Создание заказа через общий координатор; публикует карточку и инвалидирует подборки. */
 export function useCreateOrder() {
-    const api = useOrdersStore();
-    const run = useCallback((input: CreateOrderInput) => api.createOrder(input), [api]);
-    return useMutation(run);
+  const api = useOrdersStore();
+  const run = useCallback((input: CreateOrderInput) => api.createOrder(input), [api]);
+  return useMutation(run);
 }
 
 /** Доплата: заменяет снимок карточки и историю, «Сегодня» пересобирает группы. */
 export function useAddPayment() {
-    const api = useOrdersStore();
-    const run = useCallback(
-        (orderId: string, input: AddPaymentInput) => api.addPayment(orderId, input),
-        [api],
-    );
-    return useMutation(run);
+  const api = useOrdersStore();
+  const run = useCallback(
+    (orderId: string, input: AddPaymentInput) => api.addPayment(orderId, input),
+    [api],
+  );
+  return useMutation(run);
 }
 
 /** Смена статуса: инвалидирует выборки, зависящие от членства. */
 export function useChangeOrderStatus() {
-    const api = useOrdersStore();
-    const run = useCallback(
-        (orderId: string, input: ChangeStatusInput) => api.changeStatus(orderId, input),
-        [api],
-    );
-    return useMutation(run);
+  const api = useOrdersStore();
+  const run = useCallback(
+    (orderId: string, input: ChangeStatusInput) => api.changeStatus(orderId, input),
+    [api],
+  );
+  return useMutation(run);
 }
 
 /** Штатный снимок настроек и статус его загрузки. */
 export function useSettings() {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
 
-    useEffect(() => {
-        void api.loadSettings();
-    }, [api]);
+  useEffect(() => {
+    void api.loadSettings();
+  }, [api]);
 
-    const reload = useCallback(() => api.loadSettings({ force: true }), [api]);
+  const reload = useCallback(() => api.loadSettings({ force: true }), [api]);
 
-    return {
-        values: state.settings,
-        loaded: state.settingsLoaded,
-        ...queryInfo(state, 'settings'),
-        reload,
-    };
+  return {
+    values: state.settings,
+    loaded: state.settingsLoaded,
+    ...queryInfo(state, 'settings'),
+    reload,
+  };
 }
 
 /** Одно значение настройки с гарантированным дефолтом снимка. */
 export function useSetting<K extends SettingsKey>(key: K): SettingsValues[K] {
-    const { values } = useSettings();
-    return values[key];
+  const { values } = useSettings();
+  return values[key];
 }
 
 /** Поиск клиентов и быстрое создание с обновлением вариантов. */
 export function useClientOptions() {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
-    const search = useCallback(
-        (query: string, limit?: number) => api.searchClients(query, limit),
-        [api],
-    );
-    const create = useCallback(
-        (input: CreateClientInput): Promise<ClientOption> => api.createClient(input),
-        [api],
-    );
-    return { options: state.clientOptions, search, create };
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
+  const search = useCallback(
+    (query: string, limit?: number) => api.searchClients(query, limit),
+    [api],
+  );
+  const create = useCallback(
+    (input: CreateClientInput): Promise<ClientOption> => api.createClient(input),
+    [api],
+  );
+  return { options: state.clientOptions, search, create };
 }
 
 /** Поиск изделий и быстрое создание с обновлением вариантов. */
 export function useProductOptions() {
-    const api = useOrdersStore();
-    const state = useStore(api, (current) => current);
-    const search = useCallback(
-        (query: string, limit?: number) => api.searchProducts(query, limit),
-        [api],
-    );
-    const create = useCallback(
-        (input: CreateProductInput): Promise<ProductOption> => api.createProduct(input),
-        [api],
-    );
-    return { options: state.productOptions, search, create };
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
+  const search = useCallback(
+    (query: string, limit?: number) => api.searchProducts(query, limit),
+    [api],
+  );
+  const create = useCallback(
+    (input: CreateProductInput): Promise<ProductOption> => api.createProduct(input),
+    [api],
+  );
+  return { options: state.productOptions, search, create };
 }

@@ -17,17 +17,17 @@ export const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
  * ещё нет. Лишние знаки отбрасываются, длина ограничена `HH:mm`.
  */
 export function formatTimeInput(text: string): string {
-    const digits = text.replace(/\D/g, '').slice(0, 4);
+  const digits = text.replace(/\D/g, '').slice(0, 4);
 
-    if (digits.length < 3) {
-      // Разделитель после часов сохраняем: пользователь уже набрал «09:» или «9:».
-      return digits.length >= 1 && text.includes(':') ? `${digits}:` : digits;
-    }
+  if (digits.length < 3) {
+    // Разделитель после часов сохраняем: пользователь уже набрал «09:» или «9:».
+    return digits.length >= 1 && text.includes(':') ? `${digits}:` : digits;
+  }
 
-    return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
 }
 
 /** Проверяет, что строка — корректное время `HH:mm`. */
 export function isTimeOnly(value: unknown): value is string {
-    return typeof value === 'string' && TIME_PATTERN.test(value);
+  return typeof value === 'string' && TIME_PATTERN.test(value);
 }

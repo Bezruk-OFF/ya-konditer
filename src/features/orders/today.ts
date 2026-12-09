@@ -28,20 +28,20 @@ import type { OrderSummary } from '@/data/repositories/shared';
 
 /** Строка секции «Сегодня»: сводка заказа и её готовый доменный баланс. */
 export interface TodayRow {
-    order: OrderSummary;
-    balance: OrderBalance;
+  order: OrderSummary;
+  balance: OrderBalance;
 }
 
 /** Три секции экрана «Сегодня» и сумма к оплате по ним. */
 export interface TodayGrouping {
-    /** Просроченный долг: активный заказ с остатком и прошедшим сроком. */
-    overdue: TodayRow[];
-    /** Срок — сегодня. */
-    today: TodayRow[];
-    /** Срок — завтра. */
-    tomorrow: TodayRow[];
-    /** «К оплате по этим заказам»: остаток только трёх видимых секций. */
-    dueTotal: Kopecks;
+  /** Просроченный долг: активный заказ с остатком и прошедшим сроком. */
+  overdue: TodayRow[];
+  /** Срок — сегодня. */
+  today: TodayRow[];
+  /** Срок — завтра. */
+  tomorrow: TodayRow[];
+  /** «К оплате по этим заказам»: остаток только трёх видимых секций. */
+  dueTotal: Kopecks;
 }
 
 /**
@@ -53,35 +53,35 @@ export interface TodayGrouping {
  * сюда не попадают вовсе.
  */
 export function groupTodayOrders(rows: readonly OrderSummary[], day: DateOnly): TodayGrouping {
-    const tomorrow = addDaysToDateOnly(day, 1);
+  const tomorrow = addDaysToDateOnly(day, 1);
 
-    const overdue: TodayRow[] = [];
-    const todayRows: TodayRow[] = [];
-    const tomorrowRows: TodayRow[] = [];
-    const visibleBalances: OrderBalance[] = [];
+  const overdue: TodayRow[] = [];
+  const todayRows: TodayRow[] = [];
+  const tomorrowRows: TodayRow[] = [];
+  const visibleBalances: OrderBalance[] = [];
 
-    for (const order of rows) {
-        const balance = calculateOrderBalance(order, day);
+  for (const order of rows) {
+    const balance = calculateOrderBalance(order, day);
 
-        if (balance.isOverdue) {
-            overdue.push({ order, balance });
-        } else if (order.dueDate === day) {
-            todayRows.push({ order, balance });
-        } else if (order.dueDate === tomorrow) {
-            tomorrowRows.push({ order, balance });
-        } else {
-            // Оплаченный заказ с прошедшим сроком и дальние сроки в видимые
-            // секции не входят: первый виден в «Заказах», второй — в календаре.
-            continue;
-        }
-
-        visibleBalances.push(balance);
+    if (balance.isOverdue) {
+      overdue.push({ order, balance });
+    } else if (order.dueDate === day) {
+      todayRows.push({ order, balance });
+    } else if (order.dueDate === tomorrow) {
+      tomorrowRows.push({ order, balance });
+    } else {
+      // Оплаченный заказ с прошедшим сроком и дальние сроки в видимые
+      // секции не входят: первый виден в «Заказах», второй — в календаре.
+      continue;
     }
 
-    return {
-        overdue,
-        today: todayRows,
-        tomorrow: tomorrowRows,
-        dueTotal: summarizeBalances(visibleBalances).due,
-    };
+    visibleBalances.push(balance);
+  }
+
+  return {
+    overdue,
+    today: todayRows,
+    tomorrow: tomorrowRows,
+    dueTotal: summarizeBalances(visibleBalances).due,
+  };
 }

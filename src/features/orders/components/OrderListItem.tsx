@@ -22,94 +22,94 @@ import { fontSize, palette, spacing } from '@/ui/theme';
 
 /** Подписи способа получения. Один источник для строки заказа. */
 const FULFILLMENT_LABELS: Record<OrderSummary['fulfillment'], string> = {
-    pickup: 'Самовывоз',
-    delivery: 'Доставка',
+  pickup: 'Самовывоз',
+  delivery: 'Доставка',
 };
 
 export type OrderListItemProps = {
-    /** Сводка заказа из общего снимка. */
-    order: OrderSummary;
-    /** Готовый доменный баланс на текущий день. */
-    balance: OrderBalance;
-    /** Открывает карточку заказа; отсутствует, пока маршрут недоступен. */
-    onPress?: (id: string) => void;
+  /** Сводка заказа из общего снимка. */
+  order: OrderSummary;
+  /** Готовый доменный баланс на текущий день. */
+  balance: OrderBalance;
+  /** Открывает карточку заказа; отсутствует, пока маршрут недоступен. */
+  onPress?: (id: string) => void;
 };
 
 export function OrderListItem({ order, balance, onPress }: OrderListItemProps) {
-    const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
-    const meta = [
-        formatShortDate(order.dueDate),
-        ORDER_STATUS_LABELS[order.status],
-        FULFILLMENT_LABELS[order.fulfillment],
-    ].join(' · ');
+  const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
+  const meta = [
+    formatShortDate(order.dueDate),
+    ORDER_STATUS_LABELS[order.status],
+    FULFILLMENT_LABELS[order.fulfillment],
+  ].join(' · ');
 
-    return (
-        <Card onPress={onPress === undefined ? undefined : () => onPress(order.id)}>
-            <View style={styles.row}>
-                <View style={styles.info}>
-                    <Text style={styles.client} numberOfLines={1}>
-                        {order.clientName.trim() === '' ? 'Без имени' : order.clientName}
-                        {order.clientArchived ? ' (архив)' : ''}
-                    </Text>
-                    <Text style={styles.meta} numberOfLines={2}>
-                        {meta}
-                        {time}
-                    </Text>
-                </View>
+  return (
+    <Card onPress={onPress === undefined ? undefined : () => onPress(order.id)}>
+      <View style={styles.row}>
+        <View style={styles.info}>
+          <Text style={styles.client} numberOfLines={1}>
+            {order.clientName.trim() === '' ? 'Без имени' : order.clientName}
+            {order.clientArchived ? ' (архив)' : ''}
+          </Text>
+          <Text style={styles.meta} numberOfLines={2}>
+            {meta}
+            {time}
+          </Text>
+        </View>
 
-                <View style={styles.money}>
-                    <Text style={styles.moneyLabel}>Итого</Text>
-                    <MoneyText value={balance.total} />
-                    {balance.due > 0 ? (
-                        <>
-                            <Text style={styles.moneyLabel}>К оплате</Text>
-                            <MoneyText value={balance.due} tone="danger" size="title" />
-                        </>
-                    ) : balance.isOverpaid ? (
-                        <>
-                            <Text style={styles.moneyLabel}>Переплата</Text>
-                            <MoneyText value={balance.overpaid} tone="success" size="title" />
-                        </>
-                    ) : (
-                        <>
-                            <Text style={styles.moneyLabel}>Оплачено</Text>
-                            <MoneyText value={balance.total} tone="success" size="title" />
-                        </>
-                    )}
-                </View>
-            </View>
-        </Card>
-    );
+        <View style={styles.money}>
+          <Text style={styles.moneyLabel}>Итого</Text>
+          <MoneyText value={balance.total} />
+          {balance.due > 0 ? (
+            <>
+              <Text style={styles.moneyLabel}>К оплате</Text>
+              <MoneyText value={balance.due} tone="danger" size="title" />
+            </>
+          ) : balance.isOverpaid ? (
+            <>
+              <Text style={styles.moneyLabel}>Переплата</Text>
+              <MoneyText value={balance.overpaid} tone="success" size="title" />
+            </>
+          ) : (
+            <>
+              <Text style={styles.moneyLabel}>Оплачено</Text>
+              <MoneyText value={balance.total} tone="success" size="title" />
+            </>
+          )}
+        </View>
+      </View>
+    </Card>
+  );
 }
 
 const styles = StyleSheet.create({
-    row: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: spacing.md,
-    },
-    info: {
-        flex: 1,
-        gap: spacing.xs,
-        minWidth: 0,
-    },
-    client: {
-        fontSize: fontSize.body,
-        fontWeight: '600',
-        color: palette.cocoa900,
-    },
-    meta: {
-        fontSize: fontSize.small,
-        color: palette.textMuted,
-        lineHeight: 20,
-    },
-    money: {
-        alignItems: 'flex-end',
-        gap: spacing.xs,
-        maxWidth: '45%',
-    },
-    moneyLabel: {
-        fontSize: fontSize.caption,
-        color: palette.textMuted,
-    },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+  },
+  info: {
+    flex: 1,
+    gap: spacing.xs,
+    minWidth: 0,
+  },
+  client: {
+    fontSize: fontSize.body,
+    fontWeight: '600',
+    color: palette.cocoa900,
+  },
+  meta: {
+    fontSize: fontSize.small,
+    color: palette.textMuted,
+    lineHeight: 20,
+  },
+  money: {
+    alignItems: 'flex-end',
+    gap: spacing.xs,
+    maxWidth: '45%',
+  },
+  moneyLabel: {
+    fontSize: fontSize.caption,
+    color: palette.textMuted,
+  },
 });

@@ -170,8 +170,8 @@ export function CalendarMonth({
                 const cellStyle = [
                   styles.day,
                   isCurrentMonth &&
-                  load !== undefined &&
-                  load.category !== null && { backgroundColor: LOAD_COLORS[load.category] },
+                    load !== undefined &&
+                    load.category !== null && { backgroundColor: LOAD_COLORS[load.category] },
                   selected && styles.selected,
                   date === today && styles.today,
                 ];

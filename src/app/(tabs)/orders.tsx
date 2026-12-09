@@ -1,14 +1,7 @@
 import { FlashList } from '@shopify/flash-list';
 import { router, useSitemap, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
 
@@ -338,9 +331,7 @@ function OrdersListBody({
       keyExtractor={(order) => order.id}
       contentContainerStyle={styles.content}
       ItemSeparatorComponent={OrderSeparator}
-      renderItem={({ item }) => (
-        <OrderRow order={item} onPress={canOpen ? openOrder : undefined} />
-      )}
+      renderItem={({ item }) => <OrderRow order={item} onPress={canOpen ? openOrder : undefined} />}
       ListHeaderComponent={
         isUpdating ? (
           <Text accessibilityLiveRegion="polite" style={styles.updating}>

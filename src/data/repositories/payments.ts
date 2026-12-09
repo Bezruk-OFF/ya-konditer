@@ -27,22 +27,22 @@ import { addPaymentSchema } from './validation';
 
 /** Результат добавления платежа: новый платёж и актуальная карточка заказа. */
 export interface AddPaymentResult {
-    payment: {
-        id: string;
-        orderId: string;
-        amount: number;
-        paidAt: string;
-        method: AddPaymentInput['method'];
-        isPrepayment: boolean;
-        note: string | null;
-        createdAt: string;
-    };
-    order: OrderDetail;
+  payment: {
+    id: string;
+    orderId: string;
+    amount: number;
+    paidAt: string;
+    method: AddPaymentInput['method'];
+    isPrepayment: boolean;
+    note: string | null;
+    createdAt: string;
+  };
+  order: OrderDetail;
 }
 
 /** Публичный контракт репозитория платежей. */
 export interface PaymentsRepository {
-    add(orderId: string, input: AddPaymentInput): Promise<AddPaymentResult>;
+  add(orderId: string, input: AddPaymentInput): Promise<AddPaymentResult>;
 }
 
 /**
@@ -51,66 +51,65 @@ export interface PaymentsRepository {
  * `deps.createId` и `deps.now` внедряются ради управляемости в тестах.
  */
 export function createPaymentsRepository(
-    db: SqlExecutor,
-    deps: RepositoryDeps,
+  db: SqlExecutor,
+  deps: RepositoryDeps,
 ): PaymentsRepository {
-    return {
-        async add(orderId, input) {
-            let parsed;
-            try {
-                // Положительная сумма, момент получения, способ, необязательная заметка.
-                parsed = addPaymentSchema.parse(input);
-            } catch (error) {
-                if (error instanceof ZodError) {
-                    throw validationError('Некорректные данные платежа', error.issues);
-                }
-                throw error;
-            }
+  return {
+    async add(orderId, input) {
+      let parsed;
+      try {
+        // Положительная сумма, момент получения, способ, необязательная заметка.
+        parsed = addPaymentSchema.parse(input);
+      } catch (error) {
+        if (error instanceof ZodError) {
+          throw validationError('Некорректные данные платежа', error.issues);
+        }
+        throw error;
+      }
 
-            const paymentId = deps.createId();
-            const timestamp = deps.now();
+      const paymentId = deps.createId();
+      const timestamp = deps.now();
 
-            // Запись платежа, проверка состояния заказа и чтение результирующей
-            // карточки — в одной транзакции: карточка не ждёт второго чтения,
-            // а статус не может измениться между записью и ответом.
-            return db.transaction((tx) => {
-                const order = tx
-                    .select({ id: orders.id, status: orders.status })
-                    .from(orders)
-                    .where(eq(orders.id, orderId))
-                    .get();
+      // Запись платежа, проверка состояния заказа и чтение результирующей
+      // карточки — в одной транзакции: карточка не ждёт второго чтения,
+      // а статус не может измениться между записью и ответом.
+      return db.transaction((tx) => {
+        const order = tx
+          .select({ id: orders.id, status: orders.status })
+          .from(orders)
+          .where(eq(orders.id, orderId))
+          .get();
 
-                if (order === undefined) throw notFoundError('Заказ не найден');
-                if (order.status === 'cancelled') {
-                    throw conflictError('К отменённому заказу платеж добавить нельзя');
-                }
+        if (order === undefined) throw notFoundError('Заказ не найден');
+        if (order.status === 'cancelled') {
+          throw conflictError('К отменённому заказу платеж добавить нельзя');
+        }
 
-                tx.insert(payments)
-                    .values({
-                        id: paymentId,
-                        orderId,
-                        amount: parsed.amount,
-                        paidAt: parsed.paidAt,
-                        method: parsed.method,
-                        // Доплата не является предоплатой: признак не принимается от формы.
-                        isPrepayment: false,
-                        note: parsed.note ?? null,
-                        createdAt: timestamp,
-                    })
-                    .run();
+        tx.insert(payments)
+          .values({
+            id: paymentId,
+            orderId,
+            amount: parsed.amount,
+            paidAt: parsed.paidAt,
+            method: parsed.method,
+            // Доплата не является предоплатой: признак не принимается от формы.
+            isPrepayment: false,
+            note: parsed.note ?? null,
+            createdAt: timestamp,
+          })
+          .run();
 
-                // Момент изменения заказа обновляется при добавлении платежа.
-                tx.update(orders).set({ updatedAt: timestamp }).where(eq(orders.id, orderId)).run();
+        // Момент изменения заказа обновляется при добавлении платежа.
+        tx.update(orders).set({ updatedAt: timestamp }).where(eq(orders.id, orderId)).run();
 
-                const detail = readOrderDetail(tx, orderId);
-                if (detail === null) throw notFoundError('Заказ не найден после добавления платежа');
+        const detail = readOrderDetail(tx, orderId);
+        if (detail === null) throw notFoundError('Заказ не найден после добавления платежа');
 
-                const stored = detail.payments.find((payment) => payment.id === paymentId);
-                if (stored === undefined) throw notFoundError('Платёж не найден после добавления');
+        const stored = detail.payments.find((payment) => payment.id === paymentId);
+        if (stored === undefined) throw notFoundError('Платёж не найден после добавления');
 
-                return { payment: { ...stored, orderId }, order: detail };
-            });
-        },
-    };
+        return { payment: { ...stored, orderId }, order: detail };
+      });
+    },
+  };
 }
-
