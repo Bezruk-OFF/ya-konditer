@@ -33,6 +33,7 @@ describe('реестр настроек: дефолты', () => {
             tax_rate_individual: DEFAULT_TAX_SETTINGS.rates.individualPercent,
             tax_rate_legal: DEFAULT_TAX_SETTINGS.rates.legalPercent,
             daily_order_limit: 3,
+            daily_order_limit_enabled: true,
             revenue_basis: 'due_date',
             prepayment_threshold: 50,
             tax_in_net_profit: true,
@@ -182,6 +183,78 @@ describe('чтение типизированных значений', () => {
     });
 });
 
+describe('дневной лимит: состояние «выключено»', () => {
+    it('читает false как выключенное состояние, сохраняя число лимита', async () => {
+        const ctx = createTestContext();
+
+        ctx.raw
+            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+            .run('daily_order_limit', '3', '2026-12-05T10:00:00.000Z');
+        ctx.raw
+            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+            .run('daily_order_limit_enabled', 'false', '2026-12-05T10:00:00.000Z');
+
+        expect(await ctx.settings.get('daily_order_limit_enabled')).toBe(false);
+        // Признак «выключено» — отдельный флаг: значение лимита не подменяется.
+        expect(await ctx.settings.get('daily_order_limit')).toBe(3);
+
+        ctx.close();
+    });
+
+    it('отсутствующий ключ даёт дефолт true без диагностики', async () => {
+        const ctx = createTestContext();
+
+        expect(await ctx.settings.get('daily_order_limit_enabled')).toBe(true);
+        const snapshot = await ctx.settings.readSnapshot();
+        expect(snapshot.issues).toEqual([]);
+
+        ctx.close();
+    });
+
+    it('битое значение даёт дефолт true и диагностику, не перезаписывая строку', async () => {
+        const ctx = createTestContext();
+
+        // «1» и «TRUE» — не булево: приводить truthy к true нельзя.
+        ctx.raw
+            .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+            .run('daily_order_limit_enabled', '1', '2026-12-05T10:00:00.000Z');
+
+        const snapshot = await ctx.settings.readSnapshot();
+        expect(snapshot.values.daily_order_limit_enabled).toBe(true);
+        expect(snapshot.issues.map((issue) => issue.key)).toContain('daily_order_limit_enabled');
+
+        const stored = ctx.raw
+            .prepare('SELECT value FROM settings WHERE key = ?')
+            .get('daily_order_limit_enabled') as { value: string };
+        expect(stored.value).toBe('1');
+
+        ctx.close();
+    });
+
+    it('сериализует false как строку «false»', async () => {
+        const ctx = createTestContext();
+
+        await ctx.settings.set('daily_order_limit_enabled', false);
+
+        const row = ctx.raw
+            .prepare('SELECT value FROM settings WHERE key = ?')
+            .get('daily_order_limit_enabled') as { value: string };
+        expect(row.value).toBe('false');
+
+        ctx.close();
+    });
+
+    it('отклоняет несовместимый тип значения', async () => {
+        const ctx = createTestContext();
+
+        await expect(
+            ctx.settings.set('daily_order_limit_enabled', 'true' as unknown as boolean),
+        ).rejects.toMatchObject({ code: 'validation' });
+
+        ctx.close();
+    });
+});
+
 describe('запись настроек', () => {
     it('пишет значение и обновляет время', async () => {
         const ctx = createTestContext();
@@ -268,6 +341,7 @@ describe('демо-значения seed — корректные переопр
             ['labor_rate_per_hour', '50000'],
             ['packaging_cost_default', '5000'],
             ['daily_order_limit', '3'],
+            ['daily_order_limit_enabled', 'true'],
             ['revenue_basis', 'due_date'],
             ['prepayment_threshold', '50'],
         ];
@@ -289,6 +363,7 @@ describe('демо-значения seed — корректные переопр
             labor_rate_per_hour: 50000,
             packaging_cost_default: 5000,
             daily_order_limit: 3,
+            daily_order_limit_enabled: true,
             revenue_basis: 'due_date',
             prepayment_threshold: 50,
         });

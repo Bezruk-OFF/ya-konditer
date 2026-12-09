@@ -44,6 +44,12 @@ export interface SettingsValues {
     tax_rate_legal: number;
     /** Положительное безопасное целое, заказов в день. */
     daily_order_limit: number;
+    /**
+     * Включён ли дневной лимит. Выключенное состояние — отдельный флаг, а не
+     * значение лимита: число в `daily_order_limit` сохраняется. При выключении
+     * календарь показывает только число заказов, без категорий и свободных мест.
+     */
+    daily_order_limit_enabled: boolean;
     revenue_basis: RevenueBasis;
     /** Целые проценты от 0 до 100; 0 выключает подсказку о предоплате. */
     prepayment_threshold: number;
@@ -163,6 +169,14 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
         defaultValue: 3,
         parseRaw: numberParser((value) => Number.isSafeInteger(value) && value > 0),
         serialize: (value) => String(value),
+    },
+    daily_order_limit_enabled: {
+        schema: z.boolean(),
+        // Лимит включён по умолчанию: выключение — осознанное действие в ЛК.
+        // Булевы — только 'true'/'false', без приведения truthy.
+        defaultValue: true,
+        parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+        serialize: (value) => (value ? 'true' : 'false'),
     },
     revenue_basis: {
         schema: z.enum(['due_date', 'payment_date']),

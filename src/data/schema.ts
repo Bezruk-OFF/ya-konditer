@@ -95,6 +95,7 @@ export const SETTINGS_KEYS = [
   'labor_rate_per_hour',
   'packaging_cost_default',
   'daily_order_limit',
+  'daily_order_limit_enabled',
   'revenue_basis',
   'prepayment_threshold',
 ] as const;

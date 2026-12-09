@@ -8,6 +8,13 @@
       "when": 1796496687365,
       "tag": "0000_ordinary_jackpot",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796496787365,
+      "tag": "0001_daily_order_limit_enabled",
+      "breakpoints": true
     }
   ]
 }
