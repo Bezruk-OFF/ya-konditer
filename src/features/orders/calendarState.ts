@@ -8,8 +8,8 @@ interface CalendarState {
   selectedDate: DateOnly;
   selectDate: (date: DateOnly) => void;
   changeMonth: (month: DateOnly) => void;
-  /** Переход на год: выбирает первое число того же месяца. */
-  changeYear: (month: DateOnly) => void;
+  /** Атомарно устанавливает дату и её месяц, сохраняя выбранный день. */
+  setDate: (date: DateOnly) => void;
 }
 
 /** Состояние вкладки переживает возврат с карточки. Заказы остаются в общем кэше. */
@@ -26,9 +26,9 @@ export const useCalendarState = create<CalendarState>((set) => {
       const first = startOfMonthDateOnly(month);
       set({ month: first, selectedDate: first });
     },
-    changeYear: (month) => {
-      const first = startOfMonthDateOnly(month);
-      set({ month: first, selectedDate: first });
+    setDate: (date) => {
+      const first = startOfMonthDateOnly(date);
+      set({ month: first, selectedDate: date });
     },
   };
 });

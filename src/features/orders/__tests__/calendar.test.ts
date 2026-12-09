@@ -2,9 +2,9 @@ import type { OrderSummary } from '@/data/repositories/shared';
 
 import {
   buildCalendarWeeks,
+  calculateCalendarDayLoad,
   groupCalendarOrders,
   shiftCalendarMonth,
-  shiftCalendarYear,
 } from '../calendar';
 import { useCalendarState } from '../calendarState';
 import { today } from '@/lib/dates';
@@ -63,12 +63,6 @@ describe('«Календарь»: сетка месяца', () => {
     expect(shiftCalendarMonth('2027-01-15', -1)).toBe('2026-12-01');
     expect(shiftCalendarMonth('2028-02-29', 1)).toBe('2028-03-01');
   });
-
-  it('переходит по годам, сохраняя месяц и возвращая первое число', () => {
-    expect(shiftCalendarYear('2026-12-15', 1)).toBe('2027-12-01');
-    expect(shiftCalendarYear('2026-12-15', -1)).toBe('2025-12-01');
-    expect(shiftCalendarYear('2028-02-10', 1)).toBe('2029-02-01');
-  });
 });
 
 describe('«Календарь»: состояние вкладки', () => {
@@ -91,6 +85,12 @@ describe('«Календарь»: состояние вкладки', () => {
 
     initial.selectDate('2026-12-31');
     expect(useCalendarState.getState().selectedDate).toBe('2027-01-20');
+  });
+
+  it('атомарно устанавливает дату и её месяц через setDate без подмены дня', () => {
+    initial.setDate('2027-03-15');
+    expect(useCalendarState.getState().selectedDate).toBe('2027-03-15');
+    expect(useCalendarState.getState().month).toBe('2027-03-01');
   });
 });
 
@@ -156,5 +156,97 @@ describe('«Календарь»: заказы и загруженность', (
     expect(dayLoads['2026-12-06']?.count).toBe(0);
     expect(dayLoads['2026-11-30']).toBeUndefined();
     expect(dayLoads['2027-01-01']).toBeUndefined();
+  });
+});
+
+describe('«Календарь»: границы дневного лимита при включённом флаге', () => {
+  const day = '2026-12-05';
+  const orders = (count: number) =>
+    Array.from({ length: count }, (_, index) => order(String(index), day));
+
+  it.each([
+    [3, 4, 'available', 1],
+    [4, 4, 'full', 0],
+    [5, 4, 'overloaded', 0],
+  ])(
+    'при %i заказах и лимите %i (L−1/L/L+1) категория %s, свободных мест %i',
+    (count, limit, category, freePlaces) => {
+      expect(groupCalendarOrders(orders(count), day, limit, true).dayLoads[day]).toEqual({
+        count,
+        category,
+        freePlaces,
+      });
+    },
+  );
+
+  it('явно включённый флаг совпадает с поведением по умолчанию', () => {
+    const count = 2;
+    const limit = 3;
+
+    expect(calculateCalendarDayLoad(count, limit, true)).toEqual(
+      calculateCalendarDayLoad(count, limit),
+    );
+    expect(groupCalendarOrders(orders(count), day, limit, true).dayLoads[day]).toEqual(
+      groupCalendarOrders(orders(count), day, limit).dayLoads[day],
+    );
+  });
+});
+
+describe('«Календарь»: выключенный дневной лимит', () => {
+  const day = '2026-12-05';
+
+  it('оставляет только число заказов — без категорий и свободных мест', () => {
+    const rows = [order('a', day), order('b', day), order('c', day)];
+    const { ordersByDate, dayLoads } = groupCalendarOrders(rows, day, 3, false);
+
+    // Список дня не меняется: выключение лимита касается только индикаторов.
+    expect(ordersByDate[day]).toHaveLength(3);
+    expect(dayLoads[day]).toEqual({ count: 3, category: null, freePlaces: null });
+  });
+
+  it('не заполняет категории и свободные места ни в один день месяца', () => {
+    const rows = [
+      order('a', '2026-12-01'),
+      order('b', '2026-12-05'),
+      order('c', '2026-12-05'),
+      order('d', '2026-12-20'),
+    ];
+    const { dayLoads } = groupCalendarOrders(rows, '2026-12-15', 3, false);
+
+    expect(Object.keys(dayLoads)).toHaveLength(31);
+    for (const load of Object.values(dayLoads)) {
+      expect(load).toEqual({ count: load.count, category: null, freePlaces: null });
+    }
+    expect(dayLoads['2026-12-05']?.count).toBe(2);
+    expect(dayLoads['2026-12-01']?.count).toBe(1);
+  });
+
+  it('переключение флага переоценивает представление, не трогая состав заказов', () => {
+    const rows = [order('a', day), order('b', day), order('c', day), order('d', day)];
+
+    const enabled = groupCalendarOrders(rows, day, 3, true);
+    const disabled = groupCalendarOrders(rows, day, 3, false);
+
+    // Один и тот же состав заказов в обоих состояниях настройки.
+    expect(disabled.ordersByDate).toEqual(enabled.ordersByDate);
+    // Различаются только индикаторы загрузки.
+    expect(enabled.dayLoads[day]).toEqual({ count: 4, category: 'overloaded', freePlaces: 0 });
+    expect(disabled.dayLoads[day]).toEqual({ count: 4, category: null, freePlaces: null });
+  });
+
+  it('выключенное состояние не зависит от значения лимита', () => {
+    const rows = [order('a', day), order('b', day)];
+    const limit = 10;
+
+    expect(calculateCalendarDayLoad(rows.length, limit, false)).toEqual({
+      count: 2,
+      category: null,
+      freePlaces: null,
+    });
+    expect(groupCalendarOrders(rows, day, limit, false).dayLoads[day]).toEqual({
+      count: 2,
+      category: null,
+      freePlaces: null,
+    });
   });
 });

@@ -3,10 +3,12 @@ import type { OrderSummary } from '@/data/repositories/shared';
 import { isActiveStatus } from '@/domain/orderStatus';
 import {
   addDaysToDateOnly,
-  addYearsToDateOnly,
   daysBetween,
   endOfMonthDateOnly,
+  isDateOnly,
+  parseDateOnly,
   startOfMonthDateOnly,
+  today,
   weekRangeDateOnly,
 } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
@@ -20,10 +22,16 @@ export const CALENDAR_LOAD_LABELS: Record<CalendarLoadCategory, string> = {
   overloaded: 'Перегруз',
 };
 
+/**
+ * Загрузка дня. При выключенном дневном лимите `freePlaces` и `category`
+ * равны `null`: календарь показывает только число заказов, без категорий
+ * и свободных мест. Отдельный признак «выключено» — флаг настройки
+ * `daily_order_limit_enabled`, а не значение лимита.
+ */
 export interface CalendarDayLoad {
   count: number;
-  freePlaces: number;
-  category: CalendarLoadCategory;
+  freePlaces: number | null;
+  category: CalendarLoadCategory | null;
 }
 
 export interface CalendarCell {
@@ -36,8 +44,18 @@ export interface CalendarGrouping {
   dayLoads: Record<DateOnly, CalendarDayLoad>;
 }
 
-/** Лимит приходит из типизированной настройки daily_order_limit. */
-export function calculateCalendarDayLoad(count: number, limit: number): CalendarDayLoad {
+/**
+ * Лимит приходит из типизированной настройки `daily_order_limit`, а признак
+ * включённости — из `daily_order_limit_enabled`. При выключенном лимите
+ * категория и свободные места не вычисляются: остаётся только число заказов.
+ */
+export function calculateCalendarDayLoad(
+  count: number,
+  limit: number,
+  limitEnabled = true,
+): CalendarDayLoad {
+  if (!limitEnabled) return { count, freePlaces: null, category: null };
+
   let category: CalendarLoadCategory = 'available';
   if (count === 0) category = 'empty';
   else if (count === limit) category = 'full';
@@ -73,12 +91,6 @@ export function shiftCalendarMonth(month: DateOnly, direction: -1 | 1): DateOnly
   return addDaysToDateOnly(endOfMonthDateOnly(first), 1);
 }
 
-/** Переход на год вперёд/назад: тот же месяц, другое число года. */
-export function shiftCalendarYear(month: DateOnly, direction: -1 | 1): DateOnly {
-  const first = startOfMonthDateOnly(month);
-  return startOfMonthDateOnly(addYearsToDateOnly(first, direction));
-}
-
 /**
  * Список дня и счётчик используют один набор активных заказов по сроку выдачи.
  * Хронологический порядок месячного запроса сохраняется, деньги не копируются.
@@ -87,6 +99,7 @@ export function groupCalendarOrders(
   rows: readonly OrderSummary[],
   month: DateOnly,
   limit: number,
+  limitEnabled = true,
 ): CalendarGrouping {
   const first = startOfMonthDateOnly(month);
   const last = endOfMonthDateOnly(first);
@@ -103,8 +116,167 @@ export function groupCalendarOrders(
   }
 
   for (const [date, orders] of Object.entries(ordersByDate)) {
-    dayLoads[date] = calculateCalendarDayLoad(orders.length, limit);
+    dayLoads[date] = calculateCalendarDayLoad(orders.length, limit, limitEnabled);
   }
 
   return { ordersByDate, dayLoads };
+}
+
+/**
+ * Чистая логика выбора месяца и года для пикера `WheelDatePicker` (вариант B).
+ *
+ * Пикер выбирает ТОЛЬКО месяц и год, а день сохраняется тот, что был в исходной
+ * дате на момент открытия, и лишь ограничивается последним днём целевого месяца
+ * (учитывается только високосный февраль). Год выбирается лентой чипов
+ * фиксированного диапазона «текущий −5 … +2» — без виртуализации и без ввода
+ * произвольного года. Модуль не знает о React, списках и жестах: он ограничивает
+ * день, собирает `DateOnly` и разбирает его обратно, а визуальный слой живёт
+ * отдельно и только вызывает эти функции.
+ */
+
+/**
+ * Первый календарный год, который формат `DateOnly` (`YYYY-MM-DD`, 4 знака)
+ * может записать и прочитать обратно. Год 0000 исключён: `date-fns` не
+ * восстанавливает его из строки (`0000-01-01` читается как `0001-01-01`),
+ * поэтому он не считается корректной календарной датой.
+ */
+export const MIN_WHEEL_YEAR = 1;
+/** Последний календарный год, который формат `DateOnly` может записать и прочитать. */
+export const MAX_WHEEL_YEAR = 9999;
+/** Число месяцев в году: всегда 12, с января по декабрь. */
+export const WHEEL_MONTH_COUNT = 12;
+
+/** Укладывает число в отрезок `[min, max]`; если границы перепутаны, порядок восстанавливается. */
+function clamp(value: number, min: number, max: number): number {
+  const lower = Math.min(min, max);
+  const upper = Math.max(min, max);
+  return Math.min(Math.max(value, lower), upper);
+}
+
+/**
+ * Число дней в месяце с учётом високосного февраля.
+ *
+ * Месяц может прийти как полная дата (`2028-02-15`) или как `YYYY-MM`: важно
+ * только значение месяца этого года, поэтому берём первое число и последний
+ * день месяца — тот же приём, что и в `buildCalendarWeeks`. Календарь
+ * григорианский: 2000 — високосный год, 2100 — нет.
+ */
+export function daysInWheelMonth(year: number, month: number): number {
+  const safeYear = Math.trunc(year);
+  const safeMonth = clamp(Math.trunc(month), 1, WHEEL_MONTH_COUNT);
+  const first = startOfMonthDateOnly(asWheelDate(safeYear, safeMonth));
+  return daysBetween(first, endOfMonthDateOnly(first)) + 1;
+}
+
+/** Собирает корректный `YYYY-MM-DD` из значений года и месяца и первого числа. */
+function asWheelDate(year: number, month: number): DateOnly {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`;
+}
+
+/**
+ * Ограничивает день последним днём месяца: 31 → 30/29/28, 29 → 28 у
+ * невисокосного февраля. Используется при смене месяца или года: день,
+ * которого нет в целевом месяце, не должен «переползти» в следующий.
+ */
+export function clampDayToMonth(year: number, month: number, day: number): number {
+  return clamp(Math.trunc(day), 1, daysInWheelMonth(year, month));
+}
+
+/**
+ * Собирает `DateOnly` из года, месяца и дня. День ограничивается последним
+ * днём месяца, поэтому «31» в коротком месяце даёт его последнее число, а не
+ * несуществующую дату. Если одно из значений вне допустимого диапазона,
+ * возвращается `''` — вызывающая форма решает, что показать.
+ */
+export function buildDateFromWheel(year: number, month: number, day: number): DateOnly {
+  const safeYear = Math.trunc(year);
+  const safeMonth = Math.trunc(month);
+  const safeDay = Math.trunc(day);
+  if (
+    safeYear < MIN_WHEEL_YEAR ||
+    safeYear > MAX_WHEEL_YEAR ||
+    safeMonth < 1 ||
+    safeMonth > WHEEL_MONTH_COUNT ||
+    safeDay < 1
+  ) {
+    return '';
+  }
+
+  const clampedDay = clampDayToMonth(safeYear, safeMonth, safeDay);
+  const value = `${String(safeYear).padStart(4, '0')}-${String(safeMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+  return isDateOnly(value) ? value : '';
+}
+
+/** Разбирает `DateOnly` в колонки колеса (день, месяц, год). Для некорректной строки — `null`. */
+export function dateOnlyToWheelParts(
+  value: DateOnly,
+): { day: number; month: number; year: number } | null {
+  if (!isDateOnly(value)) return null;
+  const parsed = parseDateOnly(value);
+  if (parsed === null) return null;
+
+  return {
+    day: parsed.getDate(),
+    month: parsed.getMonth() + 1,
+    year: parsed.getFullYear(),
+  };
+}
+
+/**
+ * Сегодняшняя дата в местном времени — источник кнопки «Сегодня» и начального
+ * значения пикера. Оборачивает хелпер [`today()`](../lib/dates.ts:62), чтобы
+ * логика пикера и остальное приложение брали день из одного места, а не
+ * собирали его из `new Date()` каждый по-своему.
+ */
+export function wheelToday(): DateOnly {
+  return today();
+}
+
+/** Сколько лет НАЗАД от текущего доступно в ленте чипов-годов. */
+export const CALENDAR_YEAR_BACK = 5;
+/** Сколько лет ВПЕРЁД от текущего доступно в ленте чипов-годов. */
+export const CALENDAR_YEAR_FORWARD = 2;
+/** Число чипов в ленте годов: «текущий −5 … +2» — восемь значений. */
+export const CALENDAR_YEAR_COUNT = CALENDAR_YEAR_BACK + CALENDAR_YEAR_FORWARD + 1;
+
+/**
+ * Строит ленту годов пикера по возрастанию: от `currentYear − 5` до
+ * `currentYear + 2` включительно. Год приводится к целому; список не зависит от
+ * формата `DateOnly` и всегда содержит ровно {@link CALENDAR_YEAR_COUNT} значений.
+ */
+export function buildCalendarYearRange(currentYear: number): number[] {
+  const base = Math.trunc(currentYear);
+  const first = base - CALENDAR_YEAR_BACK;
+  const last = base + CALENDAR_YEAR_FORWARD;
+  const years: number[] = [];
+  for (let year = first; year <= last; year += 1) years.push(year);
+  return years;
+}
+
+/**
+ * Входит ли год в допустимый диапазон ленты «текущий −5 … +2» включительно.
+ * Год сравнивается с текущим, все значения приводятся к целому.
+ */
+export function isYearInCalendarRange(year: number, currentYear: number): boolean {
+  const value = Math.trunc(year);
+  const base = Math.trunc(currentYear);
+  return value >= base - CALENDAR_YEAR_BACK && value <= base + CALENDAR_YEAR_FORWARD;
+}
+
+/**
+ * Применяет выбранные месяц и год к текущей дате, сохраняя её день.
+ *
+ * День берётся из `date` через [`dateOnlyToWheelParts()`](#dateonlytowheelparts),
+ * ограничивается последним днём целевого месяца хелпером
+ * [`clampDayToMonth()`](#clampdaytomonth) (високосный февраль учитывается) и
+ * собирается обратно в `DateOnly` через [`buildDateFromWheel()`](#builddatefromwheel).
+ * Для некорректной исходной даты возвращается `''` — вызывающая форма решает,
+ * что показать.
+ *
+ * Пример: «9 декабря 2026» + март 2005 → «2005-03-09».
+ */
+export function applyMonthYear(date: DateOnly, month: number, year: number): DateOnly {
+  const parts = dateOnlyToWheelParts(date);
+  if (parts === null) return '';
+  return buildDateFromWheel(year, month, parts.day);
 }

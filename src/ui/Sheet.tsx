@@ -31,6 +31,15 @@ export type SheetProps = {
   children: ReactNode;
   footer?: ReactNode;
   dismissible?: boolean;
+  /**
+   * Оборачивать ли содержимое в вертикальный `ScrollView`.
+   *
+   * Вложенный список (`FlatList`/`VirtualizedList`) внутри такого `ScrollView`
+   * даёт предупреждение о вложенности и ломает оконную виртуализацию.
+   * Когда содержимое — это само по себе прокручиваемое окно (например,
+   * колёсный выбор даты), `ScrollView` не нужен: передайте `false`.
+   */
+  scrollable?: boolean;
 };
 
 /** Supply the initiator for explicit native screen-reader focus restoration.
@@ -47,6 +56,7 @@ export function Sheet({
   children,
   footer,
   dismissible = true,
+  scrollable = true,
 }: SheetProps) {
   const trigger = useContext(SheetTriggerContext);
   const wasVisible = useRef(false);
@@ -73,6 +83,15 @@ export function Sheet({
     Keyboard.dismiss();
     onClose();
   };
+
+  const header = (
+    <View style={styles.header}>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      <Button title="Закрыть" onPress={requestClose} variant="ghost" disabled={!dismissible} />
+    </View>
+  );
 
   return (
     <Modal
@@ -101,25 +120,23 @@ export function Sheet({
           edges={['left', 'right', 'bottom']}
           accessibilityViewIsModal
         >
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            contentContainerStyle={styles.content}
-          >
-            <View style={styles.header}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {title}
-              </Text>
-              <Button
-                title="Закрыть"
-                onPress={requestClose}
-                variant="ghost"
-                disabled={!dismissible}
-              />
+          {scrollable ? (
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={styles.content}
+            >
+              {header}
+              {children}
+              {footer ? <View style={styles.footer}>{footer}</View> : null}
+            </ScrollView>
+          ) : (
+            <View style={styles.content}>
+              {header}
+              {children}
+              {footer ? <View style={styles.footer}>{footer}</View> : null}
             </View>
-            {children}
-            {footer ? <View style={styles.footer}>{footer}</View> : null}
-          </ScrollView>
+          )}
         </SafeAreaView>
       </KeyboardAvoidingView>
     </Modal>

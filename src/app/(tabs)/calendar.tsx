@@ -1,6 +1,6 @@
 import { FlashList } from '@shopify/flash-list';
 import { router, useFocusEffect, useSitemap, type Href } from 'expo-router';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
@@ -8,7 +8,7 @@ import { useStore } from 'zustand';
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import type { OrderSummary } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
-import { CALENDAR_LOAD_LABELS, groupCalendarOrders } from '@/features/orders/calendar';
+import { CALENDAR_LOAD_LABELS, groupCalendarOrders, wheelToday } from '@/features/orders/calendar';
 import { useCalendarState } from '@/features/orders/calendarState';
 import { CalendarMonth } from '@/features/orders/components/CalendarMonth';
 import { TodayOrderRow } from '@/features/orders/components/TodayOrderRow';
@@ -21,6 +21,7 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { fontSize, palette, spacing } from '@/ui/theme';
+import { WheelDatePicker } from '@/ui/WheelDatePicker';
 
 const NO_ORDERS: OrderSummary[] = [];
 const UNAVAILABLE_LOADS = {};
@@ -73,8 +74,9 @@ export default function CalendarScreen() {
 }
 
 function CalendarContent() {
-  const { month, selectedDate, selectDate, changeMonth, changeYear } = useCalendarState();
+  const { month, selectedDate, selectDate, changeMonth, setDate } = useCalendarState();
   const today = useToday();
+  const [wheelVisible, setWheelVisible] = useState(false);
   const { rows, isLoading, isStale, isError, error, reload } = useCalendarOrders(month);
   const settings = useSettings();
   const api = useOrdersStore();
@@ -94,6 +96,8 @@ function CalendarContent() {
 
   // Устаревшее членство не рисуем как актуальное. Ноль появляется только после успешного чтения.
   const limit = settings.values.daily_order_limit;
+  // Выключенный лимит — отдельный флаг: значение лимита сохраняется.
+  const limitEnabled = settings.values.daily_order_limit_enabled;
   const ready =
     hasPage &&
     !isStale &&
@@ -103,8 +107,8 @@ function CalendarContent() {
     !settings.isLoading &&
     !settings.isError;
   const grouping = useMemo(
-    () => (ready ? groupCalendarOrders(rows, month, limit) : undefined),
-    [ready, rows, month, limit],
+    () => (ready ? groupCalendarOrders(rows, month, limit, limitEnabled) : undefined),
+    [ready, rows, month, limit, limitEnabled],
   );
   const selectedLoad = grouping?.dayLoads[selectedDate];
   const selectedOrders = grouping?.ordersByDate[selectedDate] ?? NO_ORDERS;
@@ -121,95 +125,134 @@ function CalendarContent() {
   };
 
   return (
-    <FlashList
-      data={selectedOrders}
-      keyExtractor={(order) => order.id}
-      contentContainerStyle={styles.content}
-      ItemSeparatorComponent={OrderSeparator}
-      renderItem={({ item }) => (
-        <CalendarOrderRow order={item} today={today} onPress={canOpen ? openOrder : undefined} />
-      )}
-      ListHeaderComponent={
-        <View style={styles.header}>
-          <Text accessibilityRole="header" style={styles.title}>
-            Календарь
-          </Text>
-          <CalendarMonth
-            month={month}
-            selectedDate={selectedDate}
-            today={today}
-            dayLoads={grouping?.dayLoads ?? UNAVAILABLE_LOADS}
-            onSelectDate={selectDate}
-            onMonthChange={changeMonth}
-            onYearChange={changeYear}
-          />
-          <Text accessibilityRole="header" style={styles.sectionTitle}>
-            {title}
-          </Text>
-          {isError || settings.isError ? (
-            <Card muted>
-              <View style={styles.state}>
-                <Text accessibilityRole="alert" style={styles.sectionTitle}>
-                  {isError ? 'Не удалось загрузить заказы' : 'Не удалось загрузить лимит заказов'}
-                </Text>
-                <Text style={styles.text}>
-                  {readErrorDescription(isError ? error : settings.error)}
-                </Text>
-                <Button
-                  title="Повторить загрузку"
-                  variant="secondary"
-                  onPress={() => {
-                    if (isError && api.getState().queries[key]?.status === 'error') void reload();
-                    if (settings.isError && api.getState().queries.settings?.status === 'error') {
-                      void settings.reload();
-                    }
-                  }}
-                />
-              </View>
-            </Card>
-          ) : selectedLoad === undefined ? (
-            <View style={styles.loading}>
-              <ActivityIndicator color={palette.cocoa500} />
-              <Text accessibilityLiveRegion="polite" style={styles.text}>
-                {isUpdating ? 'Обновляем календарь…' : 'Загружаем календарь…'}
-              </Text>
-            </View>
-          ) : (
-            <>
+    <View style={styles.screen}>
+      <FlashList
+        data={selectedOrders}
+        keyExtractor={(order) => order.id}
+        contentContainerStyle={styles.content}
+        ItemSeparatorComponent={OrderSeparator}
+        renderItem={({ item }) => (
+          <CalendarOrderRow order={item} today={today} onPress={canOpen ? openOrder : undefined} />
+        )}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <Text accessibilityRole="header" style={styles.title}>
+              Календарь
+            </Text>
+            <CalendarMonth
+              month={month}
+              selectedDate={selectedDate}
+              today={today}
+              dayLoads={grouping?.dayLoads ?? UNAVAILABLE_LOADS}
+              onSelectDate={selectDate}
+              onMonthChange={changeMonth}
+              onOpenDatePicker={() => setWheelVisible(true)}
+              onTodayPress={() => setDate(wheelToday())}
+            />
+            <Text accessibilityRole="header" style={styles.sectionTitle}>
+              {title}
+            </Text>
+            {isError || settings.isError ? (
               <Card muted>
                 <View style={styles.state}>
-                  <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
-                    {CALENDAR_LOAD_LABELS[selectedLoad.category]}
+                  <Text accessibilityRole="alert" style={styles.sectionTitle}>
+                    {isError ? 'Не удалось загрузить заказы' : 'Не удалось загрузить лимит заказов'}
                   </Text>
                   <Text style={styles.text}>
-                    Заказов: {selectedLoad.count} · Свободных мест: {selectedLoad.freePlaces}
+                    {readErrorDescription(isError ? error : settings.error)}
                   </Text>
-                  <Text style={styles.text}>
-                    Дневной лимит: {limit}. Новые заказы можно добавлять при любой загрузке.
-                  </Text>
+                  <Button
+                    title="Повторить загрузку"
+                    variant="secondary"
+                    onPress={() => {
+                      if (isError && api.getState().queries[key]?.status === 'error') void reload();
+                      if (settings.isError && api.getState().queries.settings?.status === 'error') {
+                        void settings.reload();
+                      }
+                    }}
+                  />
                 </View>
               </Card>
-              {selectedLoad.count === 0 ? (
-                <EmptyState
-                  title="На этот день заказов нет"
-                  description={
-                    canCreate
-                      ? 'Можно создать заказ на выбранную дату.'
-                      : 'Можно выбрать другой день, чтобы посмотреть его заказы.'
-                  }
-                />
-              ) : null}
-              <View style={styles.state}>
-                <Button title="Новый заказ" onPress={createOrder} disabled={!canCreate} fullWidth />
-                {!canCreate ? (
-                  <Text style={styles.text}>Создание заказов пока недоступно.</Text>
-                ) : null}
+            ) : selectedLoad === undefined ? (
+              <View style={styles.loading}>
+                <ActivityIndicator color={palette.cocoa500} />
+                <Text accessibilityLiveRegion="polite" style={styles.text}>
+                  {isUpdating ? 'Обновляем календарь…' : 'Загружаем календарь…'}
+                </Text>
               </View>
-            </>
-          )}
-        </View>
-      }
-    />
+            ) : (
+              <>
+                <Card muted>
+                  <View style={styles.state}>
+                    {selectedLoad.category !== null && selectedLoad.freePlaces !== null ? (
+                      <>
+                        <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
+                          {CALENDAR_LOAD_LABELS[selectedLoad.category]}
+                        </Text>
+                        <Text style={styles.text}>
+                          Заказов: {selectedLoad.count} · Свободных мест: {selectedLoad.freePlaces}
+                        </Text>
+                        <Text style={styles.text}>
+                          Дневной лимит: {limit}. Новые заказы можно добавлять при любой загрузке.
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
+                          Заказов: {selectedLoad.count}
+                        </Text>
+                        <Text style={styles.text}>
+                          Дневной лимит выключен. Число заказов показано без категорий и свободных
+                          мест.
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                </Card>
+                {selectedLoad.count === 0 ? (
+                  <EmptyState
+                    title="На этот день заказов нет"
+                    description={
+                      canCreate
+                        ? 'Можно создать заказ на выбранную дату.'
+                        : 'Можно выбрать другой день, чтобы посмотреть его заказы.'
+                    }
+                  />
+                ) : null}
+                <View style={styles.state}>
+                  <Button
+                    title="Новый заказ"
+                    onPress={createOrder}
+                    disabled={!canCreate}
+                    fullWidth
+                  />
+                  {!canCreate ? (
+                    <Text style={styles.text}>Создание заказов пока недоступно.</Text>
+                  ) : null}
+                </View>
+              </>
+            )}
+          </View>
+        }
+      />
+      {/*
+        Пикер вынесен из FlashList сознательно. Раньше он рендерился через
+        ListFooterComponent, то есть ВНУТРИ вертикального FlashList, а его
+        колёса — тоже виртуализированные списки. Такая вложенность ломала
+        оконную виртуализацию и печатала предупреждение VirtualizedList.
+        Как сосед списка пикер живёт отдельным модальным шитом и на прокрутку
+        календаря не влияет.
+      */}
+      <WheelDatePicker
+        visible={wheelVisible}
+        value={selectedDate}
+        onConfirm={(date) => {
+          setDate(date);
+          setWheelVisible(false);
+        }}
+        onCancel={() => setWheelVisible(false)}
+      />
+    </View>
   );
 }
 
