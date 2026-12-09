@@ -1,0 +1,15 @@
+# Единая нормализация переносов строк.
+# Индекс Git хранит LF, рабочее дерево получает переносы согласно core.autocrlf
+# (на Windows — CRLF). Файл фиксирует это поведение независимо от локальных
+# настроек разработчика и убирает дрейф CRLF/LF между машинами.
+* text=auto
+
+# Бинарные ресурсы не нормализуются.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.wasm binary
