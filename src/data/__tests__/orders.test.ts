@@ -27,14 +27,14 @@ import { lineTotalKopecks, sumKopecks } from '@/domain/money';
 
 /** Ловит ожидаемую ошибку репозитория, сохраняя её тип для проверки кода. */
 async function captureError(promise: Promise<unknown>): Promise<RepositoryError> {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof RepositoryError) return error;
-    throw error;
-  }
+    try {
+        await promise;
+    } catch (error) {
+        if (error instanceof RepositoryError) return error;
+        throw error;
+    }
 
-  throw new Error('Ожидалась ошибка репозитория, но вызов завершился успешно');
+    throw new Error('Ожидалась ошибка репозитория, но вызов завершился успешно');
 }
 
 /** Заполняет базу клиентами и возвращает их ID. */
@@ -69,7 +69,8 @@ describe('создание заказа', () => {
             prepayment: { amount: 100_000, paidAt: '2026-12-05T09:00:00.000Z', method: 'sbp' },
         });
 
-        expect(order.status).toBe('new');
+        // Новый заказ создаётся сразу «В работе» (§2.2, простой режим статусов).
+        expect(order.status).toBe('in_progress');
         expect(order.fulfillment).toBe('pickup');
         expect(order.itemsAmount).toBe(340_000);
         expect(order.totalAmount).toBe(330_000);
@@ -85,42 +86,42 @@ describe('создание заказа', () => {
     });
 
     it('поддерживает дробное количество и округляет один раз на строку', async () => {
-      const ctx = createTestContext();
-      const { maria } = seedClients(ctx);
-  
-      const order = await ctx.orders.create({
-        clientId: maria,
-        items: [{ name: 'Крем', qty: 1.5, unit: 'kg', unitPrice: 33_333 }],
-        dueDate: '2026-12-20',
-        fulfillment: 'pickup',
-      });
-  
-      // Единственное округление — на строке, а не после сложения.
-      expect(order.itemsAmount).toBe(lineTotalKopecks(1.5, 33_333));
-      expect(order.items[0]?.lineTotal).toBe(order.itemsAmount);
-  
-      ctx.close();
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Крем', qty: 1.5, unit: 'kg', unitPrice: 33_333 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        // Единственное округление — на строке, а не после сложения.
+        expect(order.itemsAmount).toBe(lineTotalKopecks(1.5, 33_333));
+        expect(order.items[0]?.lineTotal).toBe(order.itemsAmount);
+
+        ctx.close();
     });
-  
+
     it('сохраняет ссылку на изделие-подсказку и введённую цену', async () => {
-      const ctx = createTestContext();
-      const { maria } = seedClients(ctx);
-      insertProduct(ctx, { id: 'p1', name: 'Наполеон', basePrice: 250_000 });
-  
-      const order = await ctx.orders.create({
-        clientId: maria,
-        items: [{ productId: 'p1', name: 'Наполеон', qty: 1, unit: 'pcs', unitPrice: 260_000 }],
-        dueDate: '2026-12-20',
-        fulfillment: 'pickup',
-      });
-  
-      // Базовая цена каталога — только подсказка, заказ фиксирует введённую.
-      expect(order.items[0]?.productId).toBe('p1');
-      expect(order.items[0]?.unitPrice).toBe(260_000);
-  
-      ctx.close();
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        insertProduct(ctx, { id: 'p1', name: 'Наполеон', basePrice: 250_000 });
+
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ productId: 'p1', name: 'Наполеон', qty: 1, unit: 'pcs', unitPrice: 260_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        // Базовая цена каталога — только подсказка, заказ фиксирует введённую.
+        expect(order.items[0]?.productId).toBe('p1');
+        expect(order.items[0]?.unitPrice).toBe(260_000);
+
+        ctx.close();
     });
-  
+
     it('фиксирует снимок типа клиента (юрлицо)', async () => {
         const ctx = createTestContext();
         const { legal } = seedClients(ctx);
@@ -417,17 +418,19 @@ describe('чтение карточки и агрегата', () => {
 });
 
 describe('список: фильтры, поиск, границы и стабильность', () => {
-    /** Создаёт заказ с указанными параметрами. */
+    /** Создаёт заказ с указанными параметрами; время выдачи необязательно. */
     async function makeOrder(
         ctx: TestContext,
         clientId: string,
         dueDate: string,
         name: string,
+        dueTime?: string,
     ): Promise<string> {
         const order = await ctx.orders.create({
             clientId,
             items: [{ name, qty: 1, unit: 'pcs', unitPrice: 100_000 }],
             dueDate,
+            dueTime,
             fulfillment: 'pickup',
         });
         return order.id;
@@ -448,8 +451,8 @@ describe('список: фильтры, поиск, границы и стаби
         const none = await ctx.orders.list({ statuses: [] });
         expect(none.rows).toHaveLength(0);
 
-        const onlyNew = await ctx.orders.list({ statuses: ['new'] });
-        expect(onlyNew.rows).toHaveLength(3);
+        const onlyInProgress = await ctx.orders.list({ statuses: ['in_progress'] });
+        expect(onlyInProgress.rows).toHaveLength(3);
 
         ctx.close();
     });
@@ -466,6 +469,48 @@ describe('список: фильтры, поиск, границы и стаби
 
         const desc = await ctx.orders.list({ sort: 'due_desc' });
         expect(desc.rows.map((row) => row.id)).toEqual([later, earlier]);
+
+        ctx.close();
+    });
+
+    it('сортирует по времени внутри дня и ставит заказ без времени в конец дня', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const noTime = await makeOrder(ctx, maria, '2026-12-15', 'Без времени');
+        const late = await makeOrder(ctx, maria, '2026-12-15', 'Поздний', '18:00');
+        const early = await makeOrder(ctx, maria, '2026-12-15', 'Ранний', '09:00');
+
+        // Вперёд: утро → вечер, а заказ без времени — в конце дня: срок весь
+        // день остаётся валидным, но «пораньше» здесь честнее, чем «когда-нибудь».
+        const asc = await ctx.orders.list({ sort: 'due_asc' });
+        expect(asc.rows.map((row) => row.id)).toEqual([early, late, noTime]);
+
+        // Назад: время идёт в обратном порядке, но заказ без времени остаётся
+        // в конце дня — «без времени» всегда после назначенного.
+        const desc = await ctx.orders.list({ sort: 'due_desc' });
+        expect(desc.rows.map((row) => row.id)).toEqual([late, early, noTime]);
+
+        ctx.close();
+    });
+
+    it('стабилизирует порядок по ID при равных сроке и времени', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+
+        const ids: string[] = [];
+        for (let index = 0; index < 5; index += 1) {
+            ids.push(await makeOrder(ctx, maria, '2026-12-15', `O${index}`, '10:00'));
+        }
+
+        // При одинаковых сроке и времени порядок задаёт ID (по возрастанию),
+        // независимо от направления сортировки — страницы не пересекаются.
+        const expected = [...ids].sort();
+        const asc = await ctx.orders.list({ sort: 'due_asc' });
+        expect(asc.rows.map((row) => row.id)).toEqual(expected);
+
+        const desc = await ctx.orders.list({ sort: 'due_desc' });
+        expect(desc.rows.map((row) => row.id)).toEqual(expected);
 
         ctx.close();
     });
@@ -566,7 +611,7 @@ describe('список: фильтры, поиск, границы и стаби
 });
 
 describe('смена статуса', () => {
-    it('переводит новый заказ в подтверждён', async () => {
+    it('создаёт заказ в работе и выдаёт его напрямую', async () => {
         const ctx = createTestContext();
         const { maria } = seedClients(ctx);
         const order = await ctx.orders.create({
@@ -576,16 +621,23 @@ describe('смена статуса', () => {
             fulfillment: 'pickup',
         });
 
+        // Новый заказ сразу «В работе» (§2.2, простой режим статусов).
+        expect(order.status).toBe('in_progress');
+
+        // Простой режим: из работы выдача идёт напрямую, без шага `ready`.
         const updated = await ctx.orders.changeStatus(order.id, {
-            to: 'confirmed',
-            expectedStatus: 'new',
+            to: 'delivered',
+            expectedStatus: 'in_progress',
+            acknowledgedBalance: { paid: 0, due: 100_000 },
         });
-        expect(updated.status).toBe('confirmed');
+        expect(updated.status).toBe('delivered');
+        // Момент выдачи записан.
+        expect(updated.completedAt).not.toBeNull();
 
         ctx.close();
     });
 
-    it('запрещает недопустимый переход', async () => {
+    it('запрещает недопустимый в простом режиме переход', async () => {
         const ctx = createTestContext();
         const { maria } = seedClients(ctx);
         const order = await ctx.orders.create({
@@ -595,8 +647,10 @@ describe('смена статуса', () => {
             fulfillment: 'pickup',
         });
 
+        // `ready` не входит в видимый набор простого режима: скрытый шаг запрещён
+        // политикой записи, а не только спрятан в интерфейсе.
         await expect(
-            ctx.orders.changeStatus(order.id, { to: 'delivered', expectedStatus: 'new' }),
+            ctx.orders.changeStatus(order.id, { to: 'ready', expectedStatus: 'in_progress' }),
         ).rejects.toMatchObject({ code: 'conflict' });
 
         ctx.close();
@@ -612,10 +666,14 @@ describe('смена статуса', () => {
             fulfillment: 'pickup',
         });
 
-        await ctx.orders.changeStatus(order.id, { to: 'confirmed', expectedStatus: 'new' });
+        await ctx.orders.changeStatus(order.id, {
+            to: 'delivered',
+            expectedStatus: 'in_progress',
+            acknowledgedBalance: { paid: 0, due: 100_000 },
+        });
 
         await expect(
-            ctx.orders.changeStatus(order.id, { to: 'in_progress', expectedStatus: 'new' }),
+            ctx.orders.changeStatus(order.id, { to: 'cancelled', expectedStatus: 'in_progress' }),
         ).rejects.toMatchObject({ code: 'conflict' });
 
         ctx.close();
@@ -631,17 +689,13 @@ describe('смена статуса', () => {
             fulfillment: 'pickup',
         });
 
-        for (const to of ['confirmed', 'in_progress', 'ready'] as const) {
-            await ctx.orders.changeStatus(order.id, { to, expectedStatus: to === 'confirmed' ? 'new' : to === 'in_progress' ? 'confirmed' : 'in_progress' });
-        }
-
         const error = await captureError(
-            ctx.orders.changeStatus(order.id, { to: 'delivered', expectedStatus: 'ready' }),
+            ctx.orders.changeStatus(order.id, { to: 'delivered', expectedStatus: 'in_progress' }),
         );
 
         expect(error).toBeInstanceOf(RepositoryError);
         expect(error.code).toBe('needs_acknowledgement');
-        expect((await ctx.orders.getById(order.id))?.status).toBe('ready');
+        expect((await ctx.orders.getById(order.id))?.status).toBe('in_progress');
 
         ctx.close();
     });
@@ -656,13 +710,9 @@ describe('смена статуса', () => {
             fulfillment: 'pickup',
         });
 
-        await ctx.orders.changeStatus(order.id, { to: 'confirmed', expectedStatus: 'new' });
-        await ctx.orders.changeStatus(order.id, { to: 'in_progress', expectedStatus: 'confirmed' });
-        await ctx.orders.changeStatus(order.id, { to: 'ready', expectedStatus: 'in_progress' });
-
         const delivered = await ctx.orders.changeStatus(order.id, {
             to: 'delivered',
-            expectedStatus: 'ready',
+            expectedStatus: 'in_progress',
             acknowledgedBalance: { paid: 0, due: 100_000 },
         });
 
@@ -684,10 +734,37 @@ describe('смена статуса', () => {
         });
 
         const updated = await ctx.orders.changeStatus(order.id, {
-            to: 'confirmed',
-            expectedStatus: 'new',
+            to: 'cancelled',
+            expectedStatus: 'in_progress',
         });
         expect(updated.completedAt).toBeNull();
+
+        ctx.close();
+    });
+
+    it('читает и отбирает сохранённые new/confirmed/ready без ошибок', async () => {
+        const ctx = createTestContext();
+        const { maria } = seedClients(ctx);
+        const order = await ctx.orders.create({
+            clientId: maria,
+            items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+            dueDate: '2026-12-20',
+            fulfillment: 'pickup',
+        });
+
+        // Имитируем запись прежней версии: сохранённый статус отличается от нового
+        // `in_progress`, но должен читаться и попадать в рабочую выборку.
+        for (const legacy of ['new', 'confirmed', 'ready'] as const) {
+            ctx.raw.prepare('UPDATE orders SET status = ? WHERE id = ?').run(legacy, order.id);
+
+            const card = await ctx.orders.getById(order.id);
+            expect(card?.status).toBe(legacy);
+
+            const working = await ctx.orders.list({
+                statuses: ['new', 'confirmed', 'in_progress', 'ready'],
+            });
+            expect(working.rows.map((row) => row.id)).toEqual([order.id]);
+        }
 
         ctx.close();
     });
@@ -704,13 +781,13 @@ describe('смена статуса', () => {
         });
 
         const error = await captureError(
-            ctx.orders.changeStatus(order.id, { to: 'cancelled', expectedStatus: 'new' }),
+            ctx.orders.changeStatus(order.id, { to: 'cancelled', expectedStatus: 'in_progress' }),
         );
         expect(error).toMatchObject({ code: 'needs_acknowledgement' });
 
         const cancelled = await ctx.orders.changeStatus(order.id, {
             to: 'cancelled',
-            expectedStatus: 'new',
+            expectedStatus: 'in_progress',
             acknowledgedBalance: { paid: 100_000, due: 0 },
         });
         expect(cancelled.status).toBe('cancelled');
@@ -730,10 +807,6 @@ describe('смена статуса', () => {
             fulfillment: 'pickup',
         });
 
-        await ctx.orders.changeStatus(order.id, { to: 'confirmed', expectedStatus: 'new' });
-        await ctx.orders.changeStatus(order.id, { to: 'in_progress', expectedStatus: 'confirmed' });
-        await ctx.orders.changeStatus(order.id, { to: 'ready', expectedStatus: 'in_progress' });
-
         // Показывали предупреждение при остатке 100 000, а оплата изменилась.
         await ctx.payments.add(order.id, {
             amount: 40_000,
@@ -744,7 +817,7 @@ describe('смена статуса', () => {
         const error = await captureError(
             ctx.orders.changeStatus(order.id, {
                 to: 'delivered',
-                expectedStatus: 'ready',
+                expectedStatus: 'in_progress',
                 acknowledgedBalance: { paid: 0, due: 100_000 },
             }),
         );
@@ -752,7 +825,7 @@ describe('смена статуса', () => {
 
         const delivered = await ctx.orders.changeStatus(order.id, {
             to: 'delivered',
-            expectedStatus: 'ready',
+            expectedStatus: 'in_progress',
             acknowledgedBalance: { paid: 40_000, due: 60_000 },
         });
         expect(delivered.status).toBe('delivered');
@@ -762,20 +835,20 @@ describe('смена статуса', () => {
 });
 
 describe('демо-данные сходятся по общему расчёту §7', () => {
-  it('itemsAmount/totalAmount демо-заказов совпадают с computeOrderTotals', () => {
-    const data = buildDemoData('2026-12-05', new Date('2026-12-05T10:00:00.000Z'));
+    it('itemsAmount/totalAmount демо-заказов совпадают с computeOrderTotals', () => {
+        const data = buildDemoData('2026-12-05', new Date('2026-12-05T10:00:00.000Z'));
 
-    for (const order of data.orders) {
-      const items = data.orderItems.filter((item) => item.orderId === order.id);
-      const itemsAmount = sumKopecks(items.map((item) => lineTotalKopecks(item.qty ?? 0, item.unitPrice ?? 0)));
-      const totals = computeOrderTotals(
-        items.map((item) => ({ qty: item.qty ?? 0, unitPrice: item.unitPrice ?? 0 })),
-        order.discount ?? 0,
-        order.deliveryCost ?? 0,
-      );
+        for (const order of data.orders) {
+            const items = data.orderItems.filter((item) => item.orderId === order.id);
+            const itemsAmount = sumKopecks(items.map((item) => lineTotalKopecks(item.qty ?? 0, item.unitPrice ?? 0)));
+            const totals = computeOrderTotals(
+                items.map((item) => ({ qty: item.qty ?? 0, unitPrice: item.unitPrice ?? 0 })),
+                order.discount ?? 0,
+                order.deliveryCost ?? 0,
+            );
 
-      expect(order.itemsAmount).toBe(itemsAmount);
-      expect(order.totalAmount).toBe(totals.totalAmount);
-    }
-  });
+            expect(order.itemsAmount).toBe(itemsAmount);
+            expect(order.totalAmount).toBe(totals.totalAmount);
+        }
+    });
 });

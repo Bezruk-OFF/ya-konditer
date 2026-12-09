@@ -16,6 +16,7 @@ import {
     orderBalanceLines,
     orderCardActions,
     orderMutationErrorMessage,
+    orderStatusLabel,
     parsePaymentAmount,
     previewPaymentBalance,
     readAcknowledgement,
@@ -33,7 +34,12 @@ function balanceOrder(total: number, paid: number): BalanceOrder {
 }
 
 describe('действия карточки по статусу', () => {
-    it('основное действие — следующий шаг автомата', () => {
+    it('из «В работе» основное действие — выдача напрямую', () => {
+        // Простой режим: шага «Готов» нет, работа выдаётся сразу.
+        expect(orderCardActions('in_progress', true).primary).toBe('delivered');
+    });
+
+    it('сохранённые new/confirmed/ready обслуживаются без потери шага', () => {
         expect(orderCardActions('new', true).primary).toBe('confirmed');
         expect(orderCardActions('confirmed', true).primary).toBe('in_progress');
         expect(orderCardActions('ready', true).primary).toBe('delivered');
@@ -47,23 +53,38 @@ describe('действия карточки по статусу', () => {
     });
 
     it('отмена доступна из активных статусов', () => {
+        expect(orderCardActions('in_progress', true).canCancel).toBe(true);
         expect(orderCardActions('new', true).canCancel).toBe(true);
         expect(orderCardActions('confirmed', true).canCancel).toBe(true);
         expect(orderCardActions('ready', true).canCancel).toBe(true);
     });
 
     it('добавить оплату можно, когда заказ не отменён и баланс готов', () => {
-        expect(orderCardActions('new', true).canAddPayment).toBe(true);
+        expect(orderCardActions('in_progress', true).canAddPayment).toBe(true);
         expect(orderCardActions('delivered', true).canAddPayment).toBe(true);
         expect(orderCardActions('cancelled', true).canAddPayment).toBe(false);
         // Данные не готовы — платёж не предлагаем.
-        expect(orderCardActions('new', false).canAddPayment).toBe(false);
+        expect(orderCardActions('in_progress', false).canAddPayment).toBe(false);
     });
 
     it('подписи действий заданы для всех целевых статусов', () => {
         expect(orderActionLabel('confirmed')).toBe('Подтвердить');
-        expect(orderActionLabel('delivered')).toBe('Отметить выдачу');
+        expect(orderActionLabel('delivered')).toBe('Выдать');
         expect(orderActionLabel('cancelled')).toBe('Отменить заказ');
+    });
+});
+
+describe('подпись статуса в простом режиме', () => {
+    it('показывает сохранённые new/confirmed/ready как «В работе»', () => {
+        expect(orderStatusLabel('new')).toBe('В работе');
+        expect(orderStatusLabel('confirmed')).toBe('В работе');
+        expect(orderStatusLabel('ready')).toBe('В работе');
+        expect(orderStatusLabel('in_progress')).toBe('В работе');
+    });
+
+    it('терминальные статусы не подменяет', () => {
+        expect(orderStatusLabel('delivered')).toBe('Выдан');
+        expect(orderStatusLabel('cancelled')).toBe('Отменён');
     });
 });
 

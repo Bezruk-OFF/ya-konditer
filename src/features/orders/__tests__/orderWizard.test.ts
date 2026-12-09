@@ -221,6 +221,8 @@ describe('вход мастера на границе SQLite', () => {
       const pickup = evaluate(value);
       if (!pickup.input) throw new Error('Валидный черновик самовывоза не собрался');
       const unpaid = await ctx.orders.create(pickup.input);
+      // Новый заказ создаётся сразу «В работе» (§2.2, простой режим статусов).
+      expect(unpaid.status).toBe('in_progress');
       expect(unpaid.payments).toEqual([]);
       expect(unpaid.items[0]?.productId).toBe(product.id);
       const delivery = evaluate({

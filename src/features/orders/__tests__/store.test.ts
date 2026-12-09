@@ -93,7 +93,19 @@ describe('ключи кэша', () => {
     });
 
     it('без ограничений подставляет отсутствие фильтра, а не пустой набор статусов', () => {
-      expect(ordersQueryKey({})).toBe('orders|*||||due_asc|all');
+        expect(ordersQueryKey({})).toBe('orders|*||||due_asc|all');
+    });
+
+    it('due_asc и due_desc дают разные ключи кэша', () => {
+        const base: OrderFilters = { statuses: ['in_progress'] };
+
+        const ascKey = ordersQueryKey({ ...base, sort: 'due_asc' });
+        const descKey = ordersQueryKey({ ...base, sort: 'due_desc' });
+
+        // Разные направления сортировки не должны смешиваться в кэше.
+        expect(ascKey).not.toBe(descKey);
+        // Явный due_asc совпадает с отсутствием сортировки: тот же порядок.
+        expect(ascKey).toBe(ordersQueryKey(base));
     });
 
     it('«Сегодня»: активные статусы и срок до завтра включительно', () => {
@@ -243,7 +255,12 @@ describe('инвалидация при мутациях', () => {
         const calendarKey = calendarQueryKey('2026-12-06');
         const todayKey = todayQueryKey(TODAY);
 
-        await api.changeStatus(created.id, { to: 'confirmed', expectedStatus: 'new' });
+        // Новый заказ создаётся «В работе»; простая выдача идёт напрямую.
+        await api.changeStatus(created.id, {
+            to: 'delivered',
+            expectedStatus: 'in_progress',
+            acknowledgedBalance: { paid: 0, due: 300_000 },
+        });
 
         const state = api.getState();
         expect(api.selectors.isQueryStale(state, ordersKey)).toBe(true);
@@ -314,10 +331,11 @@ describe('инвалидация при мутациях', () => {
         insertClient(ctx, { id: 'c1', name: 'Мария' });
         const { api } = makeStore(ctx);
 
-        const filters: OrderFilters = { statuses: ['new'] };
+        const filters: OrderFilters = { statuses: ['in_progress'] };
         await api.loadOrders(filters);
         expect(api.selectors.orderList(api.getState(), filters)).toHaveLength(0);
 
+        // Новый заказ создаётся сразу «В работе» и попадает в эту выборку.
         await api.createOrder(orderInput('c1'));
 
         // Ключ устарел; повторный вызов без force перечитывает его.
@@ -459,3 +477,4 @@ describe('селекторы баланса', () => {
         expect(balance?.isOverpaid).toBe(true);
     });
 });
+

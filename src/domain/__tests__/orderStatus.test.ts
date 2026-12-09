@@ -15,14 +15,21 @@ import {
   ORDER_STATUS_FLOW,
   ORDER_STATUS_LABELS,
   ORDER_STATUS_TRANSITIONS,
+  SIMPLE_VISIBLE_STATUSES,
+  assertSimpleTransitionAllowed,
   assertTransitionAllowed,
   availableTransitions,
   canTransition,
+  checkSimpleTransition,
   checkTransition,
   isActiveStatus,
   isOrderStatus,
+  isSimpleVisibleStatus,
   isTerminalStatus,
   nextStatus,
+  simplePrimaryTransition,
+  simpleTransitions,
+  toSimpleStatus,
   transitionContextFromBalance,
 } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
@@ -434,5 +441,86 @@ describe('формат значений статусов', () => {
       expect(status.startsWith('_')).toBe(false);
       expect(status.endsWith('_')).toBe(false);
     }
+  });
+});
+
+describe('простой режим статусов', () => {
+  it('видимый набор — три статуса рабочего цикла кондитера', () => {
+    expect(SIMPLE_VISIBLE_STATUSES).toEqual(['in_progress', 'delivered', 'cancelled']);
+    expect(SIMPLE_VISIBLE_STATUSES).toHaveLength(3);
+  });
+
+  it('маппит сохранённые значения на видимые и не трогает терминальные', () => {
+    // Показ не является записью: значения в базе остаются прежними.
+    expect(toSimpleStatus('new')).toBe('in_progress');
+    expect(toSimpleStatus('confirmed')).toBe('in_progress');
+    expect(toSimpleStatus('ready')).toBe('in_progress');
+    expect(toSimpleStatus('in_progress')).toBe('in_progress');
+    expect(toSimpleStatus('delivered')).toBe('delivered');
+    expect(toSimpleStatus('cancelled')).toBe('cancelled');
+  });
+
+  it('распознаёт видимые и скрытые статусы', () => {
+    for (const status of SIMPLE_VISIBLE_STATUSES) {
+      expect(isSimpleVisibleStatus(status)).toBe(true);
+    }
+    for (const status of ['new', 'confirmed', 'ready'] as const) {
+      expect(isSimpleVisibleStatus(status)).toBe(false);
+    }
+  });
+
+  it('«В работе» выдаётся и отменяется напрямую; терминальные пусты', () => {
+    // Шага «Готов» в простом режиме нет: из работы заказ выдаётся сразу.
+    expect(simpleTransitions('in_progress')).toEqual(['delivered', 'cancelled']);
+    expect(simplePrimaryTransition('in_progress')).toBe('delivered');
+    expect(simpleTransitions('delivered')).toEqual([]);
+    expect(simpleTransitions('cancelled')).toEqual([]);
+    expect(simplePrimaryTransition('delivered')).toBeNull();
+    expect(simplePrimaryTransition('cancelled')).toBeNull();
+  });
+
+  it('обслуживает сохранённые new/confirmed/ready без потери шага цикла', () => {
+    // Старый заказ можно довести до работы: шаг открыт, значение не потеряно.
+    expect(simpleTransitions('new')).toEqual(['confirmed', 'delivered', 'cancelled']);
+    expect(simpleTransitions('confirmed')).toEqual(['in_progress', 'delivered', 'cancelled']);
+    expect(simpleTransitions('ready')).toEqual(['delivered', 'cancelled']);
+    expect(simplePrimaryTransition('new')).toBe('confirmed');
+    expect(simplePrimaryTransition('ready')).toBe('delivered');
+  });
+
+  it('разрешает и не бросает на выдаче из работы', () => {
+    expect(checkSimpleTransition('in_progress', 'delivered')).toEqual({ allowed: true });
+    expect(checkSimpleTransition('in_progress', 'cancelled')).toEqual({ allowed: true });
+    expect(() => assertSimpleTransitionAllowed('in_progress', 'delivered')).not.toThrow();
+  });
+
+  it('запрещает переход в невидимый статус, в себя и из терминального', () => {
+    const toReady = checkSimpleTransition('in_progress', 'ready');
+    expect(toReady.allowed).toBe(false);
+    expect(toReady.reason).toContain('простом режиме');
+
+    expect(checkSimpleTransition('delivered', 'delivered').allowed).toBe(false);
+    expect(checkSimpleTransition('cancelled', 'cancelled').allowed).toBe(false);
+    expect(() => assertSimpleTransitionAllowed('delivered', 'in_progress')).toThrow();
+  });
+
+  it('сохраняет предупреждения по деньгам из полного домена', () => {
+    const delivery = checkSimpleTransition('in_progress', 'delivered', {
+      remainingKopecks: 60_000,
+    });
+    expect(delivery.allowed).toBe(true);
+    expect(delivery.warning).toContain(formatKopecks(60_000));
+
+    const cancel = checkSimpleTransition('in_progress', 'cancelled', { paidKopecks: 40_000 });
+    expect(cancel.allowed).toBe(true);
+    expect(cancel.warning).toContain('вернуть');
+  });
+
+  it('не расширяет полный автомат: значения и переходы прежние', () => {
+    // Слой политики не меняет матрицу: перепрыгнуть `ready` в доменном автомате
+    // по-прежнему нельзя, а добавляет шаг только простой режим.
+    expect(canTransition('in_progress', 'delivered')).toBe(false);
+    expect(ORDER_STATUS_TRANSITIONS.in_progress).toEqual(['ready', 'cancelled']);
+    expect(ORDER_STATUSES).toHaveLength(6);
   });
 });

@@ -3,11 +3,12 @@
  *
  * Проверяется чистый модуль [`ordersList`](../ordersList.ts) и состояние
  * вкладки [`ordersListState`](../ordersListState.ts): рабочий набор статусов,
- * включительный период, сочетание фильтров, сортировка от поздних к ранним,
+ * включительный период, сочетание фильтров, сортировка от ранних к поздним,
  * сброс и сохранение фильтров. Экрану остаётся только вёрстка.
  */
 
-import { ORDER_STATUSES, isOrderStatus } from '@/domain/orderStatus';
+import { ORDER_STATUSES, SIMPLE_VISIBLE_STATUSES, isOrderStatus } from '@/domain/orderStatus';
+import type { OrderFilters } from '@/data/repositories/shared';
 
 import {
     DEFAULT_ORDERS_LIST_FILTERS,
@@ -30,17 +31,23 @@ describe('«Заказы»: фильтры', () => {
         expect(filters.dueFrom).toBeUndefined();
         expect(filters.dueTo).toBeUndefined();
         expect(filters.query).toBeUndefined();
-        // Список «Заказы» идёт от более поздней даты к более ранней.
-        expect(filters.sort).toBe('due_desc');
-        expect(ORDERS_LIST_SORT).toBe('due_desc');
+        // Список «Заказы» идёт от более ранней даты к более поздней.
+        expect(filters.sort).toBe('due_asc');
+        expect(ORDERS_LIST_SORT).toBe('due_asc');
         // Дефолт не считается активным фильтром: кнопка сброса скрыта.
         expect(hasActiveFilters(DEFAULT_ORDERS_LIST_FILTERS)).toBe(false);
     });
 
     it('показывает только рабочий набор статусов, сохраняя доменный порядок', () => {
         expect(statusFilterOrder()).toEqual(FILTER_STATUSES);
-        // Скрытые статусы остаются известными домену, но не попадают в фильтр.
+        // Видимый набор — источник истины в домене, а не копия массива на экране.
+        expect(FILTER_STATUSES).toEqual(SIMPLE_VISIBLE_STATUSES);
         expect(FILTER_STATUSES).toEqual(['in_progress', 'delivered', 'cancelled']);
+        // Скрытые статусы остаются известными домену, но не попадают в фильтр.
+        for (const status of ['new', 'confirmed', 'ready'] as const) {
+            expect(FILTER_STATUSES).not.toContain(status);
+            expect(ORDER_STATUSES).toContain(status);
+        }
         expect(ORDER_STATUSES.every(isOrderStatus)).toBe(true);
     });
 
@@ -69,7 +76,7 @@ describe('«Заказы»: фильтры', () => {
             dueFrom: '2026-12-01',
             dueTo: '2026-12-31',
             query: 'Мария',
-            sort: 'due_desc',
+            sort: 'due_asc',
         });
         expect(hasActiveFilters({
             statuses: ['in_progress'],
@@ -94,7 +101,7 @@ describe('«Заказы»: фильтры', () => {
     it('односторонний период тоже считается фильтром', () => {
         expect(toOrderFilters({ statuses: [], dueFrom: '2026-12-01', dueTo: '', query: '' })).toEqual({
             dueFrom: '2026-12-01',
-            sort: 'due_desc',
+            sort: 'due_asc',
         });
     });
 
@@ -103,7 +110,15 @@ describe('«Заказы»: фильтры', () => {
 
         expect(page2.page).toBe(2);
         expect(page2.statuses).toEqual(['ready']);
-        expect(page2.sort).toBe('due_desc');
+        expect(page2.sort).toBe('due_asc');
+    });
+
+    it('обратная сортировка due_desc остаётся допустимой возможностью репозитория', () => {
+        // Экран всегда просит due_asc, но контракт фильтров по-прежнему
+        // принимает обратный порядок — его использует репозиторий.
+        const desc: OrderFilters = { sort: 'due_desc' };
+        expect(desc.sort).toBe('due_desc');
+        expect(ORDERS_LIST_SORT).not.toBe(desc.sort);
     });
 
     it('сообщает об ошибке периода: начало позже конца', () => {

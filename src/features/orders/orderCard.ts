@@ -21,7 +21,12 @@
 
 import { calculateOrderBalance } from '@/domain/balance';
 import type { BalanceOrder, OrderBalance } from '@/domain/balance';
-import { availableTransitions, nextStatus, ORDER_STATUS_LABELS } from '@/domain/orderStatus';
+import {
+  ORDER_STATUS_LABELS,
+  simplePrimaryTransition,
+  simpleTransitions,
+  toSimpleStatus,
+} from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
 import { parseAmountToKopecks } from '@/domain/money';
 import type { Kopecks } from '@/domain/money';
@@ -32,12 +37,12 @@ import { RepositoryError } from '@/data/repositories/types';
 
 /** Действия, которые карточка может предложить по текущему статусу. */
 export interface OrderCardActions {
-    /** Основное статусное действие — следующий шаг. `null` у терминальных. */
-    primary: OrderStatus | null;
-    /** Доступна ли отмена: отдельное действие с подтверждением. */
-    canCancel: boolean;
-    /** Можно ли добавить оплату: заказ не отменён и данные карточки готовы. */
-    canAddPayment: boolean;
+  /** Основное статусное действие — следующий шаг. `null` у терминальных. */
+  primary: OrderStatus | null;
+  /** Доступна ли отмена: отдельное действие с подтверждением. */
+  canCancel: boolean;
+  /** Можно ли добавить оплату: заказ не отменён и данные карточки готовы. */
+  canAddPayment: boolean;
 }
 
 /**
@@ -48,35 +53,38 @@ export interface OrderCardActions {
  * Отмена входит в переходы домена, а не добавляется экраном.
  */
 export function orderCardActions(status: OrderStatus, hasBalance: boolean): OrderCardActions {
-    const transitions = availableTransitions(status);
-
-    return {
-        primary: nextStatus(status),
-        canCancel: transitions.includes('cancelled'),
-        canAddPayment: status !== 'cancelled' && hasBalance,
-    };
+  return {
+    // Действия строятся по политике простого режима: «В работе» → «Выдан»
+    // и «Отменён». Для сохранённых `new`, `confirmed`, `ready` набор включает
+    // шаг их расширенного цикла, поэтому старый заказ можно довести до работы.
+    primary: simplePrimaryTransition(status),
+    canCancel: simpleTransitions(status).includes('cancelled'),
+    canAddPayment: status !== 'cancelled' && hasBalance,
+  };
 }
 
 /** Подписи основного статусного действия. Ключ — целевой статус перехода. */
 const ACTION_LABELS: Record<OrderStatus, string> = {
-    new: 'Вернуть в работу',
-    confirmed: 'Подтвердить',
-    in_progress: 'Взять в работу',
-    ready: 'Отметить готовым',
-    delivered: 'Отметить выдачу',
-    cancelled: 'Отменить заказ',
+  new: 'Вернуть в работу',
+  confirmed: 'Подтвердить',
+  in_progress: 'Взять в работу',
+  ready: 'Отметить готовым',
+  // Простой режим: из «В работе» выдача идёт напрямую, поэтому подпись
+  // «Выдать» (§6), а не расширенное «Отметить выдачу».
+  delivered: 'Выдать',
+  cancelled: 'Отменить заказ',
 };
 
 /** Подпись действия, ведущего в указанный статус. */
 export function orderActionLabel(to: OrderStatus): string {
-    return ACTION_LABELS[to];
+  return ACTION_LABELS[to];
 }
 
 /** Строка разметки денег на карточке. */
 export interface BalanceLine {
-    label: string;
-    value: Kopecks;
-    tone: 'default' | 'success' | 'danger' | 'muted';
+  label: string;
+  value: Kopecks;
+  tone: 'default' | 'success' | 'danger' | 'muted';
 }
 
 /**
@@ -87,19 +95,19 @@ export interface BalanceLine {
  * Значения берутся из готового доменного баланса, второй формулы нет.
  */
 export function orderBalanceLines(balance: OrderBalance): BalanceLine[] {
-    const lines: BalanceLine[] = [
-        { label: 'Итого', value: balance.total, tone: 'default' },
-        { label: 'Оплачено', value: balance.paid, tone: balance.paid > 0 ? 'success' : 'muted' },
-    ];
+  const lines: BalanceLine[] = [
+    { label: 'Итого', value: balance.total, tone: 'default' },
+    { label: 'Оплачено', value: balance.paid, tone: balance.paid > 0 ? 'success' : 'muted' },
+  ];
 
-    if (balance.due > 0) {
-        lines.push({ label: 'Остаток к оплате', value: balance.due, tone: 'danger' });
-    }
-    if (balance.isOverpaid) {
-        lines.push({ label: 'Переплата', value: balance.overpaid, tone: 'success' });
-    }
+  if (balance.due > 0) {
+    lines.push({ label: 'Остаток к оплате', value: balance.due, tone: 'danger' });
+  }
+  if (balance.isOverpaid) {
+    lines.push({ label: 'Переплата', value: balance.overpaid, tone: 'success' });
+  }
 
-    return lines;
+  return lines;
 }
 
 /**
@@ -109,62 +117,65 @@ export function orderBalanceLines(balance: OrderBalance): BalanceLine[] {
  * подсказка перед записью совпадает с фактическим остатком после неё.
  */
 export function previewPaymentBalance(
-    order: BalanceOrder,
-    amount: Kopecks,
-    today: DateOnly,
+  order: BalanceOrder,
+  amount: Kopecks,
+  today: DateOnly,
 ): OrderBalance {
-    return calculateOrderBalance({ ...order, payments: [...order.payments, { amount }] }, today);
+  return calculateOrderBalance({ ...order, payments: [...order.payments, { amount }] }, today);
 }
 
 /** Сумма доплаты по умолчанию: положительный остаток в рублях, иначе пусто. */
 export function defaultPaymentAmount(balance: OrderBalance): string {
-    return balance.due > 0 ? String(balance.due / 100) : '';
+  return balance.due > 0 ? String(balance.due / 100) : '';
 }
 
 /** Проверка суммы доплаты из поля ввода. */
 export interface PaymentAmountResult {
-    amount: Kopecks | null;
-    error: string | null;
+  amount: Kopecks | null;
+  error: string | null;
 }
 
 /** Разбирает и проверяет сумму доплаты: положительное целое в копейках. */
 export function parsePaymentAmount(input: string): PaymentAmountResult {
-    const amount = parseAmountToKopecks(input);
-    if (amount === null) return { amount: null, error: 'Введите сумму числом' };
-    if (amount <= 0) return { amount: null, error: 'Сумма должна быть больше нуля' };
-    return { amount, error: null };
+  const amount = parseAmountToKopecks(input);
+  if (amount === null) return { amount: null, error: 'Введите сумму числом' };
+  if (amount <= 0) return { amount: null, error: 'Сумма должна быть больше нуля' };
+  return { amount, error: null };
 }
 
 /** Предупреждение о переходе, требующее осознанного подтверждения. */
 export interface Acknowledgement {
-    /** Целевой статус перехода, к которому привязано подтверждение. */
-    to: OrderStatus;
-    /** Текст предупреждения от домена/репозитория. */
-    warning: string;
-    /** Актуальные суммы попытки: подтверждение сверяется с ними. */
-    balance: AcknowledgedBalance;
+  /** Целевой статус перехода, к которому привязано подтверждение. */
+  to: OrderStatus;
+  /** Текст предупреждения от домена/репозитория. */
+  warning: string;
+  /** Актуальные суммы попытки: подтверждение сверяется с ними. */
+  balance: AcknowledgedBalance;
 }
 
 /** Извлекает предупреждение из ошибки `needs_acknowledgement`, если это она. */
 export function readAcknowledgement(error: unknown): Acknowledgement | null {
-    if (!(error instanceof RepositoryError) || error.code !== 'needs_acknowledgement') return null;
+  if (!(error instanceof RepositoryError) || error.code !== 'needs_acknowledgement') return null;
 
-    const details = error.details as
-        | { to?: unknown; warning?: unknown; balance?: unknown }
-        | undefined;
-    if (details === undefined || typeof details.warning !== 'string') return null;
+  const details = error.details as
+    { to?: unknown; warning?: unknown; balance?: unknown } | undefined;
+  if (details === undefined || typeof details.warning !== 'string') return null;
 
-    const balance = details.balance as Partial<AcknowledgedBalance> | undefined;
-    if (balance === undefined || typeof balance.paid !== 'number' || typeof balance.due !== 'number') {
-        return null;
-    }
-    if (typeof details.to !== 'string') return null;
+  const balance = details.balance as Partial<AcknowledgedBalance> | undefined;
+  if (
+    balance === undefined ||
+    typeof balance.paid !== 'number' ||
+    typeof balance.due !== 'number'
+  ) {
+    return null;
+  }
+  if (typeof details.to !== 'string') return null;
 
-    return {
-        to: details.to as OrderStatus,
-        warning: details.warning,
-        balance: { paid: balance.paid, due: balance.due },
-    };
+  return {
+    to: details.to as OrderStatus,
+    warning: details.warning,
+    balance: { paid: balance.paid, due: balance.due },
+  };
 }
 
 /**
@@ -175,27 +186,33 @@ export function readAcknowledgement(error: unknown): Acknowledgement | null {
  * Текст не должен обещать автоматический повтор.
  */
 export function orderMutationErrorMessage(error: unknown): string {
-    if (error instanceof RepositoryError) {
-        switch (error.code) {
-            case 'validation':
-                return 'Данные отклонены. Проверьте ввод.';
-            case 'not_found':
-                return 'Заказ не найден. Обновите данные карточки.';
-            case 'conflict':
-                return 'Состояние заказа изменилось. Данные перечитаны, повторите действие.';
-            case 'needs_acknowledgement':
-                return 'Действие требует подтверждения.';
-            case 'storage':
-                return 'Не удалось сохранить: локальная база не ответила. Повторите действие вручную.';
-            default:
-                return 'Не удалось выполнить действие. Повторите вручную.';
-        }
+  if (error instanceof RepositoryError) {
+    switch (error.code) {
+      case 'validation':
+        return 'Данные отклонены. Проверьте ввод.';
+      case 'not_found':
+        return 'Заказ не найден. Обновите данные карточки.';
+      case 'conflict':
+        return 'Состояние заказа изменилось. Данные перечитаны, повторите действие.';
+      case 'needs_acknowledgement':
+        return 'Действие требует подтверждения.';
+      case 'storage':
+        return 'Не удалось сохранить: локальная база не ответила. Повторите действие вручную.';
+      default:
+        return 'Не удалось выполнить действие. Повторите вручную.';
     }
+  }
 
-    return 'Не удалось выполнить действие. Повторите вручную.';
+  return 'Не удалось выполнить действие. Повторите вручную.';
 }
 
-/** Подпись статуса для карточки. Единственный источник текста — домен. */
+/**
+ * Подпись статуса для карточки. Единственный источник текста — домен.
+ *
+ * Сохранённые `new`, `confirmed`, `ready` показываются как «В работе»: под
+ * ними заказ ещё не выдан и не отменён. Показ не является записью — значение
+ * в базе не меняется.
+ */
 export function orderStatusLabel(status: OrderStatus): string {
-    return ORDER_STATUS_LABELS[status];
+  return ORDER_STATUS_LABELS[toSimpleStatus(status)];
 }

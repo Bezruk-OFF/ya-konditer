@@ -28,8 +28,8 @@ import { ZodError } from 'zod';
 
 import { calculateOrderBalance } from '@/domain/balance';
 import {
-    assertTransitionAllowed,
-    checkTransition,
+    assertSimpleTransitionAllowed,
+    checkSimpleTransition,
     transitionContextFromBalance,
 } from '@/domain/orderStatus';
 import { today } from '@/lib/dates';
@@ -257,7 +257,10 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
                     .values({
                         id: orderId,
                         clientId: parsed.clientId,
-                        status: 'new',
+                        // Новый заказ создаётся сразу «В работе» (§2.2, простой
+                        // режим статусов): репозиторий пишет статус явно, не
+                        // полагаясь на SQL-дефолт `new`.
+                        status: 'in_progress',
                         dueDate: parsed.dueDate,
                         dueTime: parsed.dueTime ?? null,
                         fulfillment: parsed.fulfillment,
@@ -362,16 +365,16 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
                 const context = transitionContextFromBalance(balance);
 
                 try {
-                    assertTransitionAllowed(order.status, parsed.to, context);
+                    assertSimpleTransitionAllowed(order.status, parsed.to, context);
                 } catch (error) {
                     throw conflictError(error instanceof Error ? error.message : 'Недопустимый переход');
                 }
 
                 // assert запрещает недопустимые переходы, но не подтверждает
-                // предупреждение. Для предупреждения используется checkTransition:
+                // предупреждение. Для предупреждения используется checkSimpleTransition:
                 // если подтверждения нет или суммы изменились — возвращаем актуальное
                 // предупреждение и статус не пишем.
-                const check = checkTransition(order.status, parsed.to, context);
+                const check = checkSimpleTransition(order.status, parsed.to, context);
                 if (check.warning !== undefined) {
                     const acknowledged = isAcknowledged(parsed.acknowledgedBalance ?? null, balance);
                     if (!acknowledged) {

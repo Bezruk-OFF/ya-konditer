@@ -65,7 +65,8 @@ describe('добавление частичной оплаты', () => {
             method: 'cash',
         });
 
-        expect(result.order.status).toBe('new');
+        // Новый заказ сразу «В работе»; платёж статус не меняет.
+        expect(result.order.status).toBe('in_progress');
 
         ctx.close();
     });
@@ -103,16 +104,10 @@ describe('добавление частичной оплаты', () => {
     it('принимает оплату после выдачи', async () => {
         const { ctx, orderId } = await setupOrder(0);
 
-        for (const [to, expected] of [
-            ['confirmed', 'new'],
-            ['in_progress', 'confirmed'],
-            ['ready', 'in_progress'],
-        ] as const) {
-            await ctx.orders.changeStatus(orderId, { to, expectedStatus: expected });
-        }
+        // Простой режим: заказ выдаётся прямо из «В работе».
         await ctx.orders.changeStatus(orderId, {
             to: 'delivered',
-            expectedStatus: 'ready',
+            expectedStatus: 'in_progress',
             acknowledgedBalance: { paid: 0, due: 300_000 },
         });
 
@@ -131,7 +126,7 @@ describe('добавление частичной оплаты', () => {
     it('запрещает платёж к отменённому заказу', async () => {
         const { ctx, orderId } = await setupOrder(0);
 
-        await ctx.orders.changeStatus(orderId, { to: 'cancelled', expectedStatus: 'new' });
+        await ctx.orders.changeStatus(orderId, { to: 'cancelled', expectedStatus: 'in_progress' });
 
         await expect(
             ctx.payments.add(orderId, {

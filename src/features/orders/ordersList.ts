@@ -10,7 +10,7 @@
  *   (см. §2.1 и [`orders.list`](../../data/repositories/orders.ts:132));
  * - порядок статусов нормализуется по доменному списку, поэтому ключ выборки
  *   не зависит от порядка нажатий;
- * - строки «Заказов» идут **от поздней даты к ранней** (§2.1), сортировку
+ * - строки «Заказов» идут **от ранней даты к поздней** (§2.1), сортировку
  *   задаёт сам список, а не пользователь;
  * - период включительный; начало позже конца — понятная ошибка, а не молчаливый
  *   пустой результат.
@@ -19,21 +19,27 @@
  */
 
 import type { DateOnly } from '@/lib/dates';
-import { ORDER_STATUSES } from '@/domain/orderStatus';
+import { ORDER_STATUSES, SIMPLE_VISIBLE_STATUSES } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
 import type { OrderFilters, SortDirection } from '@/data/repositories/shared';
 
-/** Сортировка списка «Заказы»: от более поздней даты выдачи к более ранней. */
-export const ORDERS_LIST_SORT: SortDirection = 'due_desc';
+/**
+ * Сортировка списка «Заказы»: от более ранней даты выдачи к более поздней.
+ *
+ * Обратная сортировка `due_desc` остаётся возможностью репозитория
+ * (`OrderFilters.sort`), но экран «Заказы» её не запрашивает.
+ */
+export const ORDERS_LIST_SORT: SortDirection = 'due_asc';
 
 /**
  * Статусы, показываемые в панели фильтров.
  *
- * Простой рабочий цикл кондитера — три состояния. Остальные значения
- * (`new`, `confirmed`, `ready`) остаются в домене и базе, но в фильтре
- * скрыты: они не удалены и вернутся, когда появится настройка в ЛК.
+ * Источник истины — [`SIMPLE_VISIBLE_STATUSES`](../../domain/orderStatus.ts) в
+ * домене, а не второй массив на экране: политика видимого набора принадлежит
+ * статусам. Остальные значения (`new`, `confirmed`, `ready`) остаются в домене
+ * и базе, но в фильтре скрыты: они не удалены и вернутся с расширенным режимом.
  */
-export const FILTER_STATUSES: readonly OrderStatus[] = ['in_progress', 'delivered', 'cancelled'];
+export const FILTER_STATUSES: readonly OrderStatus[] = SIMPLE_VISIBLE_STATUSES;
 
 /** Значения панели фильтров вкладки «Заказы». */
 export interface OrdersListFilterValues {
