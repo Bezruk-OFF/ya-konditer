@@ -29,6 +29,7 @@ import {
   UNITS,
   clientAddresses,
   clients,
+  confectionerProfile,
   expenses,
   orderItems,
   orders,
@@ -56,6 +57,7 @@ const TABLES: (readonly [string, SQLiteTable])[] = [
   ['payments', payments],
   ['expenses', expenses],
   ['settings', settings],
+  ['confectioner_profile', confectionerProfile],
 ];
 
 const TABLE_BY_NAME = new Map<string, SQLiteTable>(TABLES);
@@ -116,7 +118,7 @@ function indexNames(target: SQLiteTable): string[] {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('состав схемы', () => {
-  it('описывает все восемь таблиц этапа 1', () => {
+  it('описывает восемь таблиц этапа 1 и профиль кондитера', () => {
     const names = TABLES.map(([expected, target]) => {
       expect(sqlName(target)).toBe(expected);
       return expected;
@@ -131,6 +133,7 @@ describe('состав схемы', () => {
       'payments',
       'expenses',
       'settings',
+      'confectioner_profile',
     ]);
   });
 

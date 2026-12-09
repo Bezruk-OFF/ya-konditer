@@ -39,75 +39,77 @@ import { createPaymentsRepository } from '@/data/repositories/payments';
 import type { PaymentsRepository } from '@/data/repositories/payments';
 import { createProductsRepository } from '@/data/repositories/products';
 import type { ProductsRepository } from '@/data/repositories/products';
+import { createProfileRepository } from '@/data/repositories/profile';
+import type { ProfileRepository } from '@/data/repositories/profile';
 import { createSettingsRepository } from '@/data/settings';
 import type { SettingsRepository } from '@/data/settings';
 import type { RepositoryDeps } from '@/data/repositories/types';
 
 /** Ключ, по которому мигратор Drizzle ищет SQL в бандле. */
 function migrationKeyOf(entry: { idx: number }): string {
-    return `m${entry.idx.toString().padStart(4, '0')}`;
+  return `m${entry.idx.toString().padStart(4, '0')}`;
 }
 
 /** Приводит параметры к типам, которые принимает `node:sqlite`. */
 function toBindParams(params: readonly unknown[]): unknown[] {
-    return params.map((value) => {
-        if (value === undefined || value === null) return null;
-        if (typeof value === 'boolean') return value ? 1 : 0;
-        if (typeof value === 'bigint') return Number(value);
-        return value;
-    });
+  return params.map((value) => {
+    if (value === undefined || value === null) return null;
+    if (typeof value === 'boolean') return value ? 1 : 0;
+    if (typeof value === 'bigint') return Number(value);
+    return value;
+  });
 }
 
 /** Готовит запрос над `node:sqlite`, возвращая массив строк там, где нужно. */
 function prepareStatement(raw: DatabaseSync, sql: string) {
-    const statement = raw.prepare(sql);
-    statement.setReturnArrays(true);
+  const statement = raw.prepare(sql);
+  statement.setReturnArrays(true);
 
-    // Запрос читает данные, если это SELECT/WITH/PRAGMA; иначе это мутация.
-    const isQuery = /^\s*(select|with|pragma)/i.test(sql);
+  // Запрос читает данные, если это SELECT/WITH/PRAGMA; иначе это мутация.
+  const isQuery = /^\s*(select|with|pragma)/i.test(sql);
 
-    const executeSync = (params: readonly unknown[] = []) => {
-        const bind = toBindParams(params) as never[];
+  const executeSync = (params: readonly unknown[] = []) => {
+    const bind = toBindParams(params) as never[];
 
-        if (isQuery) {
-            return {
-                getAllSync: () => statement.all(...bind),
-                getFirstSync: () => {
-                    const rows = statement.all(...bind);
-                    return rows.length > 0 ? rows[0] : null;
-                },
-            };
-        }
-
-        return statement.run(...bind);
-    };
-
-    return {
-        executeSync,
-        executeForRawResultSync: (params: readonly unknown[] = []) => {
-            const bind = toBindParams(params) as never[];
-            return { getAllSync: () => statement.all(...bind) };
+    if (isQuery) {
+      return {
+        getAllSync: () => statement.all(...bind),
+        getFirstSync: () => {
+          const rows = statement.all(...bind);
+          return rows.length > 0 ? rows[0] : null;
         },
-    };
+      };
+    }
+
+    return statement.run(...bind);
+  };
+
+  return {
+    executeSync,
+    executeForRawResultSync: (params: readonly unknown[] = []) => {
+      const bind = toBindParams(params) as never[];
+      return { getAllSync: () => statement.all(...bind) };
+    },
+  };
 }
 
 /** Клиент в форме, которую ожидает драйвер `drizzle-orm/expo-sqlite`. */
 function createClientStub(raw: DatabaseSync): SQLiteDatabase {
-    return {
-        prepareSync: (sql: string) => prepareStatement(raw, sql),
-    } as unknown as SQLiteDatabase;
+  return {
+    prepareSync: (sql: string) => prepareStatement(raw, sql),
+  } as unknown as SQLiteDatabase;
 }
 
 /** Применяет миграции из бандла в порядке журнала. */
 function applyMigrations(raw: DatabaseSync): void {
-    for (const entry of migrationsBundle.journal.entries) {
-        const sql = migrationsBundle.migrations[migrationKeyOf(entry)];
-        if (sql === undefined) throw new Error(`Бандл не содержит ${migrationKeyOf(entry)}`);
+  for (const entry of migrationsBundle.journal.entries) {
+    const sql = migrationsBundle.migrations[migrationKeyOf(entry)];
+    if (sql === undefined) throw new Error(`Бандл не содержит ${migrationKeyOf(entry)}`);
 
-        for (const statement of sql.split('--> statement-breakpoint')) {
-            raw.exec(statement);
-        }
+    for (const statement of sql.split('--> statement-breakpoint')) {
+      raw.exec(statement);
     }
+  }
 }
 
 /** Набор репозиториев, работающих над одной тестовой базой. */
@@ -119,6 +121,7 @@ export interface TestContext {
   payments: PaymentsRepository;
   products: ProductsRepository;
   settings: SettingsRepository;
+  profile: ProfileRepository;
   deps: RepositoryDeps;
   /** Следующий идентификатор, который выдаст `createId`. */
   nextId: () => string;
@@ -129,92 +132,121 @@ export interface TestContext {
   close: () => void;
 }
 
+/** Параметры создания тестового контекста. */
+export interface TestContextOptions {
+  /** Префикс генерируемых ID — чтобы тест видел, какой ключ куда попал. */
+  idPrefix?: string;
+  /**
+   * Путь к файлу базы вместо `:memory:`.
+   *
+   * Нужен, чтобы проверить сохранность данных при пересоздании соединения:
+   * база в памяти закрывается вместе с соединением. Если путь не задан или
+   * начинается с `:` (например, `:memory:`), база создаётся в памяти.
+   */
+  filename?: string;
+  /**
+   * Не применять миграции. Для файловой базы при повторном открытии миграции
+   * уже применены — повторный прогон был бы не тем сценарием, что на устройстве.
+   */
+  skipMigrations?: boolean;
+}
+
 /**
  * Создаёт тестовую базу с применённой миграцией и включёнными внешними ключами.
  *
  * `idPrefix` позволяет задать читаемый префикс генерируемых ID, чтобы тест
- * видел, какой именно ключ куда попал.
+ * видел, какой именно ключ куда попал. `filename` открывает файловую базу
+ * вместо базы в памяти — это нужно тесту сохранности профиля при пересоздании
+ * соединения.
  */
-export function createTestContext(idPrefix = 'id'): TestContext {
-    const raw = new DatabaseSync(':memory:');
-    raw.exec('PRAGMA foreign_keys = ON;');
+export function createTestContext(options: string | TestContextOptions = {}): TestContext {
+  const resolved: TestContextOptions =
+    typeof options === 'string' ? { idPrefix: options } : options;
+  const idPrefix = resolved.idPrefix ?? 'id';
+  const filename = resolved.filename ?? ':memory:';
+
+  const raw = new DatabaseSync(filename);
+  raw.exec('PRAGMA foreign_keys = ON;');
+  if (resolved.skipMigrations !== true) {
     applyMigrations(raw);
+  }
 
-    const db = drizzle(createClientStub(raw), { schema }) as unknown as AppDatabase;
+  const db = drizzle(createClientStub(raw), { schema }) as unknown as AppDatabase;
 
-    let counter = 0;
-    let currentNow = '2026-12-05T10:00:00.000Z';
-    let createId = (): string => `${idPrefix}-${(counter += 1)}`;
-  
-    const deps: RepositoryDeps = {
-      createId: () => createId(),
-      now: () => currentNow,
-    };
+  let counter = 0;
+  let currentNow = '2026-12-05T10:00:00.000Z';
+  let createId = (): string => `${idPrefix}-${(counter += 1)}`;
 
-    return {
-        raw,
-        db,
-        orders: createOrdersRepository(db, deps),
-        clients: createClientsRepository(db, deps),
-        payments: createPaymentsRepository(db, deps),
-        products: createProductsRepository(db, deps),
-        settings: createSettingsRepository(db, { now: () => currentNow }),
-        deps,
-        nextId: () => createId(),
-        setCreateId: (fn: () => string) => {
-          createId = fn;
-        },
-        setNow: (iso: string) => {
-          currentNow = iso;
-        },
-        close: () => raw.close(),
-      };
-    }
+  const deps: RepositoryDeps = {
+    createId: () => createId(),
+    now: () => currentNow,
+  };
+
+  return {
+    raw,
+    db,
+    orders: createOrdersRepository(db, deps),
+    clients: createClientsRepository(db, deps),
+    payments: createPaymentsRepository(db, deps),
+    products: createProductsRepository(db, deps),
+    settings: createSettingsRepository(db, { now: () => currentNow }),
+    profile: createProfileRepository(db, { now: () => currentNow }),
+    deps,
+    nextId: () => createId(),
+    setCreateId: (fn: () => string) => {
+      createId = fn;
+    },
+    setNow: (iso: string) => {
+      currentNow = iso;
+    },
+    close: () => raw.close(),
+  };
+}
 
 /** Вставляет клиента напрямую в базу и возвращает его ID. */
 export function insertClient(
-    ctx: TestContext,
-    values: {
-        id: string;
-        name: string;
-        phone?: string | null;
-        customerType?: 'individual' | 'legal';
-        archivedAt?: string | null;
-    },
+  ctx: TestContext,
+  values: {
+    id: string;
+    name: string;
+    phone?: string | null;
+    customerType?: 'individual' | 'legal';
+    archivedAt?: string | null;
+  },
 ): string {
-    ctx.db
-        .insert(schema.clients)
-        .values({
-            id: values.id,
-            name: values.name,
-            phone: values.phone ?? null,
-            customerType: values.customerType ?? 'individual',
-            tags: [],
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-01T00:00:00.000Z',
-            archivedAt: values.archivedAt ?? null,
-        })
-        .run();
+  ctx.db
+    .insert(schema.clients)
+    .values({
+      id: values.id,
+      name: values.name,
+      phone: values.phone ?? null,
+      customerType: values.customerType ?? 'individual',
+      tags: [],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      archivedAt: values.archivedAt ?? null,
+    })
+    .run();
 
-    return values.id;
+  return values.id;
 }
 
 /** Вставляет изделие напрямую в базу и возвращает его ID. */
 export function insertProduct(
-    ctx: TestContext,
-    values: { id: string; name: string; basePrice?: number; archivedAt?: string | null },
+  ctx: TestContext,
+  values: { id: string; name: string; basePrice?: number; archivedAt?: string | null },
 ): string {
-    ctx.db
-        .insert(schema.products)
-        .values({
-            id: values.id,
-            name: values.name,
-            basePrice: values.basePrice ?? 0,
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-01T00:00:00.000Z',
-            archivedAt: values.archivedAt ?? null,
-        })
-        .run();
+  ctx.db
+    .insert(schema.products)
+    .values({
+      id: values.id,
+      name: values.name,
+      basePrice: values.basePrice ?? 0,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      archivedAt: values.archivedAt ?? null,
+    })
+    .run();
 
-    return values.id;
+  return values.id;
 }

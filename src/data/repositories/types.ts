@@ -47,16 +47,16 @@ export type SqlExecutor = BaseSQLiteDatabase<'sync', unknown, FullSchema>;
 
 /** Внедряемые зависимости репозитория. */
 export interface RepositoryDeps {
-    /**
-     * Генератор идентификаторов строк.
-     *
-     * В приложении — [`createId()`](../../lib/ids.ts:24) на `expo-crypto`.
-     * В тестах — детерминированная последовательность, потому что
-     * `expo-crypto` не работает вне нативного рантайма.
-     */
-    createId: () => string;
-    /** Текущий момент в ISO-8601 UTC. В тестах подменяется фиксированным. */
-    now: () => string;
+  /**
+   * Генератор идентификаторов строк.
+   *
+   * В приложении — [`createId()`](../../lib/ids.ts:24) на `expo-crypto`.
+   * В тестах — детерминированная последовательность, потому что
+   * `expo-crypto` не работает вне нативного рантайма.
+   */
+  createId: () => string;
+  /** Текущий момент в ISO-8601 UTC. В тестах подменяется фиксированным. */
+  now: () => string;
 }
 
 /**
@@ -68,48 +68,71 @@ export interface RepositoryDeps {
  * не годится: он меняется и переводится.
  */
 export type RepositoryErrorCode =
-    /** Вход не прошёл схему: форма/типы/инварианты. */
-    | 'validation'
-    /** Запись не найдена (заказ, клиент, изделие). */
-    | 'not_found'
-    /** Конфликт: устаревший статус, запрещённый переход, отменённый заказ. */
-    | 'conflict'
-    /** Требуется осознанное подтверждение (выдача с долгом, отмена с оплатой). */
-    | 'needs_acknowledgement'
-    /** Сбой хранилища. Ввод не теряется, повтор — вручную. */
-    | 'storage';
+  /** Вход не прошёл схему: форма/типы/инварианты. */
+  | 'validation'
+  /** Запись не найдена (заказ, клиент, изделие). */
+  | 'not_found'
+  /** Конфликт: устаревший статус, запрещённый переход, отменённый заказ. */
+  | 'conflict'
+  /** Требуется осознанное подтверждение (выдача с долгом, отмена с оплатой). */
+  | 'needs_acknowledgement'
+  /** Сбой хранилища. Ввод не теряется, повтор — вручную. */
+  | 'storage';
 
 /** Ошибка репозитория с машинно-читаемым кодом. */
 export class RepositoryError extends Error {
-    readonly code: RepositoryErrorCode;
+  readonly code: RepositoryErrorCode;
 
-    /** Дополнительные сведения: актуальное предупреждение, причины валидации. */
-    readonly details?: unknown;
+  /** Дополнительные сведения: актуальное предупреждение, причины валидации. */
+  readonly details?: unknown;
 
-    constructor(code: RepositoryErrorCode, message: string, details?: unknown) {
-        super(message);
-        this.name = 'RepositoryError';
-        this.code = code;
-        this.details = details;
-    }
+  constructor(code: RepositoryErrorCode, message: string, details?: unknown) {
+    super(message);
+    this.name = 'RepositoryError';
+    this.code = code;
+    this.details = details;
+  }
 }
 
 /** Ошибка невалидного ввода. */
 export function validationError(message: string, details?: unknown): RepositoryError {
-    return new RepositoryError('validation', message, details);
+  return new RepositoryError('validation', message, details);
 }
 
 /** Ошибка «запись не найдена». */
 export function notFoundError(message: string): RepositoryError {
-    return new RepositoryError('not_found', message);
+  return new RepositoryError('not_found', message);
 }
 
 /** Ошибка конфликта: устаревшее состояние, запрещённый переход, отменённый заказ. */
 export function conflictError(message: string): RepositoryError {
-    return new RepositoryError('conflict', message);
+  return new RepositoryError('conflict', message);
 }
 
 /** Ошибка «требуется подтверждение» с актуальным предупреждением. */
 export function acknowledgementError(message: string, details: unknown): RepositoryError {
-    return new RepositoryError('needs_acknowledgement', message, details);
+  return new RepositoryError('needs_acknowledgement', message, details);
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Профиль кондитера
+ *
+ * Форма на границе репозитория, не привязанная к типам Drizzle: замена
+ * адаптера на сетевой сохранит эти DTO. Отсутствие значения — `null`,
+ * а не пустая строка: пустые строки репозиторий нормализует в отсутствие.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Профиль кондитера в объёме личного кабинета. */
+export interface ConfectionerProfile {
+  /** Имя или название мастерской; отсутствует — `null`. */
+  name: string | null;
+  /** Основной телефон; отсутствует — `null`. */
+  phone: string | null;
+  /** Дополнительный контакт (мессенджер, ссылка); отсутствует — `null`. */
+  additionalContact: string | null;
+  /** Заметка о себе или мастерской; отсутствует — `null`. */
+  note: string | null;
+}
+
+/** Вход сохранения профиля. Все поля необязательны: пустое — отсутствие. */
+export type SaveConfectionerProfileInput = Partial<ConfectionerProfile>;

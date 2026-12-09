@@ -366,6 +366,42 @@ export const settings = sqliteTable('settings', {
   updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
 });
 
+/**
+ * Фиксированный первичный ключ единственной строки профиля кондитера.
+ *
+ * Таблица держит ровно одну запись — данные самого кондитера, а не справочник.
+ * Поэтому вместо генерируемого UUID (правило 4 выше) ключ задан константой:
+ * `save` всегда делает upsert по этому значению и не может создать вторую
+ * строку. Это осознанное исключение из правила «PK — UUID», зафиксированное
+ * решением №6 `plans/PLAN.md` §13: профиль хранится отдельно от `settings`,
+ * а единственность записи делает схема, а не код чтения.
+ */
+export const CONFECTIONER_PROFILE_ID = 'self' as const;
+
+/**
+ * Профиль кондитера: данные мастера, а не настройки приложения.
+ *
+ * Отдельная таблица с единственной записью (PK `id = 'self'`), отдельно от
+ * «ключ — значение» в `settings`: у профиля типизированные колонки, и его
+ * нельзя перепутать с параметром приложения. Текстовые поля допускают `NULL`:
+ * пустая строка нормализуется репозиторием в отсутствие значения, поэтому
+ * необязательные контакты не превращаются в пустые строки.
+ */
+export const confectionerProfile = sqliteTable('confectioner_profile', {
+  /** Всегда `CONFECTIONER_PROFILE_ID`; единственная строка таблицы. */
+  id: text('id').primaryKey(),
+  /** Имя или название мастерской. */
+  name: text('name'),
+  /** Основной телефон. */
+  phone: text('phone'),
+  /** Дополнительный контакт: мессенджер, ссылка, второй телефон. */
+  additionalContact: text('additional_contact'),
+  /** Заметка о себе или мастерской. */
+  note: text('note'),
+  createdAt: text('created_at').notNull().$defaultFn(nowIso),
+  updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Связи
 //
@@ -446,6 +482,7 @@ export const ALL_TABLES = {
   payments,
   expenses,
   settings,
+  confectionerProfile,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -478,3 +515,6 @@ export type NewExpense = typeof expenses.$inferInsert;
 
 export type Setting = typeof settings.$inferSelect;
 export type NewSetting = typeof settings.$inferInsert;
+
+export type ConfectionerProfileRow = typeof confectionerProfile.$inferSelect;
+export type NewConfectionerProfileRow = typeof confectionerProfile.$inferInsert;

@@ -51,6 +51,12 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="(tabs)" />
+          {/*
+            ЛК живёт ВНЕ таб-бара (§5): маршрут `/profile` — сосед вкладок
+            в корневом Stack, а не шестая вкладка. Настройки нужны редко
+            и не должны отнимать место у ежедневных действий.
+          */}
+          <Stack.Screen name="profile" />
         </Stack>
       </SafeAreaProvider>
     </GestureHandlerRootView>

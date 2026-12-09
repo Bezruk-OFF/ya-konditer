@@ -126,7 +126,7 @@ describe('согласованность артефактов', () => {
   });
 });
 
-describe('DDL первой миграции', () => {
+describe('DDL миграций', () => {
   const TABLES = [
     'clients',
     'client_addresses',
@@ -136,6 +136,8 @@ describe('DDL первой миграции', () => {
     'payments',
     'expenses',
     'settings',
+    // Таблица профиля добавлена прямой миграцией 0002.
+    'confectioner_profile',
   ];
 
   it.each(TABLES)('создаёт таблицу %s', (table) => {

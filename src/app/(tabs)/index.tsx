@@ -39,6 +39,8 @@ import { groupTodayOrders } from '@/features/orders/today';
 /** Маршрут карточки заказа. Строки «Сегодня» ведут в него, как и остальные экраны. */
 const ORDER_DETAIL_ROUTE = '/order/[id]';
 const NEW_ORDER_ROUTE = '/order/new';
+/** ЛК кондитера — вне таб-бара; вход только отсюда. */
+const PROFILE_ROUTE = '/profile';
 
 /** Узел карты экранов Expo Router. */
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
@@ -196,7 +198,18 @@ function TodayContent() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Сегодня</Text>
+        {/*
+          Вход в ЛК — только отсюда, а не пунктом таб-бара (§5): настройки
+          и профиль нужны редко. Маршрут `/profile` лежит вне вкладок.
+        */}
+        <View style={styles.headerRow}>
+          <Text style={styles.title}>Сегодня</Text>
+          <Button
+            title="Профиль"
+            variant="ghost"
+            onPress={() => router.push(PROFILE_ROUTE as Href)}
+          />
+        </View>
         <Text style={styles.date}>{formatDateWithWeekday(day)}</Text>
         {canCreate ? (
           <Button title="Новый заказ" onPress={() => router.push(NEW_ORDER_ROUTE as Href)} />
@@ -275,6 +288,12 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.lg,
     paddingBottom: spacing.xxl,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
   },
   title: {
     fontSize: fontSize.display,

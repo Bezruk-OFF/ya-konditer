@@ -80,7 +80,7 @@ function createMigratedDatabase(): { database: AppDatabase; raw: DatabaseSync } 
 }
 
 describe('readDatabaseStatus', () => {
-  it('находит все восемь таблиц схемы', () => {
+  it('находит все девять таблиц схемы', () => {
     const { database } = createMigratedDatabase();
 
     expect(readDatabaseStatus(database).tables.map((table) => table.name)).toEqual([
@@ -92,6 +92,7 @@ describe('readDatabaseStatus', () => {
       'payments',
       'expenses',
       'settings',
+      'confectioner_profile',
     ]);
   });
 
@@ -168,7 +169,7 @@ describe('readDatabaseStatus', () => {
     expect(status.migrationsTableExists).toBe(false);
     expect(status.appliedMigrations).toEqual([]);
     // Схема при этом на месте — читается остальное состояние.
-    expect(status.tables).toHaveLength(8);
+    expect(status.tables).toHaveLength(9);
   });
 
   it('не скрывает отсутствующую таблицу схемы', () => {

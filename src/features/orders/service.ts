@@ -25,24 +25,27 @@ import { createPaymentsRepository } from '@/data/repositories/payments';
 import type { PaymentsRepository } from '@/data/repositories/payments';
 import { createProductsRepository } from '@/data/repositories/products';
 import type { ProductsRepository } from '@/data/repositories/products';
+import { createProfileRepository } from '@/data/repositories/profile';
+import type { ProfileRepository } from '@/data/repositories/profile';
 import type { RepositoryDeps } from '@/data/repositories/types';
 import { createSettingsRepository } from '@/data/settings';
 import type { SettingsRepository } from '@/data/settings';
 
 /** Набор репозиториев и зависимостей, с которым работают стор и хуки. */
 export interface OrdersService {
-    db: AppDatabase;
-    deps: RepositoryDeps;
-    orders: OrdersRepository;
-    clients: ClientsRepository;
-    payments: PaymentsRepository;
-    products: ProductsRepository;
-    settings: SettingsRepository;
+  db: AppDatabase;
+  deps: RepositoryDeps;
+  orders: OrdersRepository;
+  clients: ClientsRepository;
+  payments: PaymentsRepository;
+  products: ProductsRepository;
+  settings: SettingsRepository;
+  profile: ProfileRepository;
 }
 
 /** Зависимости, переопределяемые в тестах (детерминированные ID и время). */
 export interface CreateOrdersServiceOptions {
-    deps?: RepositoryDeps;
+  deps?: RepositoryDeps;
 }
 
 /**
@@ -53,21 +56,24 @@ export interface CreateOrdersServiceOptions {
  * передают свои `deps` и не задевают реальный генератор.
  */
 export function createOrdersService(
-    db: AppDatabase,
-    options: CreateOrdersServiceOptions = {},
+  db: AppDatabase,
+  options: CreateOrdersServiceOptions = {},
 ): OrdersService {
-    const deps: RepositoryDeps = options.deps ?? {
-        createId,
-        now: () => new Date().toISOString(),
-    };
+  const deps: RepositoryDeps = options.deps ?? {
+    createId,
+    now: () => new Date().toISOString(),
+  };
 
-    return {
-        db,
-        deps,
-        orders: createOrdersRepository(db, deps),
-        clients: createClientsRepository(db, deps),
-        payments: createPaymentsRepository(db, deps),
-        products: createProductsRepository(db, deps),
-        settings: createSettingsRepository(db, { now: deps.now }),
-    };
+  return {
+    db,
+    deps,
+    orders: createOrdersRepository(db, deps),
+    clients: createClientsRepository(db, deps),
+    payments: createPaymentsRepository(db, deps),
+    products: createProductsRepository(db, deps),
+    settings: createSettingsRepository(db, { now: deps.now }),
+    // Профиль делит те же часы, что и остальные репозитории: временные
+    // метки управляемы в тестах. Кэша заказов он не заводит.
+    profile: createProfileRepository(db, { now: deps.now }),
+  };
 }

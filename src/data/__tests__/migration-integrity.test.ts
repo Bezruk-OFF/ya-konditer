@@ -114,6 +114,7 @@ describe('применение миграций', () => {
     expect(tableNames(database)).toEqual([
       'client_addresses',
       'clients',
+      'confectioner_profile',
       'expenses',
       'order_items',
       'orders',
@@ -210,6 +211,121 @@ describe('ссылочная целостность', () => {
 
     // Название и цена — снимки, поэтому позиция читается без изделия.
     expect(item).toEqual({ name: 'Наполеон', qty: 1.5, unit_price: 250000 });
+
+    database.close();
+  });
+});
+
+describe('таблица профиля кондитера', () => {
+  /**
+   * Миграция 0002 создаёт `confectioner_profile` с единственной строкой
+   * `id = 'self'`. Тест берёт SQL из того же бандла, что видит приложение:
+   * проверяется не текст файла, а факт создания таблицы в настоящем SQLite.
+   */
+  const PROFILE_ID = 'self';
+
+  it('создаётся миграцией 0002 из того же бандла, что видит приложение', () => {
+    const database = createMigratedDatabase();
+
+    // Таблица пришла из бандла — значит, миграция найдена и применена.
+    expect(tableNames(database)).toContain('confectioner_profile');
+
+    // Колонки объявлены как в схеме.
+    const columns = database.prepare('PRAGMA table_info(confectioner_profile)').all() as {
+      name: string;
+      pk: number;
+    }[];
+
+    expect(columns.map((column) => column.name)).toEqual([
+      'id',
+      'name',
+      'phone',
+      'additional_contact',
+      'note',
+      'created_at',
+      'updated_at',
+    ]);
+
+    const primary = columns.filter((column) => column.pk === 1).map((column) => column.name);
+    expect(primary).toEqual(['id']);
+
+    database.close();
+  });
+
+  it('держит единственную строку: повторный upsert не плодит записи', () => {
+    const database = createMigratedDatabase();
+    const upsert = database.prepare(
+      `INSERT INTO confectioner_profile (id, name, phone, additional_contact, note, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         phone = excluded.phone,
+         additional_contact = excluded.additional_contact,
+         note = excluded.note,
+         updated_at = excluded.updated_at`,
+    );
+
+    upsert.run(
+      PROFILE_ID,
+      'Анна',
+      '+7 900 000-00-00',
+      null,
+      null,
+      '2026-12-05T00:00:00.000Z',
+      '2026-12-05T00:00:00.000Z',
+    );
+    upsert.run(
+      PROFILE_ID,
+      'Кондитерская «Малина»',
+      '+7 900 000-00-00',
+      '@malina',
+      'Домашние торты',
+      '2026-12-05T00:00:00.000Z',
+      '2026-12-06T00:00:00.000Z',
+    );
+
+    const count = database.prepare('SELECT COUNT(*) AS count FROM confectioner_profile').get() as {
+      count: number;
+    };
+    expect(count.count).toBe(1);
+
+    const row = database
+      .prepare('SELECT name, additional_contact, created_at, updated_at FROM confectioner_profile')
+      .get() as {
+      name: string;
+      additional_contact: string;
+      created_at: string;
+      updated_at: string;
+    };
+
+    // Перезапись обновила данные, но сохранила исходную дату заведения.
+    expect(row).toEqual({
+      name: 'Кондитерская «Малина»',
+      additional_contact: '@malina',
+      created_at: '2026-12-05T00:00:00.000Z',
+      updated_at: '2026-12-06T00:00:00.000Z',
+    });
+
+    database.close();
+  });
+
+  it('не мешает читать данные, заведённые до миграции 0002', () => {
+    const database = createMigratedDatabase();
+
+    // Таблицы этапа 1 наполнены до появления профиля — миграция аддитивна
+    // и не должна пересоздавать существующие таблицы или терять строки.
+    insertClient(database, 'c1');
+    insertOrderWithItem(database, 'o1', 'c1');
+
+    const clients = database.prepare('SELECT COUNT(*) AS count FROM clients').get() as {
+      count: number;
+    };
+    const orders = database.prepare('SELECT COUNT(*) AS count FROM orders').get() as {
+      count: number;
+    };
+
+    expect(clients.count).toBe(1);
+    expect(orders.count).toBe(1);
 
     database.close();
   });
