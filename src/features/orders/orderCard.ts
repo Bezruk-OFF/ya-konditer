@@ -28,11 +28,13 @@ import {
   toSimpleStatus,
 } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
-import { parseAmountToKopecks } from '@/domain/money';
+import { lineTotalKopecks, parseAmountToKopecks } from '@/domain/money';
 import type { Kopecks } from '@/domain/money';
+import { orderMargin } from '@/domain/margin';
+import type { OrderMargin } from '@/domain/margin';
 import type { DateOnly } from '@/lib/dates';
 
-import type { AcknowledgedBalance } from '@/data/repositories/shared';
+import type { AcknowledgedBalance, OrderDetail, OrderItemView } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
 
 /** Действия, которые карточка может предложить по текущему статусу. */
@@ -108,6 +110,89 @@ export function orderBalanceLines(balance: OrderBalance): BalanceLine[] {
   }
 
   return lines;
+}
+
+/** Подпись блока маржи: что именно означает «маржа по изделиям». */
+export const MARGIN_NOTE = 'Маржа по изделиям; доставка, расходы и налог не входят';
+
+/** Строка блока маржи на карточке. */
+export interface MarginLine {
+  label: string;
+  /** Копейки для денег либо число процентов для «Маржинальности %». */
+  value: Kopecks;
+  tone: BalanceLine['tone'];
+  /** Единица значения: деньги форматируются с ₽, проценты — без. */
+  unit: 'money' | 'percent';
+}
+
+/**
+ * Сводит карточку заказа к входу доменного расчёта маржи.
+ *
+ * Доход по изделиям, скидка и снимок себестоимости берутся как есть; позициям
+ * нужны только `qty`, `unitPrice` и `unitCost`. Доставка и налог сюда не
+ * попадают: маржа считается по изделиям (§7), а не по итогу заказа. Собственной
+ * формулы нет — результат отдаёт доменный [`orderMargin()`](../../domain/margin.ts:126).
+ */
+export function orderMarginOf(order: OrderDetail): OrderMargin {
+  return orderMargin({
+    itemsAmount: order.itemsAmount,
+    discount: order.discount,
+    costSnapshot: order.costSnapshot,
+    items: order.items.map((item) => ({
+      qty: item.qty,
+      unitPrice: item.unitPrice,
+      unitCost: item.unitCost,
+    })),
+  });
+}
+
+/**
+ * Строки блока маржи карточки.
+ *
+ * Порядок и состав строк — правило карточки; значения берутся из
+ * [`orderMargin()`](../../domain/margin.ts:126), второй формулы нет. Отрицательная
+ * маржа помечается тоном `danger`, иначе — `success`. Нулевая себестоимость даёт
+ * маржу, равную доходу, а маржинальность 100 % — без ложного «нет данных».
+ */
+export function orderMarginLines(order: OrderDetail): MarginLine[] {
+  const margin = orderMarginOf(order);
+
+  return [
+    { label: 'Доход по изделиям', value: margin.revenue, tone: 'default', unit: 'money' },
+    { label: 'Себестоимость', value: margin.cost, tone: 'muted', unit: 'money' },
+    {
+      label: 'Маржа по изделиям',
+      value: margin.margin,
+      tone: margin.margin < 0 ? 'danger' : 'success',
+      unit: 'money',
+    },
+    {
+      label: 'Маржинальность %',
+      value: margin.marginPercent,
+      tone: margin.marginPercent < 0 ? 'danger' : 'default',
+      unit: 'percent',
+    },
+  ];
+}
+
+/** Себестоимость и маржа одной позиции заказа. */
+export interface ItemMargin {
+  /** Себестоимость строки: `lineTotalKopecks(qty, unitCost)`. */
+  lineCost: Kopecks;
+  /** Маржа строки: готовая сумма строки минус её себестоимость. */
+  margin: Kopecks;
+}
+
+/**
+ * Себестоимость и маржа одной позиции.
+ *
+ * Округление — один раз на строку, через доменный `lineTotalKopecks`, тем же
+ * способом, каким считается снимок себестоимости и авто-себестоимость маржи.
+ * Готовая сумма строки берётся из `item.lineTotal`, а не пересчитывается.
+ */
+export function itemMarginKopecks(item: OrderItemView): ItemMargin {
+  const lineCost = lineTotalKopecks(item.qty, item.unitCost);
+  return { lineCost, margin: item.lineTotal - lineCost };
 }
 
 /**

@@ -26,6 +26,11 @@ export interface WizardItem {
   qty: string;
   unit: CreateOrderItemInput['unit'];
   unitPrice: string;
+  /**
+   * Ручная себестоимость за единицу (этап 3, §7). Текст формы, как `unitPrice`;
+   * пустое поле даёт 0. В сумму заказа не входит — нужна снимку и марже.
+   */
+  unitCost: string;
 }
 
 export interface OrderDraft {
@@ -68,7 +73,7 @@ export type WizardField =
   | 'discount'
   | 'total'
   | 'reason'
-  | `items.${number}.${'name' | 'qty' | 'unit' | 'unitPrice'}`
+  | `items.${number}.${'name' | 'qty' | 'unit' | 'unitPrice' | 'unitCost'}`
   | `delivery.${keyof OrderDraft['delivery']}`
   | `prepayment.${'amount' | 'method' | 'date' | 'time'}`;
 export type WizardIssue = { step: WizardStep; field: WizardField; message: string };
@@ -196,6 +201,8 @@ export function newWizardItem(product?: ProductOption): WizardItem {
     qty: '1',
     unit: 'pcs',
     unitPrice: product ? formatKopecks(product.basePrice, { withSymbol: false }) : '',
+    // Себестоимость вводится вручную; авто-себестоимость изделия появится на этапе 4.
+    unitCost: '',
   };
 }
 
@@ -264,6 +271,9 @@ export function evaluateOrderDraft(
     const { qty, unitPrice, lineTotal } = itemNumbers(item);
     const name = item.name.trim();
     const validUnit = unitSchema.safeParse(item.unit).success;
+    // Себестоимость не входит в сумму заказа: она нужна только снимку и марже.
+    // Пустое поле — ноль (целевой сценарий §10.2 п.4), а не «нет данных».
+    const unitCost = item.unitCost.trim() ? nonNegativeDraftMoney(item.unitCost) : 0;
     if (!name) issue(1, `items.${index}.name`, 'Введите название позиции.');
     if (qty === null) issue(1, `items.${index}.qty`, 'Введите количество больше нуля.');
     if (!validUnit) issue(1, `items.${index}.unit`, 'Выберите единицу измерения.');
@@ -271,8 +281,19 @@ export function evaluateOrderDraft(
     else if (qty !== null && lineTotal === null) {
       issue(1, `items.${index}.unitPrice`, 'Сумма позиции слишком велика.');
     }
+    if (unitCost === null) issue(1, `items.${index}.unitCost`, 'Введите себестоимость от 0 ₽.');
+    else if (qty !== null && !Number.isSafeInteger(lineTotalKopecks(qty, unitCost))) {
+      issue(1, `items.${index}.unitCost`, 'Себестоимость позиции слишком велика.');
+    }
     if (qty !== null && unitPrice !== null && lineTotal !== null) {
-      items.push({ productId: item.productId, name, qty, unit: item.unit, unitPrice });
+      items.push({
+        productId: item.productId,
+        name,
+        qty,
+        unit: item.unit,
+        unitPrice,
+        unitCost: unitCost ?? 0,
+      });
     }
     return lineTotal;
   });

@@ -9,12 +9,17 @@
 import { calculateOrderBalance } from '@/domain/balance';
 import type { BalanceOrder } from '@/domain/balance';
 import { RepositoryError } from '@/data/repositories/types';
+import type { OrderDetail, OrderItemView } from '@/data/repositories/shared';
 
 import {
+  MARGIN_NOTE,
   defaultPaymentAmount,
+  itemMarginKopecks,
   orderActionLabel,
   orderBalanceLines,
   orderCardActions,
+  orderMarginLines,
+  orderMarginOf,
   orderMutationErrorMessage,
   orderStatusLabel,
   parsePaymentAmount,
@@ -181,5 +186,155 @@ describe('текст ошибки записи', () => {
 
   it('при сбое хранилища просит повтор вручную', () => {
     expect(orderMutationErrorMessage(new RepositoryError('storage', 'x'))).toContain('вручную');
+  });
+});
+
+/** Позиция карточки: сумма строки считается один раз из количества и цены. */
+function item(overrides: Partial<OrderItemView> = {}): OrderItemView {
+  const qty = overrides.qty ?? 1;
+  const unitPrice = overrides.unitPrice ?? 100_000;
+  return {
+    id: 'item-1',
+    productId: null,
+    name: 'Торт',
+    qty,
+    unit: 'pcs',
+    unitPrice,
+    unitCost: 0,
+    position: 0,
+    lineTotal: Math.round(qty * unitPrice),
+    ...overrides,
+  };
+}
+
+/** Карточка заказа в объёме блока маржи. */
+function orderDetail(overrides: Partial<OrderDetail> = {}): OrderDetail {
+  const items = overrides.items ?? [item()];
+  return {
+    id: 'order-1',
+    status: 'in_progress',
+    clientId: 'client-1',
+    client: null,
+    dueDate: TODAY,
+    dueTime: null,
+    fulfillment: 'pickup',
+    delivery: { addressId: null, addressText: null, windowFrom: null, windowTo: null, cost: 0 },
+    discount: 0,
+    itemsAmount: items.reduce((total, row) => total + row.lineTotal, 0),
+    totalAmount: 0,
+    costSnapshot: 0,
+    customerType: 'individual',
+    reason: null,
+    note: null,
+    notificationIds: [],
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    completedAt: null,
+    items,
+    payments: [],
+    ...overrides,
+  };
+}
+
+describe('маржа карточки заказа', () => {
+  it('берёт снимок себестоимости, когда он записан', () => {
+    const order = orderDetail({
+      items: [item({ qty: 2, unitPrice: 100_000, unitCost: 0, lineTotal: 200_000 })],
+      costSnapshot: 70_000,
+    });
+
+    const margin = orderMarginOf(order);
+    expect(margin.usesSnapshot).toBe(true);
+    expect(margin.cost).toBe(70_000);
+  });
+
+  it('считает себестоимость по позициям при нулевом снимке', () => {
+    const order = orderDetail({
+      items: [item({ qty: 2, unitPrice: 100_000, unitCost: 40_000, lineTotal: 200_000 })],
+      costSnapshot: 0,
+    });
+
+    const margin = orderMarginOf(order);
+    expect(margin.usesSnapshot).toBe(false);
+    expect(margin.cost).toBe(80_000);
+  });
+
+  it('размечает строки подписями и тонами, отрицательная маржа — danger', () => {
+    const negative = orderDetail({
+      items: [item({ qty: 1, unitPrice: 100_000, unitCost: 0, lineTotal: 100_000 })],
+      costSnapshot: 150_000,
+    });
+    const lines = orderMarginLines(negative);
+
+    expect(lines.map((line) => line.label)).toEqual([
+      'Доход по изделиям',
+      'Себестоимость',
+      'Маржа по изделиям',
+      'Маржинальность %',
+    ]);
+    expect(lines.map((line) => line.value)).toEqual([100_000, 150_000, -50_000, -50]);
+    expect(lines[2]?.tone).toBe('danger');
+    expect(lines[3]?.tone).toBe('danger');
+    expect(lines[3]?.unit).toBe('percent');
+
+    const positive = orderMarginLines(
+      orderDetail({
+        items: [item({ qty: 1, unitPrice: 100_000, unitCost: 40_000, lineTotal: 100_000 })],
+        costSnapshot: 40_000,
+      }),
+    );
+    expect(positive[2]?.tone).toBe('success');
+    expect(positive[3]?.tone).toBe('default');
+  });
+
+  it('вычитает скидку только из дохода по изделиям, доставка в маржу не входит', () => {
+    const base = orderDetail({
+      items: [item({ qty: 1, unitPrice: 300_000, unitCost: 90_000, lineTotal: 300_000 })],
+      discount: 50_000,
+    });
+    const withDelivery = orderDetail({
+      items: [item({ qty: 1, unitPrice: 300_000, unitCost: 90_000, lineTotal: 300_000 })],
+      discount: 50_000,
+      fulfillment: 'delivery',
+      delivery: {
+        addressId: null,
+        addressText: 'Центр',
+        windowFrom: null,
+        windowTo: null,
+        cost: 30_000,
+      },
+    });
+
+    const margin = orderMarginOf(base);
+    expect(margin.revenue).toBe(250_000);
+    expect(margin.cost).toBe(90_000);
+    expect(margin.margin).toBe(160_000);
+    // Доставка — чужая выручка: она не меняет ни доход, ни маржу.
+    expect(orderMarginOf(withDelivery)).toEqual(margin);
+  });
+
+  it('нулевая себестоимость даёт маржу, равную доходу, и маржинальность 100 %', () => {
+    const order = orderDetail({
+      items: [item({ qty: 3, unitPrice: 50_000, unitCost: 0, lineTotal: 150_000 })],
+      costSnapshot: 0,
+    });
+
+    const margin = orderMarginOf(order);
+    expect(margin.cost).toBe(0);
+    expect(margin.margin).toBe(150_000);
+    expect(margin.marginPercent).toBe(100);
+  });
+
+  it('округляет себестоимость строки один раз: lineTotalKopecks(qty, unitCost)', () => {
+    const row = item({ qty: 1.5, unitPrice: 100_000, unitCost: 33_333, lineTotal: 150_000 });
+    const result = itemMarginKopecks(row);
+
+    // 1,5 × 33 333 = 49 999,5 → 50 000.
+    expect(result.lineCost).toBe(50_000);
+    expect(result.margin).toBe(100_000);
+  });
+
+  it('подпись маржи фиксирует исключение доставки, расходов и налога', () => {
+    expect(MARGIN_NOTE).toBe('Маржа по изделиям; доставка, расходы и налог не входят');
   });
 });

@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native';
 
 import type { OrderBalance } from '@/domain/balance';
 import type { OrderStatus } from '@/domain/orderStatus';
@@ -11,7 +11,14 @@ import { MoneyText } from '@/ui/MoneyText';
 import { StatusBadge } from '@/ui/StatusBadge';
 import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
 
-import { orderActionLabel, orderBalanceLines } from '../orderCard';
+import {
+  MARGIN_NOTE,
+  itemMarginKopecks,
+  orderActionLabel,
+  orderBalanceLines,
+  orderMarginLines,
+  type MarginLine,
+} from '../orderCard';
 import { OrderContacts } from './OrderContacts';
 
 /**
@@ -45,6 +52,14 @@ const UNIT_LABELS: Record<Unit, string> = {
   g: 'г',
   l: 'л',
   ml: 'мл',
+};
+
+/** Цвет процента маржинальности по смыслу строки: не только формой, но и цветом. */
+const PERCENT_TONES: Record<MarginLine['tone'], TextStyle> = {
+  default: { color: palette.cocoa900 },
+  muted: { color: palette.textMuted },
+  success: { color: palette.success },
+  danger: { color: palette.danger },
 };
 
 /** Действия карточки: набор определяется автоматом статусов, не экраном. */
@@ -85,6 +100,7 @@ export function OrderCard({
     order.client?.name.trim() === '' || order.client === null ? 'Без имени' : order.client.name;
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
   const moneyLines = orderBalanceLines(balance);
+  const marginLines = orderMarginLines(order);
   const canOpenClient = order.client !== null && onOpenClient !== undefined;
 
   return (
@@ -165,18 +181,35 @@ export function OrderCard({
           {order.items.length === 0 ? (
             <Text style={styles.meta}>Позиции не указаны.</Text>
           ) : (
-            order.items.map((item) => (
-              <View key={item.id} style={styles.itemRow}>
-                <View style={styles.itemInfo}>
-                  <Text style={styles.text}>{item.name}</Text>
-                  <Text style={styles.meta}>
-                    {item.qty} {UNIT_LABELS[item.unit]} ×{' '}
-                    <MoneyText value={item.unitPrice} style={styles.meta} />
-                  </Text>
+            order.items.map((item) => {
+              // Себестоимость и маржу позиции показываем только когда себестоимость
+              // задана: при нуле строка не несёт смысла и только шумит в карточке.
+              const itemMargin = item.unitCost > 0 ? itemMarginKopecks(item) : null;
+              return (
+                <View key={item.id} style={styles.itemRow}>
+                  <View style={styles.itemInfo}>
+                    <Text style={styles.text}>{item.name}</Text>
+                    <Text style={styles.meta}>
+                      {item.qty} {UNIT_LABELS[item.unit]} ×{' '}
+                      <MoneyText value={item.unitPrice} style={styles.meta} />
+                    </Text>
+                    {itemMargin !== null ? (
+                      <Text style={styles.meta}>
+                        Себестоимость{' '}
+                        <MoneyText value={itemMargin.lineCost} tone="muted" style={styles.meta} /> ·
+                        Маржа{' '}
+                        <MoneyText
+                          value={itemMargin.margin}
+                          tone={itemMargin.margin < 0 ? 'danger' : 'success'}
+                          style={styles.meta}
+                        />
+                      </Text>
+                    ) : null}
+                  </View>
+                  <MoneyText value={item.lineTotal} />
                 </View>
-                <MoneyText value={item.lineTotal} />
-              </View>
-            ))
+              );
+            })
           )}
         </View>
 
@@ -193,6 +226,31 @@ export function OrderCard({
               <MoneyText value={-order.discount} tone="muted" />
             </View>
           ) : null}
+        </View>
+
+        {/*
+          Маржа по изделиям — отдельный блок, не смешивается с итогом заказа и
+          доставкой. Доход берётся по позициям (сумма − скидка), поэтому блок
+          честно показывает только изделия; доставка, расходы и налог — этап 5.
+        */}
+        <View style={styles.block}>
+          <Text style={styles.blockTitle}>Маржа</Text>
+          {marginLines.map((line) => (
+            <View key={line.label} style={styles.moneyRow}>
+              <Text style={styles.moneyLabel}>{line.label}</Text>
+              {line.unit === 'percent' ? (
+                <Text
+                  accessibilityLabel={`${line.label}: ${line.value} %`}
+                  style={[styles.percentText, PERCENT_TONES[line.tone]]}
+                >
+                  {line.value} %
+                </Text>
+              ) : (
+                <MoneyText value={line.value} tone={line.tone} size="body" />
+              )}
+            </View>
+          ))}
+          <Text style={styles.marginNote}>{MARGIN_NOTE}</Text>
         </View>
       </Card>
 
@@ -289,6 +347,8 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   moneyLabel: { fontSize: fontSize.body, color: palette.cocoa700 },
+  percentText: { fontSize: fontSize.body, fontWeight: '600' },
+  marginNote: { fontSize: fontSize.small, color: palette.textMuted, marginTop: spacing.xs },
   paymentRow: {
     flexDirection: 'row',
     alignItems: 'center',

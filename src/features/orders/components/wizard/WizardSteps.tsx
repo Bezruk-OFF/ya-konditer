@@ -131,6 +131,16 @@ export function WizardItemsStep({
               keyboardType="decimal-pad"
               error={error(`items.${index}.unitPrice`)}
             />
+            <DraftField
+              name={`items.${index}.unitCost`}
+              label="Себестоимость за единицу, ₽ (необязательно)"
+              keyboardType="decimal-pad"
+              placeholder="0"
+              error={error(`items.${index}.unitCost`)}
+            />
+            <WizardHint>
+              Себестоимость нужна только для расчёта маржи и не входит в сумму заказа.
+            </WizardHint>
             <AmountRow label="Сумма позиции" value={amounts.lineTotals[index] ?? null} />
             <Button
               title={`Удалить позицию ${index + 1}`}

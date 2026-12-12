@@ -20,6 +20,7 @@ import {
   selectDraftAddress,
   type OrderDraft,
 } from '../orderWizard';
+import { orderMarginOf } from '../orderCard';
 
 /** Адрес книги для проверок снимка. */
 function address(overrides: Partial<ClientAddressView> = {}): ClientAddressView {
@@ -97,7 +98,14 @@ describe('черновик мастера заказа', () => {
       evaluate(draft({ items: [{ ...catalogItem, name: 'Торт с вишней', unitPrice: '2200' }] }))
         .input?.items,
     ).toEqual([
-      { name: 'Торт с вишней', productId: PRODUCT.id, qty: 1, unit: 'pcs', unitPrice: 220_000 },
+      {
+        name: 'Торт с вишней',
+        productId: PRODUCT.id,
+        qty: 1,
+        unit: 'pcs',
+        unitPrice: 220_000,
+        unitCost: 0,
+      },
     ]);
     expect(newWizardItem()).toEqual({
       name: '',
@@ -105,7 +113,10 @@ describe('черновик мастера заказа', () => {
       qty: '1',
       unit: 'pcs',
       unitPrice: '',
+      unitCost: '',
     });
+    // Дефолт каталожной позиции тоже без себестоимости: её даст этап 4.
+    expect(newWizardItem(PRODUCT).unitCost).toBe('');
   });
 
   it('отклоняет пустые названия, невалидные количества, отрицательные и слишком большие суммы', () => {
@@ -124,6 +135,44 @@ describe('черновик мастера заказа', () => {
     expect(
       fields(draft({ items: [{ ...newWizardItem(PRODUCT), qty: '9999999999999999' }] })),
     ).toContain('items.0.unitPrice');
+  });
+
+  it('разбирает ручную себестоимость и не включает её в суммы заказа', () => {
+    const value = draft({
+      items: [
+        { ...newWizardItem(), name: 'Торт', qty: '2', unitPrice: '1000', unitCost: '300,50' },
+      ],
+    });
+    const result = evaluate(value);
+
+    expect(result.input?.items).toEqual([
+      {
+        productId: null,
+        name: 'Торт',
+        qty: 2,
+        unit: 'pcs',
+        unitPrice: 100_000,
+        unitCost: 30_050,
+      },
+    ]);
+    // Себестоимость — только снимок и маржа: ни сумму позиций, ни итог не меняет.
+    expect(result.itemsAmount).toBe(200_000);
+    expect(result.totalAmount).toBe(200_000);
+  });
+
+  it('пустое поле себестоимости даёт 0, а минус и переполнение отклоняются', () => {
+    const empty = evaluate(
+      draft({ items: [{ ...newWizardItem(), name: 'Торт', unitPrice: '1000' }] }),
+    );
+    expect(empty.input?.items[0]?.unitCost).toBe(0);
+
+    for (const unitCost of ['-1', '-0,001', '9'.repeat(308), '99999999999999999']) {
+      expect(
+        fields(
+          draft({ items: [{ ...newWizardItem(), name: 'Торт', unitPrice: '1000', unitCost }] }),
+        ),
+      ).toEqual(['items.0.unitCost']);
+    }
   });
 
   it('пересчитывает позиции, скидку и доставку тем же расчётом, что репозиторий', () => {
@@ -400,6 +449,34 @@ describe('вход мастера на границе SQLite', () => {
       await expect(ctx.orders.create(evaluation.input)).rejects.toMatchObject({
         code: 'not_found',
       });
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('сквозной сценарий: оценка → создание заказа → маржа совпадает с ручной себестоимостью', async () => {
+    const ctx = createTestContext();
+    try {
+      const client = await ctx.clients.create({ name: 'Мария' });
+      const value = draft({
+        client,
+        items: [
+          { ...newWizardItem(), name: 'Наполеон', qty: '1', unitPrice: '2500', unitCost: '900' },
+          { ...newWizardItem(), name: 'Эклеры', qty: '6', unitPrice: '150', unitCost: '50' },
+        ],
+      });
+      const evaluation = evaluate(value);
+      if (!evaluation.input) throw new Error('Валидный черновик себестоимости не собрался');
+
+      const order = await ctx.orders.create(evaluation.input);
+      // Снимок = 1 × 90 000 + 6 × 5 000 = 120 000.
+      expect(order.costSnapshot).toBe(120_000);
+
+      const margin = orderMarginOf(order);
+      expect(margin.usesSnapshot).toBe(true);
+      expect(margin.cost).toBe(120_000);
+      expect(margin.revenue).toBe(order.itemsAmount);
+      expect(margin.margin).toBe(order.itemsAmount - 120_000);
     } finally {
       ctx.close();
     }
