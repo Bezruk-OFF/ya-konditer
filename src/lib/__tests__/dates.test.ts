@@ -1,11 +1,13 @@
 import {
   addDaysToDateOnly,
+  addMonthsToDateOnly,
   addYearsToDateOnly,
   daysBetween,
   daysUntil,
   describeDueDate,
   endOfMonthDateOnly,
   formatDateDots,
+  formatDateRange,
   formatDateWithWeekday,
   formatLongDate,
   formatMonthTitle,
@@ -55,6 +57,20 @@ describe('даты: форматы и сдвиг по годам', () => {
     expect(addYearsToDateOnly('2026-12-05', -1)).toBe('2025-12-05');
     expect(addYearsToDateOnly('2024-02-29', 1)).toBe('2025-02-28');
     expect(addYearsToDateOnly('абв', 1)).toBe('абв');
+  });
+
+  it('сдвигает месяц вперёд и назад на календарной шкале', () => {
+    expect(addMonthsToDateOnly('2026-12-05', 1)).toBe('2027-01-05');
+    expect(addMonthsToDateOnly('2026-12-05', 12)).toBe('2027-12-05');
+    expect(addMonthsToDateOnly('2026-12-05', -12)).toBe('2025-12-05');
+    expect(addMonthsToDateOnly('2026-12-05', -1)).toBe('2026-11-05');
+  });
+
+  it('приводит несуществующий день к последнему дню целевого месяца', () => {
+    // 31 марта назад на месяц — 28 февраля в невисокосный год.
+    expect(addMonthsToDateOnly('2026-03-31', -1)).toBe('2026-02-28');
+    expect(addMonthsToDateOnly('2024-03-31', -1)).toBe('2024-02-29');
+    expect(addMonthsToDateOnly('абв', 1)).toBe('абв');
   });
 });
 
@@ -200,5 +216,22 @@ describe('даты: человеческое описание срока', () =>
   it('для дальних дат показывает дату вместо счётчика дней', () => {
     expect(describeDueDate('2026-12-20', from)).toBe('20 декабря 2026');
     expect(describeDueDate('2027-01-15', from)).toBe('15 января 2027');
+  });
+});
+
+describe('даты: диапазон для заголовка недели', () => {
+  it('указывает год один раз, если обе границы в одном году', () => {
+    // Неделя с понедельника часто пересекает границу месяца — месяц у обеих границ.
+    expect(formatDateRange('2026-11-30', '2026-12-06')).toBe('30 ноября — 6 декабря 2026');
+    expect(formatDateRange('2026-12-07', '2026-12-13')).toBe('7 декабря — 13 декабря 2026');
+  });
+
+  it('указывает год у каждой границы при переходе через новый год', () => {
+    expect(formatDateRange('2026-12-28', '2027-01-03')).toBe('28 декабря 2026 — 3 января 2027');
+  });
+
+  it('для некорректной даты возвращает пустую строку', () => {
+    expect(formatDateRange('абв', '2026-12-06')).toBe('');
+    expect(formatDateRange('2026-12-30', '2026-02-31')).toBe('');
   });
 });

@@ -15,6 +15,7 @@
 
 import {
   addDays,
+  addMonths,
   addYears,
   compareAsc,
   differenceInCalendarDays,
@@ -90,6 +91,24 @@ export function addYearsToDateOnly(value: DateOnly, years: number): DateOnly {
   const parsed = parseDateOnly(value);
   if (parsed === null) return value;
   return toDateOnly(addYears(parsed, years));
+}
+
+/**
+ * Сдвигает календарную дату на нужное число месяцев.
+ *
+ * Нужен для границы «12 календарных месяцев» в статусе клиента: граница всегда
+ * отсчитывается от одного календарного дня назад по месяцам, а не по фиксированным
+ * 365 дням. Иначе клиент, оставшийся без заказов ровно на год, «просрочивался»
+ * бы на день раньше из-за невисокосного года.
+ *
+ * Если день не существует в целевом месяце (31 марта минус один месяц),
+ * date-fns приводит дату к последнему дню месяца — 29 февраля в високосный
+ * год и 28 февраля в невисокосный.
+ */
+export function addMonthsToDateOnly(value: DateOnly, months: number): DateOnly {
+  const parsed = parseDateOnly(value);
+  if (parsed === null) return value;
+  return toDateOnly(addMonths(parsed, months));
 }
 
 /**
@@ -224,4 +243,28 @@ export function describeDueDate(dueDate: DateOnly, from: DateOnly = today()): st
   if (delta > 2 && delta <= 7) return `Через ${delta} дн.`;
 
   return formatLongDate(dueDate);
+}
+
+/**
+ * Диапазон дат для заголовка недели: «30 ноября — 6 декабря 2026».
+ *
+ * Год указывается один раз, если обе границы лежат в одном году, и у каждой
+ * границы, если диапазон пересекает новый год: «28 декабря 2026 — 3 января 2027».
+ * Календарь кондитера начинается с понедельника, поэтому неделя сплошь и рядом
+ * пересекает границу месяца — месяц у обеих границ не сокращается: важнее
+ * однозначность, чем краткость.
+ *
+ * Для некорректной даты возвращается пустая строка: вызывающий компонент сам
+ * решает, что показать вместо заголовка.
+ */
+export function formatDateRange(from: DateOnly, to: DateOnly): string {
+  const start = parseDateOnly(from);
+  const end = parseDateOnly(to);
+  if (start === null || end === null) return '';
+
+  const endLabel = format(end, 'd MMMM yyyy', { locale: ru });
+  if (start.getFullYear() === end.getFullYear()) {
+    return `${format(start, 'd MMMM', { locale: ru })} — ${endLabel}`;
+  }
+  return `${format(start, 'd MMMM yyyy', { locale: ru })} — ${endLabel}`;
 }
