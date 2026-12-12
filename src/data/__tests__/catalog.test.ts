@@ -172,3 +172,249 @@ describe('изделия: поиск и создание', () => {
     ctx.close();
   });
 });
+
+describe('каталог: полный CRUD', () => {
+  it('создаёт изделие с категорией, фото и описанием', async () => {
+    const ctx = createTestContext();
+
+    const option = await ctx.products.create({
+      name: 'Наполеон',
+      basePrice: 250_000,
+      category: 'Торты',
+      photoUri: 'file:///photos/napoleon.jpg',
+      description: 'Классический слоёный',
+    });
+
+    const view = await ctx.products.getById(option.id);
+    expect(view).toMatchObject({
+      name: 'Наполеон',
+      basePrice: 250_000,
+      category: 'Торты',
+      photoUri: 'file:///photos/napoleon.jpg',
+      description: 'Классический слоёный',
+      archived: false,
+    });
+
+    ctx.close();
+  });
+
+  it('нормализует пустые категорию, фото и описание в NULL', async () => {
+    const ctx = createTestContext();
+
+    const option = await ctx.products.create({
+      name: 'Без деталей',
+      category: '   ',
+      photoUri: '',
+      description: '  ',
+    });
+
+    const view = await ctx.products.getById(option.id);
+    expect(view?.category).toBeNull();
+    expect(view?.photoUri).toBeNull();
+    expect(view?.description).toBeNull();
+
+    ctx.close();
+  });
+
+  it('обновляет поля и не трогает отсутствующие ключи', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({
+      name: 'Медовик',
+      basePrice: 220_000,
+      category: 'Торты',
+      photoUri: 'file:///photos/old.jpg',
+    });
+
+    const updated = await ctx.products.update(option.id, {
+      name: 'Медовик классический',
+      basePrice: 240_000,
+      photoUri: 'file:///photos/new.jpg',
+    });
+
+    expect(updated.name).toBe('Медовик классический');
+    expect(updated.basePrice).toBe(240_000);
+    expect(updated.photoUri).toBe('file:///photos/new.jpg');
+    // Категория не передавалась — осталась прежней.
+    expect(updated.category).toBe('Торты');
+
+    ctx.close();
+  });
+
+  it('очищает необязательное поле при явном null', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({ name: 'Пирожное', category: 'Пирожные' });
+
+    const updated = await ctx.products.update(option.id, { category: null });
+    expect(updated.category).toBeNull();
+
+    ctx.close();
+  });
+
+  it('отклоняет пустое название и отрицательную цену при обновлении', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({ name: 'Торт' });
+
+    await expect(ctx.products.update(option.id, { name: '  ' })).rejects.toMatchObject({
+      code: 'validation',
+    });
+    await expect(ctx.products.update(option.id, { basePrice: -1 })).rejects.toMatchObject({
+      code: 'validation',
+    });
+
+    ctx.close();
+  });
+
+  it('возвращает not_found для отсутствующего изделия', async () => {
+    const ctx = createTestContext();
+
+    expect(await ctx.products.getById('nope')).toBeNull();
+    await expect(ctx.products.update('nope', { name: 'X' })).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    await expect(ctx.products.archive('nope')).rejects.toMatchObject({ code: 'not_found' });
+
+    ctx.close();
+  });
+});
+
+describe('каталог: архивация и списки', () => {
+  it('архивирует изделие, а не удаляет его физически', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({ name: 'Старый торт', basePrice: 100_000 });
+
+    await ctx.products.archive(option.id);
+
+    // Строка осталась в таблице — история позиций заказов читается.
+    const row = ctx.raw.prepare('SELECT archived_at FROM products WHERE id = ?').get(option.id) as {
+      archived_at: string | null;
+    };
+    expect(row.archived_at).not.toBeNull();
+
+    const view = await ctx.products.getById(option.id);
+    expect(view?.archived).toBe(true);
+
+    ctx.close();
+  });
+
+  it('повторная архивация сообщает not_found', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({ name: 'Торт' });
+    await ctx.products.archive(option.id);
+
+    await expect(ctx.products.archive(option.id)).rejects.toMatchObject({ code: 'not_found' });
+
+    ctx.close();
+  });
+
+  it('возвращает изделие из архива', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({ name: 'Торт' });
+    await ctx.products.archive(option.id);
+
+    const restored = await ctx.products.restore(option.id);
+    expect(restored.archived).toBe(false);
+
+    // Восстановленное изделие снова доступно быстрому выбору.
+    const found = await ctx.products.search('торт', 10);
+    expect(found.map((product) => product.id)).toEqual([option.id]);
+
+    ctx.close();
+  });
+
+  it('разделяет активные, архивные и все изделия', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Актив', category: 'Торты' });
+    insertProduct(ctx, {
+      id: 'p2',
+      name: 'Архив',
+      category: 'Торты',
+      archivedAt: '2026-12-01T00:00:00.000Z',
+    });
+
+    const active = await ctx.products.list();
+    expect(active.map((row) => row.id)).toEqual(['p1']);
+
+    const archived = await ctx.products.list({ status: 'archived' });
+    expect(archived.map((row) => row.id)).toEqual(['p2']);
+
+    const all = await ctx.products.list({ status: 'all' });
+    expect(all.map((row) => row.id)).toEqual(['p1', 'p2']);
+
+    ctx.close();
+  });
+
+  it('фильтрует по категории и ищет по названию, категории и описанию', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Наполеон', category: 'Торты' });
+    insertProduct(ctx, {
+      id: 'p2',
+      name: 'Эклер',
+      category: 'Пирожные',
+      description: 'Заварной крем',
+    });
+    insertProduct(ctx, { id: 'p3', name: 'Медовик', category: 'Торты' });
+
+    const cakes = await ctx.products.list({ category: 'Торты' });
+    // Порядок по названию: «Медовик» (p3) раньше «Наполеон» (p1).
+    expect(cakes.map((row) => row.id)).toEqual(['p3', 'p1']);
+
+    const byDescription = await ctx.products.list({ query: 'заварной' });
+    expect(byDescription.map((row) => row.id)).toEqual(['p2']);
+
+    const byCategoryQuery = await ctx.products.list({ query: 'пирожные' });
+    expect(byCategoryQuery.map((row) => row.id)).toEqual(['p2']);
+
+    ctx.close();
+  });
+
+  it('сортирует по названию и цене с устойчивым вторым ключом', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Медовик', basePrice: 220_000 });
+    insertProduct(ctx, { id: 'p2', name: 'Наполеон', basePrice: 250_000 });
+    insertProduct(ctx, { id: 'p3', name: 'Бенто', basePrice: 250_000 });
+
+    const byName = await ctx.products.list({ sort: 'name_asc' });
+    expect(byName.map((row) => row.name)).toEqual(['Бенто', 'Медовик', 'Наполеон']);
+
+    const byNameDesc = await ctx.products.list({ sort: 'name_desc' });
+    expect(byNameDesc.map((row) => row.name)).toEqual(['Наполеон', 'Медовик', 'Бенто']);
+
+    const byPriceDesc = await ctx.products.list({ sort: 'price_desc' });
+    // Наполеон и Бенто равны по цене — порядок задаёт ID.
+    expect(byPriceDesc.map((row) => row.id)).toEqual(['p2', 'p3', 'p1']);
+
+    ctx.close();
+  });
+
+  it('возвращает свободные категории активных изделий', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+    insertProduct(ctx, { id: 'p2', name: 'B', category: 'Пирожные' });
+    insertProduct(ctx, { id: 'p3', name: 'C', category: 'Торты' });
+    insertProduct(ctx, {
+      id: 'p4',
+      name: 'D',
+      category: 'Архивная',
+      archivedAt: '2026-12-01T00:00:00.000Z',
+    });
+
+    const active = await ctx.products.listCategories();
+    expect(active).toEqual(['Пирожные', 'Торты']);
+
+    const withArchived = await ctx.products.listCategories({ includeArchived: true });
+    expect(withArchived).toEqual(['Архивная', 'Пирожные', 'Торты']);
+
+    ctx.close();
+  });
+
+  it('не предлагает архивное изделие быстрому выбору', async () => {
+    const ctx = createTestContext();
+    const option = await ctx.products.create({ name: 'Торт', basePrice: 100_000 });
+
+    await ctx.products.archive(option.id);
+
+    expect(await ctx.products.search('', 10)).toHaveLength(0);
+
+    ctx.close();
+  });
+});

@@ -96,6 +96,7 @@ export const SETTINGS_KEYS = [
   'packaging_cost_default',
   'daily_order_limit',
   'daily_order_limit_enabled',
+  'calendar_significant_dates_enabled',
   'revenue_basis',
   'prepayment_threshold',
 ] as const;
@@ -178,6 +179,159 @@ export const clientAddresses = sqliteTable(
 );
 
 /**
+ * Телефоны клиента (§3 «Телефоны», §8 `plans/STAGE-3-CLIENTS.md`).
+ *
+ * Отдельная таблица, а не колонки `clients.phone`: у клиента их ноль,
+ * один или несколько, каждый редактируется и удаляется отдельно. Колонка
+ * `clients.phone` НЕ удаляется — она остаётся архивом для отката и сверки,
+ * а репозитории читают только эту таблицу.
+ *
+ * Хранится исходная строка без нормализации: нормализуют поиск и показ,
+ * а не хранение (правило решения №9). `position` задаёт стабильный порядок,
+ * `isPreferred` отмечает номер для быстрых действий.
+ */
+export const clientPhones = sqliteTable(
+  'client_phones',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Телефон как его ввёл пользователь; форматируется только для показа. */
+    phone: text('phone').notNull(),
+    /** Один номер можно пометить предпочтительным для быстрых действий. */
+    isPreferred: integer('is_preferred', { mode: 'boolean' }).notNull().default(false),
+    /** Порядок в карточке: пользователь переставил — сохранилось. */
+    position: integer('position').notNull().default(0),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+  },
+  (table) => [index('idx_client_phones_client_id').on(table.clientId)],
+);
+
+/**
+ * Социальные сети и контакты клиента (§3 «Социальные сети»).
+ *
+ * Каждая запись содержит свободное название площадки и необязательную
+ * ссылку. `url` допускает `NULL`: иное значение `clients.messenger` (не
+ * `http`/`https`) переносится как текстовый контакт без попытки открыть его
+ * как ссылку. Открываем только валидные `https`/`http`.
+ */
+export const clientSocials = sqliteTable(
+  'client_socials',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Свободное название площадки или текст контакта. */
+    platform: text('platform').notNull(),
+    /** Ссылка `http`/`https` или `NULL` для текстового контакта. */
+    url: text('url'),
+    /** Порядок в карточке. */
+    position: integer('position').notNull().default(0),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+  },
+  (table) => [index('idx_client_socials_client_id').on(table.clientId)],
+);
+
+/**
+ * Значимые даты клиента и напоминания (§5 `plans/STAGE-3-CLIENTS.md`).
+ *
+ * Название — свободный текст (решение №8): встроенного перечня типов нет,
+ * подсказки при вводе живут в реестре `date_title_presets`. Дата хранится
+ * календарно (`YYYY-MM-DD`) — смена часового пояса и перезапуск приложения
+ * не сдвигают день события.
+ *
+ * Идентификаторы запланированных уведомлений лежат JSON-массивом прямо
+ * в строке, по образцу `orders.notification_ids` (решение №10); при
+ * изменении даты или настроек они пересоздаются.
+ */
+export const clientSignificantDates = sqliteTable(
+  'client_significant_dates',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Название даты свободным текстом. */
+    title: text('title').notNull(),
+    /** Календарная дата события, `YYYY-MM-DD`. */
+    date: text('date').notNull(),
+    /** Ежегодное событие: повторяются день и месяц. */
+    isAnnual: integer('is_annual', { mode: 'boolean' }).notNull().default(false),
+    /** Нужно ли напоминание. Отказ ОС не мешает сохранить дату. */
+    reminderEnabled: integer('reminder_enabled', { mode: 'boolean' }).notNull().default(false),
+    /** За сколько дней до события показать напоминание. */
+    reminderDaysBefore: integer('reminder_days_before').notNull().default(0),
+    /** UUID уведомлений ОС. Образец — `orders.notification_ids`. */
+    notificationIds: text('notification_ids', { mode: 'json' })
+      .$type<string[]>()
+      .notNull()
+      .$defaultFn(() => []),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+  },
+  (table) => [index('idx_client_significant_dates_client_id').on(table.clientId)],
+);
+
+/**
+ * Реестр сохранённых поводов заказа (решение №7). Служит только источником
+ * подсказок при вводе: заказ хранит свой снимок `orders.reason`, поэтому
+ * очистка повода у заказа не удаляет вариант. Закрытого справочника нет.
+ *
+ * `normalized` — свёрнутое для дедупликации значение: одинаковый повод
+ * с разным регистром и пробелами не плодит строки. `usageCount` и
+ * `lastUsedAt` задают порядок подсказок «по частоте и свежести».
+ * Мягкое удаление — общее правило справочников (правило 6).
+ */
+export const orderReasonPresets = sqliteTable(
+  'order_reason_presets',
+  {
+    id: text('id').primaryKey(),
+    /** Текст повода, как его вводил пользователь. */
+    text: text('text').notNull(),
+    /** Значение для дедупликации (регистр, пробелы). */
+    normalized: text('normalized').notNull(),
+    /** Сколько раз выбирали вариант: определяет порядок подсказок. */
+    usageCount: integer('usage_count').notNull().default(0),
+    /** Момент последнего выбора, ISO-8601 UTC. */
+    lastUsedAt: text('last_used_at'),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+    archivedAt: text('archived_at'),
+  },
+  (table) => [index('idx_order_reason_presets_normalized').on(table.normalized)],
+);
+
+/**
+ * Реестр подсказок названий значимых дат (решение №8).
+ *
+ * Структура повторяет `order_reason_presets`: название хранится в записи
+ * даты свободным текстом, а эта таблица лишь подсказывает варианты при
+ * вводе. Встроенного перечня типов дат нет.
+ */
+export const dateTitlePresets = sqliteTable(
+  'date_title_presets',
+  {
+    id: text('id').primaryKey(),
+    /** Название даты, как его вводил пользователь. */
+    text: text('text').notNull(),
+    /** Значение для дедупликации. */
+    normalized: text('normalized').notNull(),
+    /** Сколько раз выбирали вариант: определяет порядок подсказок. */
+    usageCount: integer('usage_count').notNull().default(0),
+    /** Момент последнего выбора, ISO-8601 UTC. */
+    lastUsedAt: text('last_used_at'),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+    archivedAt: text('archived_at'),
+  },
+  (table) => [index('idx_date_title_presets_normalized').on(table.normalized)],
+);
+
+/**
  * Каталог изделий. Без рецептов: в v1 достаточно названия, фото и базовой
  * цены — она подсказывается при добавлении позиции в заказ.
  */
@@ -247,6 +401,14 @@ export const orders = sqliteTable(
      * поэтому смена признака физлицо/юрлицо не искажает уже рассчитанный налог.
      */
     customerType: text('customer_type', { enum: CUSTOMER_TYPES }).notNull().default('individual'),
+    /**
+     * Необязательный снимок повода заказа (решение №7, §13 `plans/PLAN.md`).
+     * Свободный текст на момент оформления: правка подсказок в реестре
+     * `order_reason_presets` не переписывает прошлые заказы, как и снимки
+     * названий и цен позиций. Пустое после обрезки пробелов значение
+     * репозиторий нормализует в `NULL`.
+     */
+    reason: text('reason'),
     note: text('note'),
     /** [premium] UUID. Нужны, чтобы отменять уведомления при смене срока. */
     notificationIds: text('notification_ids', { mode: 'json' })
@@ -411,7 +573,31 @@ export const confectionerProfile = sqliteTable('confectioner_profile', {
 
 export const clientsRelations = relations(clients, ({ many }) => ({
   addresses: many(clientAddresses),
+  phones: many(clientPhones),
+  socials: many(clientSocials),
+  significantDates: many(clientSignificantDates),
   orders: many(orders),
+}));
+
+export const clientPhonesRelations = relations(clientPhones, ({ one }) => ({
+  client: one(clients, {
+    fields: [clientPhones.clientId],
+    references: [clients.id],
+  }),
+}));
+
+export const clientSocialsRelations = relations(clientSocials, ({ one }) => ({
+  client: one(clients, {
+    fields: [clientSocials.clientId],
+    references: [clients.id],
+  }),
+}));
+
+export const clientSignificantDatesRelations = relations(clientSignificantDates, ({ one }) => ({
+  client: one(clients, {
+    fields: [clientSignificantDates.clientId],
+    references: [clients.id],
+  }),
 }));
 
 export const clientAddressesRelations = relations(clientAddresses, ({ one, many }) => ({
@@ -476,12 +662,17 @@ export const expensesRelations = relations(expenses, ({ one }) => ({
 export const ALL_TABLES = {
   clients,
   clientAddresses,
+  clientPhones,
+  clientSocials,
+  clientSignificantDates,
   products,
   orders,
   orderItems,
   payments,
   expenses,
   settings,
+  orderReasonPresets,
+  dateTitlePresets,
   confectionerProfile,
 } as const;
 
@@ -497,6 +688,21 @@ export type NewClient = typeof clients.$inferInsert;
 
 export type ClientAddress = typeof clientAddresses.$inferSelect;
 export type NewClientAddress = typeof clientAddresses.$inferInsert;
+
+export type ClientPhone = typeof clientPhones.$inferSelect;
+export type NewClientPhone = typeof clientPhones.$inferInsert;
+
+export type ClientSocial = typeof clientSocials.$inferSelect;
+export type NewClientSocial = typeof clientSocials.$inferInsert;
+
+export type ClientSignificantDate = typeof clientSignificantDates.$inferSelect;
+export type NewClientSignificantDate = typeof clientSignificantDates.$inferInsert;
+
+export type OrderReasonPreset = typeof orderReasonPresets.$inferSelect;
+export type NewOrderReasonPreset = typeof orderReasonPresets.$inferInsert;
+
+export type DateTitlePreset = typeof dateTitlePresets.$inferSelect;
+export type NewDateTitlePreset = typeof dateTitlePresets.$inferInsert;
 
 export type Product = typeof products.$inferSelect;
 export type NewProduct = typeof products.$inferInsert;

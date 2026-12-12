@@ -20,8 +20,15 @@
 import { z } from 'zod';
 
 import { isDateOnly } from '@/lib/dates';
-import { FULFILLMENTS, PAYMENT_METHODS, UNITS } from '../schema';
-import type { Fulfillment, OrderStatus, PaymentMethod, Unit } from '../schema';
+import { ADDRESS_LABELS, CUSTOMER_TYPES, FULFILLMENTS, PAYMENT_METHODS, UNITS } from '../schema';
+import type {
+  AddressLabel,
+  CustomerType,
+  Fulfillment,
+  OrderStatus,
+  PaymentMethod,
+  Unit,
+} from '../schema';
 import { ORDER_STATUSES } from '@/domain/orderStatus';
 
 /** Сумма в копейках: целое безопасное число. */
@@ -52,6 +59,18 @@ const isoDateTime = z.string().refine((value) => !Number.isNaN(Date.parse(value)
   message: 'Момент времени должен быть в формате ISO-8601',
 });
 
+/**
+ * Необязательное текстовое поле: обрезает пробелы и трактует пустую строку
+ * как отсутствие значения (`null`). Так в базе не появляются пустые строки
+ * вместо `NULL`, а «очистить поле» и «не задавать поле» различимы:
+ * `null`/`''` — очистить, отсутствие ключа — не трогать (в схемах обновления).
+ */
+const nullableText = z.union([z.string(), z.null()]).transform((value) => {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+});
+
 /** Статус заказа: известное значение из домена. */
 export const orderStatusSchema = z.enum(
   ORDER_STATUSES as unknown as [OrderStatus, ...OrderStatus[]],
@@ -68,7 +87,14 @@ export const paymentMethodSchema = z.enum(
 /** Единица измерения. */
 export const unitSchema = z.enum(UNITS as unknown as [Unit, ...Unit[]]);
 
-/** Позиция заказа на входе создания. */
+/**
+ * Позиция заказа на входе создания.
+ *
+ * `unitCost` — ручная себестоимость за единицу (этап 3, §7 `STAGE-3-CLIENTS.md`):
+ * неотрицательные целые копейки, отсутствие — 0. Репозиторий сохраняет её
+ * в `order_items.unit_cost` и складывает в `orders.cost_snapshot` тем же
+ * целочисленным способом, что и [`itemsCostKopecks()`](../../domain/margin.ts:94).
+ */
 export const createOrderItemSchema = z.object({
   productId: z.string().min(1).nullish(),
   name: z.string().trim().min(1, { message: 'Название позиции обязательно' }),
@@ -77,6 +103,7 @@ export const createOrderItemSchema = z.object({
   }),
   unit: unitSchema,
   unitPrice: nonNegativeKopecks,
+  unitCost: nonNegativeKopecks.nullish(),
 });
 
 /** Платёж на входе создания или доплаты. */
@@ -89,6 +116,11 @@ export const addPaymentSchema = z.object({
 
 /** Данные доставки. Для самовывоза передаются `undefined` либо очищаются репозиторием. */
 export const deliverySchema = z.object({
+  /**
+   * Ссылка на сохранённый адрес клиента. Необязательна: адрес можно ввести
+   * вручную, и тогда снимком остаётся только текст (решение №9).
+   */
+  addressId: z.string().min(1).nullish(),
   addressText: z.string().trim().min(1, { message: 'Адрес доставки обязателен' }),
   windowFrom: timeOfDay.nullish(),
   windowTo: timeOfDay.nullish(),
@@ -105,6 +137,11 @@ export const createOrderSchema = z
     fulfillment: fulfillmentSchema,
     delivery: deliverySchema.nullish(),
     discount: nonNegativeKopecks.nullish(),
+    /**
+     * Необязательный повод (решение №7): свободный текст. Пустое после
+     * обрезки значение сводится к `null` и как повод не сохраняется.
+     */
+    reason: nullableText.nullish(),
     note: z.string().nullish(),
     prepayment: addPaymentSchema.nullish(),
   })
@@ -160,16 +197,175 @@ export const changeStatusSchema = z.object({
   acknowledgedBalance: z.object({ paid: nonNegativeKopecks, due: nonNegativeKopecks }).nullish(),
 });
 
-/** Вход быстрого создания клиента. */
+/** Тип клиента: физлицо / юрлицо. */
+export const customerTypeSchema = z.enum(
+  CUSTOMER_TYPES as unknown as [CustomerType, ...CustomerType[]],
+);
+
+/** Метка сохранённого адреса. */
+export const addressLabelSchema = z.enum(
+  ADDRESS_LABELS as unknown as [AddressLabel, ...AddressLabel[]],
+);
+
+/** Вход создания клиента. */
 export const createClientSchema = z.object({
   name: z.string().trim().min(1, { message: 'Имя клиента обязательно' }),
   phone: z.string().trim().min(1).nullish(),
+  customerType: customerTypeSchema.optional().default('individual'),
+  note: nullableText.optional().default(null),
+  tags: z.array(z.string().trim().min(1)).optional().default([]),
 });
 
-/** Вход быстрого создания изделия. */
+/** Вход обновления клиента: отсутствующий ключ означает «не менять». */
+export const updateClientSchema = z.object({
+  name: z.string().trim().min(1, { message: 'Имя клиента обязательно' }).optional(),
+  customerType: customerTypeSchema.optional(),
+  note: nullableText.optional(),
+  tags: z.array(z.string().trim().min(1)).optional(),
+});
+
+/** Телефон клиента на входе создания. */
+export const clientPhoneSchema = z.object({
+  phone: z.string().trim().min(1, { message: 'Телефон обязателен' }),
+  isPreferred: z.boolean().optional().default(false),
+  position: z.number().int().min(0).optional(),
+});
+
+/** Телефон на входе обновления. */
+export const updateClientPhoneSchema = z.object({
+  phone: z.string().trim().min(1, { message: 'Телефон обязателен' }).optional(),
+  isPreferred: z.boolean().optional(),
+  position: z.number().int().min(0).optional(),
+});
+
+/**
+ * Социальная сеть или текстовый контакт клиента.
+ *
+ * Ссылка необязательна (текстовый контакт), но если задана — обязана быть
+ * `http`/`https`: открываем только валидные ссылки (§3). Свободная запись
+ * должна нести хотя бы название площадки или ссылку.
+ */
+export const clientSocialSchema = z
+  .object({
+    platform: z.string().trim().optional().default(''),
+    url: z.string().trim().nullish(),
+  })
+  .superRefine((value, ctx) => {
+    const url = value.url ?? '';
+    const platform = value.platform ?? '';
+    if (url !== '' && !/^https?:\/\//i.test(url)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['url'],
+        message: 'Ссылка должна начинаться с http:// или https://',
+      });
+    }
+    if (url === '' && platform === '') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['platform'],
+        message: 'Нужно название площадки или ссылка',
+      });
+    }
+  });
+
+/** Социальная сеть на входе обновления. */
+export const updateClientSocialSchema = z
+  .object({
+    platform: z.string().trim().optional(),
+    url: z.string().trim().nullish(),
+  })
+  .superRefine((value, ctx) => {
+    const url = value.url ?? null;
+    if (url !== null && url !== '' && !/^https?:\/\//i.test(url)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['url'],
+        message: 'Ссылка должна начинаться с http:// или https://',
+      });
+    }
+  });
+
+/** Значимая дата клиента на входе создания. */
+export const clientSignificantDateSchema = z.object({
+  title: z.string().trim().min(1, { message: 'Название даты обязательно' }),
+  date: dateOnly,
+  isAnnual: z.boolean().optional().default(false),
+  reminderEnabled: z.boolean().optional().default(false),
+  reminderDaysBefore: z
+    .number()
+    .int()
+    .min(0, { message: 'Дней до напоминания не может быть отрицательным' })
+    .optional()
+    .default(0),
+  notificationIds: z.array(z.string().min(1)).optional().default([]),
+});
+
+/** Значимая дата на входе обновления. */
+export const updateClientSignificantDateSchema = z.object({
+  title: z.string().trim().min(1, { message: 'Название даты обязательно' }).optional(),
+  date: dateOnly.optional(),
+  isAnnual: z.boolean().optional(),
+  reminderEnabled: z.boolean().optional(),
+  reminderDaysBefore: z
+    .number()
+    .int()
+    .min(0, { message: 'Дней до напоминания не может быть отрицательным' })
+    .optional(),
+  notificationIds: z.array(z.string().min(1)).optional(),
+});
+
+/** Адрес клиента на входе создания. */
+export const clientAddressSchema = z.object({
+  label: addressLabelSchema.optional().default('home'),
+  address: z.string().trim().min(1, { message: 'Адрес обязателен' }),
+  isDefault: z.boolean().optional().default(false),
+  entrance: nullableText.optional().default(null),
+  floor: nullableText.optional().default(null),
+  intercom: nullableText.optional().default(null),
+  comment: nullableText.optional().default(null),
+});
+
+/** Адрес на входе обновления. */
+export const updateClientAddressSchema = z.object({
+  label: addressLabelSchema.optional(),
+  address: z.string().trim().min(1, { message: 'Адрес обязателен' }).optional(),
+  isDefault: z.boolean().optional(),
+  entrance: nullableText.optional(),
+  floor: nullableText.optional(),
+  intercom: nullableText.optional(),
+  comment: nullableText.optional(),
+});
+
+/**
+ * Текст сохранённого варианта подсказки (повод заказа, название даты).
+ * Пустая после обрезки строка вариантом не становится.
+ */
+export const presetTextSchema = z.string().trim().min(1, { message: 'Текст не может быть пустым' });
+
+/**
+ * Вход создания изделия каталога (этап 3, §7 `STAGE-3-CLIENTS.md`).
+ *
+ * Обязательно только название: категория, фото и описание необязательны, цена
+ * по умолчанию 0 копеек. Быстрый выбор мастера заказа использует те же поля,
+ * поэтому отказ от них не ломает совместимость. Пустые текстовые значения
+ * нормализуются в `null` (`nullableText`), чтобы в базе не было пустых строк.
+ */
 export const createProductSchema = z.object({
   name: z.string().trim().min(1, { message: 'Название изделия обязательно' }),
   basePrice: nonNegativeKopecks.nullish(),
+  category: nullableText.optional().default(null),
+  photoUri: nullableText.optional().default(null),
+  description: nullableText.optional().default(null),
+});
+
+/** Вход обновления изделия: отсутствующий ключ означает «не менять». */
+export const updateProductSchema = z.object({
+  name: z.string().trim().min(1, { message: 'Название изделия обязательно' }).optional(),
+  basePrice: nonNegativeKopecks.optional(),
+  category: nullableText.optional(),
+  photoUri: nullableText.optional(),
+  description: nullableText.optional(),
 });
 
 /**

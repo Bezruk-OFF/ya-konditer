@@ -28,10 +28,15 @@ import {
   TAX_MODES,
   UNITS,
   clientAddresses,
+  clientPhones,
+  clientSignificantDates,
+  clientSocials,
   clients,
   confectionerProfile,
+  dateTitlePresets,
   expenses,
   orderItems,
+  orderReasonPresets,
   orders,
   payments,
   products,
@@ -51,12 +56,17 @@ import {
 const TABLES: (readonly [string, SQLiteTable])[] = [
   ['clients', clients],
   ['client_addresses', clientAddresses],
+  ['client_phones', clientPhones],
+  ['client_socials', clientSocials],
+  ['client_significant_dates', clientSignificantDates],
   ['products', products],
   ['orders', orders],
   ['order_items', orderItems],
   ['payments', payments],
   ['expenses', expenses],
   ['settings', settings],
+  ['order_reason_presets', orderReasonPresets],
+  ['date_title_presets', dateTitlePresets],
   ['confectioner_profile', confectionerProfile],
 ];
 
@@ -118,7 +128,7 @@ function indexNames(target: SQLiteTable): string[] {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('состав схемы', () => {
-  it('описывает восемь таблиц этапа 1 и профиль кондитера', () => {
+  it('описывает таблицы этапов 1–3 и профиль кондитера', () => {
     const names = TABLES.map(([expected, target]) => {
       expect(sqlName(target)).toBe(expected);
       return expected;
@@ -127,12 +137,17 @@ describe('состав схемы', () => {
     expect(names).toEqual([
       'clients',
       'client_addresses',
+      'client_phones',
+      'client_socials',
+      'client_significant_dates',
       'products',
       'orders',
       'order_items',
       'payments',
       'expenses',
       'settings',
+      'order_reason_presets',
+      'date_title_presets',
       'confectioner_profile',
     ]);
   });
@@ -151,11 +166,16 @@ describe('состав схемы', () => {
     const uuidTables = [
       'clients',
       'client_addresses',
+      'client_phones',
+      'client_socials',
+      'client_significant_dates',
       'products',
       'orders',
       'order_items',
       'payments',
       'expenses',
+      'order_reason_presets',
+      'date_title_presets',
     ];
 
     for (const name of uuidTables) {
@@ -202,6 +222,27 @@ describe('колонки из раздела 6 плана', () => {
       'intercom',
       'comment',
     ],
+    client_phones: ['id', 'client_id', 'phone', 'is_preferred', 'position'],
+    client_socials: ['id', 'client_id', 'platform', 'url', 'position'],
+    client_significant_dates: [
+      'id',
+      'client_id',
+      'title',
+      'date',
+      'is_annual',
+      'reminder_enabled',
+      'reminder_days_before',
+      'notification_ids',
+    ],
+    order_reason_presets: [
+      'id',
+      'text',
+      'normalized',
+      'usage_count',
+      'last_used_at',
+      'archived_at',
+    ],
+    date_title_presets: ['id', 'text', 'normalized', 'usage_count', 'last_used_at', 'archived_at'],
     products: ['id', 'name', 'category', 'photo_uri', 'base_price', 'description', 'archived_at'],
     orders: [
       'id',
@@ -223,6 +264,7 @@ describe('колонки из раздела 6 плана', () => {
       'cost_snapshot',
       'customer_type',
       'note',
+      'reason',
       'notification_ids',
     ],
     order_items: ['id', 'order_id', 'product_id', 'name', 'qty', 'unit_price', 'unit_cost'],
@@ -295,6 +337,9 @@ describe('внешние ключи', () => {
    */
   const EXPECTED: (readonly [string, string, string, string])[] = [
     ['client_addresses', 'client_id', 'clients', 'cascade'],
+    ['client_phones', 'client_id', 'clients', 'cascade'],
+    ['client_socials', 'client_id', 'clients', 'cascade'],
+    ['client_significant_dates', 'client_id', 'clients', 'cascade'],
     ['orders', 'client_id', 'clients', 'restrict'],
     ['orders', 'delivery_address_id', 'client_addresses', 'set null'],
     ['order_items', 'order_id', 'orders', 'cascade'],
@@ -338,6 +383,9 @@ describe('индексы', () => {
   const EXPECTED_INDEXES: (readonly [string, string])[] = [
     ['clients', 'idx_clients_name'],
     ['client_addresses', 'idx_client_addresses_client_id'],
+    ['client_phones', 'idx_client_phones_client_id'],
+    ['client_socials', 'idx_client_socials_client_id'],
+    ['client_significant_dates', 'idx_client_significant_dates_client_id'],
     ['orders', 'idx_orders_client_id'],
     ['orders', 'idx_orders_due_date'],
     ['orders', 'idx_orders_status_due_date'],
@@ -346,6 +394,8 @@ describe('индексы', () => {
     ['payments', 'idx_payments_paid_at'],
     ['expenses', 'idx_expenses_date'],
     ['expenses', 'idx_expenses_order_id'],
+    ['order_reason_presets', 'idx_order_reason_presets_normalized'],
+    ['date_title_presets', 'idx_date_title_presets_normalized'],
   ];
 
   it.each(EXPECTED_INDEXES)('таблица %s имеет индекс %s', (tableName, indexName) => {
@@ -455,6 +505,84 @@ describe('настройки', () => {
 
     expect(value?.columnType).toBe('SQLiteText');
     expect(value?.notNull).toBe(true);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Расширение этапа 3 (решения №7–№11)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('поля этапа 3 (решения №7–№11)', () => {
+  it('повод заказа — необязательный текстовый снимок', () => {
+    // Решение №7: повод свободным текстом, снимок на момент оформления.
+    const reason = getTableConfig(orders).columns.find((column) => column.name === 'reason');
+
+    expect(reason?.columnType).toBe('SQLiteText');
+    expect(reason?.notNull).toBe(false);
+  });
+
+  it('телефон клиента хранится строкой с признаком и порядком', () => {
+    const config = getTableConfig(clientPhones);
+    const types = new Map(config.columns.map((column) => [column.name, column.columnType]));
+    const isPreferred = config.columns.find((column) => column.name === 'is_preferred');
+    const position = config.columns.find((column) => column.name === 'position');
+
+    expect(types.get('phone')).toBe('SQLiteText');
+    // `mode: 'boolean'` в Drizzle даёт `SQLiteBoolean` при типе колонки integer.
+    expect(isPreferred?.columnType).toBe('SQLiteBoolean');
+    expect(isPreferred?.default).toBe(false);
+    expect(position?.default).toBe(0);
+  });
+
+  it('у соцсети ссылка необязательна: текстовый контакт хранится без URL', () => {
+    const url = getTableConfig(clientSocials).columns.find((column) => column.name === 'url');
+
+    expect(url?.columnType).toBe('SQLiteText');
+    expect(url?.notNull).toBe(false);
+  });
+
+  it('значимая дата хранит календарную дату, ежегодность и идентификаторы уведомлений', () => {
+    const config = getTableConfig(clientSignificantDates);
+    const types = new Map(config.columns.map((column) => [column.name, column.columnType]));
+    const annual = config.columns.find((column) => column.name === 'is_annual');
+    const notificationIds = config.columns.find((column) => column.name === 'notification_ids');
+
+    expect(types.get('date')).toBe('SQLiteText');
+    expect(types.get('title')).toBe('SQLiteText');
+    expect(annual?.columnType).toBe('SQLiteBoolean');
+    expect(annual?.default).toBe(false);
+    // Поле уведомлений — JSON-массив, как `orders.notification_ids` (решение №10).
+    expect(types.get('notification_ids')).toBe('SQLiteTextJson');
+    expect(notificationIds?.notNull).toBe(true);
+    expect(typeof notificationIds?.defaultFn).toBe('function');
+  });
+
+  it('реестры поводов и названий дат совпадают по структуре и поддержке дедупликации', () => {
+    // Решения №7–№8: один механизм подсказок для двух сущностей.
+    const reasonNames = new Set(
+      getTableConfig(orderReasonPresets).columns.map((column) => column.name),
+    );
+    const titleNames = new Set(
+      getTableConfig(dateTitlePresets).columns.map((column) => column.name),
+    );
+
+    expect([...reasonNames]).toEqual([...titleNames]);
+    expect(reasonNames.has('normalized')).toBe(true);
+    expect(reasonNames.has('usage_count')).toBe(true);
+    expect(reasonNames.has('last_used_at')).toBe(true);
+    expect(reasonNames.has('archived_at')).toBe(true);
+  });
+
+  it('новые необязательные колонки не обязательны и не ломают существующие строки', () => {
+    const lastUsedAt = getTableConfig(orderReasonPresets).columns.find(
+      (column) => column.name === 'last_used_at',
+    );
+    const archivedAt = getTableConfig(dateTitlePresets).columns.find(
+      (column) => column.name === 'archived_at',
+    );
+
+    expect(lastUsedAt?.notNull).toBe(false);
+    expect(archivedAt?.notNull).toBe(false);
   });
 });
 

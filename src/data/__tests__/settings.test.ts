@@ -34,6 +34,7 @@ describe('реестр настроек: дефолты', () => {
       tax_rate_legal: DEFAULT_TAX_SETTINGS.rates.legalPercent,
       daily_order_limit: 3,
       daily_order_limit_enabled: true,
+      calendar_significant_dates_enabled: false,
       revenue_basis: 'due_date',
       prepayment_threshold: 50,
       tax_in_net_profit: true,
@@ -253,6 +254,69 @@ describe('дневной лимит: состояние «выключено»',
   });
 });
 
+describe('подсветка значимых дат: состояние переключателя', () => {
+  it('читает false при отсутствии записи, без диагностики', async () => {
+    const ctx = createTestContext();
+
+    // Слой выключен по умолчанию: отсутствие ключа — это не повреждение.
+    expect(await ctx.settings.get('calendar_significant_dates_enabled')).toBe(false);
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+
+    ctx.close();
+  });
+
+  it('битое значение даёт дефолт false и диагностику, не перезаписывая строку', async () => {
+    const ctx = createTestContext();
+
+    // «1» — не булево: приводить truthy к true нельзя.
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('calendar_significant_dates_enabled', '1', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.calendar_significant_dates_enabled).toBe(false);
+    expect(snapshot.issues.map((issue) => issue.key)).toContain(
+      'calendar_significant_dates_enabled',
+    );
+
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('calendar_significant_dates_enabled') as { value: string };
+    expect(stored.value).toBe('1');
+
+    ctx.close();
+  });
+
+  it('сериализует true и false как строки «true» и «false»', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('calendar_significant_dates_enabled', true);
+    let row = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('calendar_significant_dates_enabled') as { value: string };
+    expect(row.value).toBe('true');
+
+    await ctx.settings.set('calendar_significant_dates_enabled', false);
+    row = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('calendar_significant_dates_enabled') as { value: string };
+    expect(row.value).toBe('false');
+
+    ctx.close();
+  });
+
+  it('отклоняет несовместимый тип значения', async () => {
+    const ctx = createTestContext();
+
+    await expect(
+      ctx.settings.set('calendar_significant_dates_enabled', 'true' as unknown as boolean),
+    ).rejects.toMatchObject({ code: 'validation' });
+
+    ctx.close();
+  });
+});
+
 describe('запись настроек', () => {
   it('пишет значение и обновляет время', async () => {
     const ctx = createTestContext();
@@ -340,6 +404,7 @@ describe('демо-значения seed — корректные переопр
       ['packaging_cost_default', '5000'],
       ['daily_order_limit', '3'],
       ['daily_order_limit_enabled', 'true'],
+      ['calendar_significant_dates_enabled', 'false'],
       ['revenue_basis', 'due_date'],
       ['prepayment_threshold', '50'],
     ];
@@ -362,6 +427,7 @@ describe('демо-значения seed — корректные переопр
       packaging_cost_default: 5000,
       daily_order_limit: 3,
       daily_order_limit_enabled: true,
+      calendar_significant_dates_enabled: false,
       revenue_basis: 'due_date',
       prepayment_threshold: 50,
     });

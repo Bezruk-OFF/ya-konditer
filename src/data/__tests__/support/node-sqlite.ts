@@ -31,6 +31,8 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import migrationsBundle from '@/data/migrations/bundle.generated';
 import * as schema from '@/data/schema';
 import type { AppDatabase } from '@/data/DatabaseProvider';
+import { createAddressesRepository } from '@/data/repositories/addresses';
+import type { AddressesRepository } from '@/data/repositories/addresses';
 import { createClientsRepository } from '@/data/repositories/clients';
 import type { ClientsRepository } from '@/data/repositories/clients';
 import { createOrdersRepository } from '@/data/repositories/orders';
@@ -39,6 +41,8 @@ import { createPaymentsRepository } from '@/data/repositories/payments';
 import type { PaymentsRepository } from '@/data/repositories/payments';
 import { createProductsRepository } from '@/data/repositories/products';
 import type { ProductsRepository } from '@/data/repositories/products';
+import { createPresetsRepository } from '@/data/repositories/presets';
+import type { PresetsRepository } from '@/data/repositories/presets';
 import { createProfileRepository } from '@/data/repositories/profile';
 import type { ProfileRepository } from '@/data/repositories/profile';
 import { createSettingsRepository } from '@/data/settings';
@@ -118,6 +122,8 @@ export interface TestContext {
   db: AppDatabase;
   orders: OrdersRepository;
   clients: ClientsRepository;
+  addresses: AddressesRepository;
+  presets: PresetsRepository;
   payments: PaymentsRepository;
   products: ProductsRepository;
   settings: SettingsRepository;
@@ -187,6 +193,8 @@ export function createTestContext(options: string | TestContextOptions = {}): Te
     db,
     orders: createOrdersRepository(db, deps),
     clients: createClientsRepository(db, deps),
+    addresses: createAddressesRepository(db, deps),
+    presets: createPresetsRepository(db, deps),
     payments: createPaymentsRepository(db, deps),
     products: createProductsRepository(db, deps),
     settings: createSettingsRepository(db, { now: () => currentNow }),
@@ -234,7 +242,16 @@ export function insertClient(
 /** Вставляет изделие напрямую в базу и возвращает его ID. */
 export function insertProduct(
   ctx: TestContext,
-  values: { id: string; name: string; basePrice?: number; archivedAt?: string | null },
+  values: {
+    id: string;
+    name: string;
+    basePrice?: number;
+    category?: string | null;
+    photoUri?: string | null;
+    description?: string | null;
+    archivedAt?: string | null;
+    createdAt?: string;
+  },
 ): string {
   ctx.db
     .insert(schema.products)
@@ -242,8 +259,11 @@ export function insertProduct(
       id: values.id,
       name: values.name,
       basePrice: values.basePrice ?? 0,
-      createdAt: '2026-12-01T00:00:00.000Z',
-      updatedAt: '2026-12-01T00:00:00.000Z',
+      category: values.category ?? null,
+      photoUri: values.photoUri ?? null,
+      description: values.description ?? null,
+      createdAt: values.createdAt ?? '2026-12-01T00:00:00.000Z',
+      updatedAt: values.createdAt ?? '2026-12-01T00:00:00.000Z',
       archivedAt: values.archivedAt ?? null,
     })
     .run();

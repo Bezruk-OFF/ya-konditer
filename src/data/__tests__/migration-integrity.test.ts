@@ -113,10 +113,15 @@ describe('применение миграций', () => {
 
     expect(tableNames(database)).toEqual([
       'client_addresses',
+      'client_phones',
+      'client_significant_dates',
+      'client_socials',
       'clients',
       'confectioner_profile',
+      'date_title_presets',
       'expenses',
       'order_items',
+      'order_reason_presets',
       'orders',
       'payments',
       'products',
@@ -126,7 +131,7 @@ describe('применение миграций', () => {
     database.close();
   });
 
-  it('создаёт индексы для экранов «Сегодня» и «Календарь»', () => {
+  it('создаёт индексы для экранов «Сегодня» и «Календарь» и новые индексы этапа 3', () => {
     const database = createMigratedDatabase();
 
     const indexes = database
@@ -140,6 +145,241 @@ describe('применение миграций', () => {
     expect(names).toContain('idx_orders_status_due_date');
     expect(names).toContain('idx_orders_due_date');
     expect(names).toContain('idx_payments_paid_at');
+    expect(names).toContain('idx_client_phones_client_id');
+    expect(names).toContain('idx_client_socials_client_id');
+    expect(names).toContain('idx_client_significant_dates_client_id');
+    expect(names).toContain('idx_order_reason_presets_normalized');
+    expect(names).toContain('idx_date_title_presets_normalized');
+
+    database.close();
+  });
+});
+
+describe('миграция 0003: перенос контактов и колонка повода', () => {
+  /**
+   * Проверяем SQL переноса на настоящем SQLite (решение №9, §13 `plans/PLAN.md`):
+   * правила маппинга `clients.phone`/`clients.messenger` в новые таблицы,
+   * идемпотентность повторного запуска и неизменность старых заказов.
+   *
+   * Каждая миграция применяется отдельно: сначала схема этапа 1–2 и данные,
+   * затем — только 0003. Так сценарий совпадает с реальным обновлением уже
+   * наполненной базы, а не со сборкой с нуля.
+   */
+  const MIGRATION_0003 = migrationKeyOf({ idx: 3 });
+
+  /** Применяет миграции с индексами меньше указанного. */
+  function applyMigrationsBefore(database: DatabaseSync, idx: number): void {
+    for (const entry of migrationsBundle.journal.entries) {
+      if (entry.idx >= idx) continue;
+
+      const sql = migrationsBundle.migrations[migrationKeyOf(entry)];
+      if (sql === undefined) throw new Error(`Бандл не содержит ${migrationKeyOf(entry)}`);
+
+      for (const statement of sql.split('--> statement-breakpoint')) {
+        database.exec(statement);
+      }
+    }
+  }
+
+  /** Применяет миграцию 0003 из бандла. */
+  function applyMigration0003(database: DatabaseSync): void {
+    const sql = migrationsBundle.migrations[MIGRATION_0003];
+    if (sql === undefined) throw new Error(`Бандл не содержит ${MIGRATION_0003}`);
+
+    for (const statement of sql.split('--> statement-breakpoint')) {
+      database.exec(statement);
+    }
+  }
+
+  /**
+   * Повторяет только операторы переноса (`INSERT ... SELECT`).
+   *
+   * Мигратор применяет DDL один раз, поэтому идемпотентность проверяется
+   * повторным запуском переноса: защита от дублей живёт в `NOT EXISTS`.
+   */
+  function applyContactTransfer(database: DatabaseSync): void {
+    const sql = migrationsBundle.migrations[MIGRATION_0003];
+    if (sql === undefined) throw new Error(`Бандл не содержит ${MIGRATION_0003}`);
+
+    for (const statement of sql.split('--> statement-breakpoint')) {
+      if (statement.includes('INSERT INTO `client_')) database.exec(statement);
+    }
+  }
+
+  /** База со схемой 0000–0002 и наполненными контактами клиентов. */
+  function createPreMigrationDatabase(): DatabaseSync {
+    const database = new DatabaseSync(':memory:');
+    database.exec('PRAGMA foreign_keys = ON;');
+    applyMigrationsBefore(database, 3);
+
+    const insert = database.prepare(
+      `INSERT INTO clients (id, name, phone, messenger, customer_type, tags, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'individual', '[]', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+    );
+
+    // Обычный телефон, пробельный телефон и отсутствие телефона.
+    insert.run('c1', 'Мария', '+7 900 111-22-33', 'https://t.me/maria');
+    insert.run('c2', 'Пётр', '   ', '  ');
+    insert.run('c3', 'Ольга', null, null);
+    // Мессенджер без схемы — текстовый контакт, а не ссылка.
+    insert.run('c4', 'Иван', '+7 900 444-55-66', '@ivan_konditer');
+    // Мессенджер с http:// — тоже ссылка.
+    insert.run('c5', 'Анна', '+7 900 777-88-99', 'http://vk.com/anna');
+
+    return database;
+  }
+
+  it('переносит непустой телефон как предпочтительный с позицией 0', () => {
+    const database = createPreMigrationDatabase();
+    applyMigration0003(database);
+
+    const rows = database
+      .prepare(
+        'SELECT id, client_id, phone, is_preferred, position FROM client_phones ORDER BY client_id',
+      )
+      .all() as {
+      id: string;
+      client_id: string;
+      phone: string;
+      is_preferred: number;
+      position: number;
+    }[];
+
+    // Записи только для непустых телефонов: c2 (пробелы) и c3 (NULL) пропущены.
+    expect(rows).toEqual([
+      {
+        id: 'mig-phone-c1',
+        client_id: 'c1',
+        phone: '+7 900 111-22-33',
+        is_preferred: 1,
+        position: 0,
+      },
+      {
+        id: 'mig-phone-c4',
+        client_id: 'c4',
+        phone: '+7 900 444-55-66',
+        is_preferred: 1,
+        position: 0,
+      },
+      {
+        id: 'mig-phone-c5',
+        client_id: 'c5',
+        phone: '+7 900 777-88-99',
+        is_preferred: 1,
+        position: 0,
+      },
+    ]);
+
+    database.close();
+  });
+
+  it('переносит messenger с http/https как ссылку, иное — как текст без URL', () => {
+    const database = createPreMigrationDatabase();
+    applyMigration0003(database);
+
+    const rows = database
+      .prepare('SELECT id, client_id, platform, url FROM client_socials ORDER BY client_id')
+      .all() as { id: string; client_id: string; platform: string; url: string | null }[];
+
+    expect(rows).toEqual([
+      {
+        id: 'mig-social-c1',
+        client_id: 'c1',
+        platform: '',
+        url: 'https://t.me/maria',
+      },
+      {
+        id: 'mig-social-c4',
+        client_id: 'c4',
+        platform: '@ivan_konditer',
+        url: null,
+      },
+      {
+        id: 'mig-social-c5',
+        client_id: 'c5',
+        platform: '',
+        url: 'http://vk.com/anna',
+      },
+    ]);
+
+    database.close();
+  });
+
+  it('пробельный messenger не создаёт запись', () => {
+    const database = createPreMigrationDatabase();
+    applyMigration0003(database);
+
+    const count = database
+      .prepare("SELECT COUNT(*) AS count FROM client_socials WHERE client_id = 'c2'")
+      .get() as { count: number };
+
+    expect(count.count).toBe(0);
+
+    database.close();
+  });
+
+  it('повторный запуск миграции не дублирует записи переноса', () => {
+    const database = createPreMigrationDatabase();
+    applyMigration0003(database);
+    applyContactTransfer(database);
+
+    const phones = database.prepare('SELECT COUNT(*) AS count FROM client_phones').get() as {
+      count: number;
+    };
+    const socials = database.prepare('SELECT COUNT(*) AS count FROM client_socials').get() as {
+      count: number;
+    };
+
+    expect(phones.count).toBe(3);
+    expect(socials.count).toBe(3);
+
+    database.close();
+  });
+
+  it('сохраняет старые колонки и не трогает старые заказы и их ссылки на клиента', () => {
+    const database = createPreMigrationDatabase();
+    insertOrderWithItem(database, 'o1', 'c1');
+
+    applyMigration0003(database);
+
+    // Архивные колонки не удалены и сохранили исходные значения.
+    const client = database
+      .prepare('SELECT phone, messenger FROM clients WHERE id = ?')
+      .get('c1') as { phone: string; messenger: string };
+    expect(client).toEqual({ phone: '+7 900 111-22-33', messenger: 'https://t.me/maria' });
+
+    // Заказ и его ссылка на клиента не изменились, позиция и суммы целы.
+    const order = database
+      .prepare('SELECT client_id, due_date, total_amount FROM orders WHERE id = ?')
+      .get('o1') as { client_id: string; due_date: string; total_amount: number };
+    expect(order).toEqual({ client_id: 'c1', due_date: '2026-12-20', total_amount: 0 });
+
+    const item = database
+      .prepare('SELECT order_id, unit_price FROM order_items WHERE id = ?')
+      .get('o1-item') as { order_id: string; unit_price: number };
+    expect(item).toEqual({ order_id: 'o1', unit_price: 250000 });
+
+    database.close();
+  });
+
+  it('добавляет необязательный повод заказа, не ломая существующие строки', () => {
+    const database = createPreMigrationDatabase();
+    insertOrderWithItem(database, 'o1', 'c1');
+
+    applyMigration0003(database);
+
+    // Старый заказ получает NULL в новой nullable-колонке.
+    const existing = database.prepare('SELECT reason FROM orders WHERE id = ?').get('o1') as {
+      reason: string | null;
+    };
+    expect(existing.reason).toBeNull();
+
+    // Новое значение записывается свободным текстом.
+    database.prepare('UPDATE orders SET reason = ? WHERE id = ?').run('День рождения', 'o1');
+    const updated = database.prepare('SELECT reason FROM orders WHERE id = ?').get('o1') as {
+      reason: string;
+    };
+    expect(updated.reason).toBe('День рождения');
 
     database.close();
   });

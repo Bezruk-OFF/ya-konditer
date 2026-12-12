@@ -138,6 +138,12 @@ describe('DDL миграций', () => {
     'settings',
     // Таблица профиля добавлена прямой миграцией 0002.
     'confectioner_profile',
+    // Таблицы и колонка этапа 3 добавлены прямой миграцией 0003.
+    'client_phones',
+    'client_socials',
+    'client_significant_dates',
+    'order_reason_presets',
+    'date_title_presets',
   ];
 
   it.each(TABLES)('создаёт таблицу %s', (table) => {
@@ -196,5 +202,19 @@ describe('DDL миграций', () => {
 
   it('запрещает удаление клиента, у которого есть заказы', () => {
     expect(DDL).toContain('ON DELETE restrict');
+  });
+
+  it('добавляет повод заказа аддитивно, не пересоздавая таблицу orders', () => {
+    // Решение №7: колонка добавляется через ALTER TABLE ADD, данные сохраняются.
+    expect(DDL).toContain('ALTER TABLE `orders` ADD `reason` text');
+    expect(DDL).not.toMatch(/DROP\s+TABLE/i);
+  });
+
+  it('переносит контакты в новые таблицы, не удаляя старые колонки', () => {
+    // Решение №9: `clients.phone`/`clients.messenger` остаются архивом.
+    expect(DDL).toContain('INSERT INTO `client_phones`');
+    expect(DDL).toContain('INSERT INTO `client_socials`');
+    expect(DDL).not.toMatch(/ALTER TABLE `clients` DROP/i);
+    expect(DDL).not.toMatch(/DROP COLUMN/i);
   });
 });

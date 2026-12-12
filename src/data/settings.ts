@@ -50,6 +50,11 @@ export interface SettingsValues {
    * календарь показывает только число заказов, без категорий и свободных мест.
    */
   daily_order_limit_enabled: boolean;
+  /**
+   * Показывать ли в календаре подсветку значимых дат клиентов. Вспомогательный
+   * слой поверх заказов: по умолчанию выключен, чтобы не менять привычный вид.
+   */
+  calendar_significant_dates_enabled: boolean;
   revenue_basis: RevenueBasis;
   /** Целые проценты от 0 до 100; 0 выключает подсказку о предоплате. */
   prepayment_threshold: number;
@@ -175,6 +180,14 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     // Лимит включён по умолчанию: выключение — осознанное действие в ЛК.
     // Булевы — только 'true'/'false', без приведения truthy.
     defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  calendar_significant_dates_enabled: {
+    schema: z.boolean(),
+    // Слой значимых дат выключен по умолчанию: его включает пользователь.
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: false,
     parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
     serialize: (value) => (value ? 'true' : 'false'),
   },

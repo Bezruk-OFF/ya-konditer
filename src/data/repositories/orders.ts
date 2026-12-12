@@ -34,8 +34,13 @@ import {
 } from '@/domain/orderStatus';
 import { today } from '@/lib/dates';
 
-import { clients, orderItems, orders, payments, products } from '../schema';
-import { computeOrderTotals, readOrderDetail, readPaymentAmountsByOrder } from './shared';
+import { clientAddresses, clients, orderItems, orders, payments, products } from '../schema';
+import {
+  computeOrderCost,
+  computeOrderTotals,
+  readOrderDetail,
+  readPaymentAmountsByOrder,
+} from './shared';
 import type {
   AcknowledgedBalance,
   ChangeStatusInput,
@@ -231,8 +236,31 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
       const deliveryCost = isDelivery ? (delivery?.cost ?? 0) : 0;
       const discount = parsed.discount ?? 0;
 
+      // Ссылку на адрес книги принимаем, только если адрес принадлежит тому же
+      // клиенту: иначе заказ ссылался бы на чужую запись. Текст адреса всё
+      // равно фиксируется снимком — правка книги не переписывает заказ
+      // (решение №9, §13 `plans/PLAN.md`).
+      let deliveryAddressId: string | null = null;
+      if (delivery?.addressId !== undefined && delivery.addressId !== null) {
+        const address = db
+          .select({ clientId: clientAddresses.clientId })
+          .from(clientAddresses)
+          .where(eq(clientAddresses.id, delivery.addressId))
+          .get();
+        if (address === undefined || address.clientId !== parsed.clientId) {
+          throw notFoundError('Адрес доставки не найден у этого клиента');
+        }
+        deliveryAddressId = delivery.addressId;
+      }
+
       // Итоги считает общий чистый расчёт §7, вход их не принимает.
       const totals = computeOrderTotals(parsed.items, discount, deliveryCost);
+
+      // Себестоимость заказа — снимок `orders.cost_snapshot`. Считается тем же
+      // целочисленным способом, что и авто-себестоимость маржи (этап 3, §7):
+      // округление один раз на строку, чтобы ручной снимок и `Σ (qty × unit_cost)`
+      // сходились копейка в копейку.
+      const costSnapshot = computeOrderCost(parsed.items);
 
       const orderId = deps.createId();
       const timestamp = deps.now();
@@ -251,7 +279,7 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
             dueDate: parsed.dueDate,
             dueTime: parsed.dueTime ?? null,
             fulfillment: parsed.fulfillment,
-            deliveryAddressId: null,
+            deliveryAddressId,
             deliveryAddressText: isDelivery ? (delivery?.addressText ?? null) : null,
             deliveryWindowFrom: isDelivery ? (delivery?.windowFrom ?? null) : null,
             deliveryWindowTo: isDelivery ? (delivery?.windowTo ?? null) : null,
@@ -259,10 +287,13 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
             discount,
             itemsAmount: totals.itemsAmount,
             totalAmount: totals.totalAmount,
-            // Себестоимость в этом этапе 0 для новых записей.
-            costSnapshot: 0,
+            // Снимок себестоимости фиксируется вместе с заказом (этап 3).
+            costSnapshot,
             // Снимок типа клиента — фиксируется при оформлении.
             customerType: client.customerType,
+            // Необязательный снимок повода на момент оформления (решение №7);
+            // пустое значение схема сводит к `null`.
+            reason: parsed.reason ?? null,
             note: parsed.note ?? null,
             notificationIds: [],
             createdAt: timestamp,
@@ -281,8 +312,8 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
               qty: item.qty,
               unit: item.unit,
               unitPrice: item.unitPrice,
-              // Себестоимость позиции в этом этапе 0.
-              unitCost: 0,
+              // Ручная себестоимость за единицу (этап 3); отсутствие — 0.
+              unitCost: item.unitCost ?? 0,
               position: index,
               createdAt: timestamp,
             })

@@ -21,8 +21,9 @@
 import { createTestContext, insertClient, insertProduct } from './support/node-sqlite';
 import type { TestContext } from './support/node-sqlite';
 import { RepositoryError } from '@/data/repositories/types';
-import { computeOrderTotals } from '@/data/repositories/shared';
+import { computeOrderCost, computeOrderTotals } from '@/data/repositories/shared';
 import { buildDemoData } from '@/data/seed';
+import { itemsCostKopecks, orderCostKopecks, orderMargin } from '@/domain/margin';
 import { lineTotalKopecks, sumKopecks } from '@/domain/money';
 
 /** Ловит ожидаемую ошибку репозитория, сохраняя её тип для проверки кода. */
@@ -857,5 +858,188 @@ describe('демо-данные сходятся по общему расчёт�
       expect(order.itemsAmount).toBe(itemsAmount);
       expect(order.totalAmount).toBe(totals.totalAmount);
     }
+  });
+});
+
+describe('себестоимость: запись unit_cost и cost_snapshot', () => {
+  it('пишет unit_cost каждой позиции и складывает снимок себестоимости', async () => {
+    const ctx = createTestContext();
+    const { maria } = seedClients(ctx);
+
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items: [
+        { name: 'Наполеон', qty: 1, unit: 'pcs', unitPrice: 250_000, unitCost: 90_000 },
+        { name: 'Эклеры', qty: 6, unit: 'pcs', unitPrice: 15_000, unitCost: 5_000 },
+      ],
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    expect(order.items[0]?.unitCost).toBe(90_000);
+    expect(order.items[1]?.unitCost).toBe(5_000);
+    // Снимок = 1 × 90 000 + 6 × 5 000 = 120 000.
+    expect(order.costSnapshot).toBe(120_000);
+
+    ctx.close();
+  });
+
+  it('без указания себестоимости позиция и снимок остаются нулевыми', async () => {
+    const ctx = createTestContext();
+    const { maria } = seedClients(ctx);
+
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    expect(order.items[0]?.unitCost).toBe(0);
+    expect(order.costSnapshot).toBe(0);
+
+    ctx.close();
+  });
+
+  it('отклоняет отрицательную себестоимость позиции', async () => {
+    const ctx = createTestContext();
+    const { maria } = seedClients(ctx);
+
+    await expect(
+      ctx.orders.create({
+        clientId: maria,
+        items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000, unitCost: -1 }],
+        dueDate: '2026-12-20',
+        fulfillment: 'pickup',
+      }),
+    ).rejects.toMatchObject({ code: 'validation' });
+
+    ctx.close();
+  });
+
+  it('ручной снимок сходится с авто-себестоимостью копейка в копейку', async () => {
+    const ctx = createTestContext();
+    const { maria } = seedClients(ctx);
+
+    const items = [
+      { name: 'A', qty: 1.5, unit: 'kg' as const, unitPrice: 33_333, unitCost: 12_345 },
+      { name: 'B', qty: 3, unit: 'pcs' as const, unitPrice: 10_000, unitCost: 3_333 },
+      { name: 'C', qty: 0.25, unit: 'l' as const, unitPrice: 40_000, unitCost: 7_777 },
+    ];
+
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items,
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    // Снимок репозитория и доменный авто-расчёт — одна функция.
+    const autoCost = itemsCostKopecks(
+      items.map((item) => ({ qty: item.qty, unitPrice: item.unitPrice, unitCost: item.unitCost })),
+    );
+    expect(order.costSnapshot).toBe(autoCost);
+
+    // Доменный порядок принимает именно снимок (cost_snapshot > 0).
+    const margin = orderMargin({
+      itemsAmount: order.itemsAmount,
+      discount: order.discount,
+      costSnapshot: order.costSnapshot,
+      items: order.items.map((item) => ({
+        qty: item.qty,
+        unitPrice: item.unitPrice,
+        unitCost: item.unitCost,
+      })),
+    });
+    expect(margin.usesSnapshot).toBe(true);
+    expect(margin.cost).toBe(order.costSnapshot);
+    expect(margin.autoCost).toBe(autoCost);
+    expect(margin.cost).toBe(margin.autoCost);
+
+    ctx.close();
+  });
+
+  it('computeOrderCost совпадает со itemsCostKopecks маржи', () => {
+    const items = [
+      { name: 'A', qty: 1.5, unit: 'kg' as const, unitPrice: 33_333, unitCost: 12_345 },
+      { name: 'B', qty: 2, unit: 'pcs' as const, unitPrice: 10_000, unitCost: null },
+    ];
+
+    expect(computeOrderCost(items)).toBe(
+      itemsCostKopecks([
+        { qty: 1.5, unitPrice: 33_333, unitCost: 12_345 },
+        { qty: 2, unitPrice: 10_000, unitCost: 0 },
+      ]),
+    );
+  });
+
+  it('не переписывает уже сохранённый заказ при последующих изменениях каталога', async () => {
+    const ctx = createTestContext();
+    const { maria } = seedClients(ctx);
+    insertProduct(ctx, { id: 'p1', name: 'Торт', basePrice: 100_000 });
+
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items: [
+        {
+          productId: 'p1',
+          name: 'Торт',
+          qty: 1,
+          unit: 'pcs',
+          unitPrice: 100_000,
+          unitCost: 40_000,
+        },
+      ],
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    // Меняем цену и архивируем изделие, а также переписываем имя клиента.
+    await ctx.products.update('p1', { name: 'Торт новый', basePrice: 999_000 });
+    await ctx.products.archive('p1');
+    await ctx.clients.update(maria, { name: 'Мария Новая' });
+
+    // Снимки позиций, типа клиента и себестоимости остаются прежними.
+    const card = await ctx.orders.getById(order.id);
+    expect(card?.items[0]?.name).toBe('Торт');
+    expect(card?.items[0]?.unitPrice).toBe(100_000);
+    expect(card?.items[0]?.unitCost).toBe(40_000);
+    expect(card?.costSnapshot).toBe(40_000);
+    expect(card?.customerType).toBe('individual');
+
+    ctx.close();
+  });
+
+  it('старый заказ без снимка себестоимости читается через авто-расчёт позиций', async () => {
+    const ctx = createTestContext();
+    const { maria } = seedClients(ctx);
+
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000, unitCost: 30_000 }],
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    // Имитируем заказ прежней версии: снимок не записан, есть только позиции.
+    ctx.raw.prepare('UPDATE orders SET cost_snapshot = 0 WHERE id = ?').run(order.id);
+
+    const card = await ctx.orders.getById(order.id);
+    expect(card).not.toBeNull();
+
+    const cost = orderCostKopecks({
+      itemsAmount: card!.itemsAmount,
+      discount: card!.discount,
+      costSnapshot: card!.costSnapshot,
+      items: card!.items.map((item) => ({
+        qty: item.qty,
+        unitPrice: item.unitPrice,
+        unitCost: item.unitCost,
+      })),
+    });
+    // Снимка нет — себестоимость берётся из позиций.
+    expect(cost).toBe(30_000);
+
+    ctx.close();
   });
 });

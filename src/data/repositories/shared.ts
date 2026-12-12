@@ -23,6 +23,7 @@ import { inArray } from 'drizzle-orm';
 import type { DateOnly, IsoDateTime } from '@/lib/dates';
 import type { Kopecks } from '@/domain/money';
 import { lineTotalKopecks, sumKopecks } from '@/domain/money';
+import { itemsCostKopecks } from '@/domain/margin';
 import type { OrderStatus } from '@/domain/orderStatus';
 
 import { payments as paymentsTable } from '../schema';
@@ -37,15 +38,44 @@ import type {
 } from '../schema';
 import type { SqlExecutor } from './types';
 
-/** Клиент в объёме карточки заказа. Архивный клиент остаётся видим. */
+/** Телефон клиента в объёме карточки заказа. */
+export interface OrderClientPhone {
+  id: string;
+  phone: string;
+  isPreferred: boolean;
+}
+
+/** Социальная сеть или текстовый контакт в объёме карточки заказа. */
+export interface OrderClientSocial {
+  id: string;
+  platform: string;
+  /** Ссылка `http`/`https` или `null` для текстового контакта. */
+  url: string | null;
+}
+
+/**
+ * Клиент в объёме карточки заказа. Архивный клиент остаётся видим.
+ *
+ * `phone`/`messenger` сохранены для совместимости вызывающего кода, но
+ * заполняются из новых таблиц с фолбэком на архивные колонки (решение №9):
+ * если у клиента есть строки в `client_phones`, `phone` — предпочтительный
+ * номер, иначе берётся архивное `clients.phone`. Массив `phones`/`socials`
+ * отдаёт полный актуальный набор контактов.
+ */
 export interface OrderClientView {
   id: string;
   name: string;
+  /** Предпочтительный телефон из новых таблиц либо архивная колонка. */
   phone: string | null;
+  /** Архивная колонка `clients.messenger` (совместимость). */
   messenger: string | null;
   customerType: CustomerType;
   note: string | null;
   tags: string[];
+  /** Актуальные телефоны клиента. */
+  phones: OrderClientPhone[];
+  /** Актуальные соцсети и текстовые контакты клиента. */
+  socials: OrderClientSocial[];
   /** Клиент в архиве: в старых заказах он всё равно показывается. */
   archived: boolean;
 }
@@ -100,6 +130,8 @@ export interface OrderDetail {
   totalAmount: Kopecks;
   costSnapshot: Kopecks;
   customerType: CustomerType;
+  /** Необязательный снимок повода заказа (решение №7); `null` — повод не задан. */
+  reason: string | null;
   note: string | null;
   notificationIds: string[];
   createdAt: IsoDateTime;
@@ -151,10 +183,23 @@ export interface CreateOrderItemInput {
   unit: Unit;
   /** Копейки за единицу. */
   unitPrice: Kopecks;
+  /**
+   * Ручная себестоимость за единицу (этап 3, §7). Неотрицательные копейки;
+   * отсутствие означает 0. Репозиторий пишет её в `order_items.unit_cost`
+   * и складывает в `orders.cost_snapshot`.
+   */
+  unitCost?: Kopecks | null;
 }
 
 /** Данные доставки. При самовывозе очищаются репозиторием. */
 export interface DeliveryInput {
+  /**
+   * Ссылка на сохранённый адрес клиента (`client_addresses`), если адрес
+   * выбран из адресной книги. Текст `addressText` всё равно фиксируется
+   * снимком: правка адреса в книге не переписывает уже созданный заказ
+   * (решение №9). Ссылка может быть `null` при ручном вводе адреса.
+   */
+  addressId?: string | null;
   addressText: string;
   windowFrom?: string | null;
   windowTo?: string | null;
@@ -180,6 +225,12 @@ export interface CreateOrderInput {
   fulfillment: Fulfillment;
   delivery?: DeliveryInput | null;
   discount?: Kopecks | null;
+  /**
+   * Необязательный повод заказа (решение №7): свободный текст-снимок на момент
+   * оформления. Репозиторий нормализует пустое значение в `NULL`; правка
+   * реестра подсказок прошлые заказы не переписывает.
+   */
+  reason?: string | null;
   note?: string | null;
   /** Фактически полученный первый платёж; отсутствие — нет записи. */
   prepayment?: AddPaymentInput | null;
@@ -232,6 +283,24 @@ export function computeOrderTotals(
   return { itemsAmount, totalAmount: itemsAmount - discount + deliveryCost };
 }
 
+/**
+ * Снимок себестоимости заказа для `orders.cost_snapshot` (этап 3, §7).
+ *
+ * Считается доменной функцией [`itemsCostKopecks()`](../../domain/margin.ts:94)
+ * — той же, что и авто-себестоимость маржи. Поэтому записанный при сохранении
+ * снимок и авто-расчёт `Σ (qty × unit_cost)` сходятся копейка в копейку:
+ * округление выполняется один раз на строку, как и требует правило денег.
+ */
+export function computeOrderCost(items: readonly CreateOrderItemInput[]): Kopecks {
+  return itemsCostKopecks(
+    items.map((item) => ({
+      qty: item.qty,
+      unitPrice: item.unitPrice,
+      unitCost: item.unitCost ?? 0,
+    })),
+  );
+}
+
 /** Разница сумм платежей как вход баланса: карточка и сводка дают одно число. */
 export function paymentAmounts(payments: readonly { amount: Kopecks }[]): { amount: Kopecks }[] {
   return payments.map((payment) => ({ amount: payment.amount }));
@@ -253,16 +322,51 @@ function sortPayments(payments: readonly Payment[]): Payment[] {
   });
 }
 
+/**
+ * Клиент со считанными контактами.
+ *
+ * Структурный тип вместо типа реляционного запроса: `mapClient` не зависит от
+ * формы `with`, а тест/адаптер может собрать тот же вход вручную.
+ */
+type ClientWithContacts = Client & {
+  phones?: { id: string; phone: string; isPreferred: boolean; position: number }[];
+  socials?: { id: string; platform: string; url: string | null; position: number }[];
+};
+
 /** Клиент карточки: архивный остаётся видим, но помечен. */
-function mapClient(client: Client): OrderClientView {
+function mapClient(client: ClientWithContacts): OrderClientView {
+  const phones = [...(client.phones ?? [])].sort((left, right) => {
+    if (left.position !== right.position) return left.position - right.position;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
+  const socials = [...(client.socials ?? [])].sort((left, right) => {
+    if (left.position !== right.position) return left.position - right.position;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
+
+  const preferredPhone = phones.find((phone) => phone.isPreferred) ?? phones[0];
+  const archivePhone = client.phone !== null && client.phone.trim() !== '' ? client.phone : null;
+
   return {
     id: client.id,
     name: client.name,
-    phone: client.phone,
+    // Новые таблицы — источник правды; архивная колонка нужна лишь как фолбэк
+    // для записей, контакты которых ещё не перенесены.
+    phone: preferredPhone?.phone ?? archivePhone,
     messenger: client.messenger,
     customerType: client.customerType,
     note: client.note,
     tags: client.tags ?? [],
+    phones: phones.map((phone) => ({
+      id: phone.id,
+      phone: phone.phone,
+      isPreferred: phone.isPreferred,
+    })),
+    socials: socials.map((social) => ({
+      id: social.id,
+      platform: social.platform,
+      url: social.url,
+    })),
     archived: client.archivedAt !== null,
   };
 }
@@ -278,7 +382,9 @@ export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null
     .findFirst({
       where: (orders, { eq }) => eq(orders.id, id),
       with: {
-        client: true,
+        // Контакты читаются вместе с клиентом одним реляционным запросом:
+        // новые таблицы — источник правды, архивные колонки — фолбэк.
+        client: { with: { phones: true, socials: true } },
         items: true,
         payments: true,
       },
@@ -307,6 +413,7 @@ export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null
     totalAmount: row.totalAmount,
     costSnapshot: row.costSnapshot,
     customerType: row.customerType,
+    reason: row.reason,
     note: row.note,
     notificationIds: row.notificationIds ?? [],
     createdAt: row.createdAt,
