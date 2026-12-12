@@ -3,8 +3,12 @@ import type { OrderSummary } from '@/data/repositories/shared';
 import {
   buildCalendarWeeks,
   calculateCalendarDayLoad,
+  calendarWeekBounds,
+  calendarWeekCount,
+  calendarWeekIndexOf,
   groupCalendarOrders,
   shiftCalendarMonth,
+  stepCalendarWeek,
 } from '../calendar';
 import { useCalendarState } from '../calendarState';
 import { today } from '@/lib/dates';
@@ -91,6 +95,135 @@ describe('«Календарь»: состояние вкладки', () => {
     initial.setDate('2027-03-15');
     expect(useCalendarState.getState().selectedDate).toBe('2027-03-15');
     expect(useCalendarState.getState().month).toBe('2027-03-01');
+  });
+});
+
+describe('«Календарь»: раскрытие «месяц → неделя» в состоянии вкладки', () => {
+  const initial = useCalendarState.getState();
+
+  afterEach(() => useCalendarState.setState(initial));
+
+  it('открывается в виде месяца', () => {
+    expect(initial.viewMode).toBe('month');
+    expect(initial.weekIndex).toBe(0);
+  });
+
+  it('раскрывает неделю выбранного дня, не подменяя выбранный день', () => {
+    initial.setDate('2026-12-15');
+    initial.expandWeek();
+
+    const state = useCalendarState.getState();
+    expect(state.viewMode).toBe('week');
+    // 15 декабря 2026 — вторник; раскрывается неделя 14 декабря, но список дня остаётся 15-го.
+    expect(state.weekIndex).toBe(calendarWeekIndexOf('2026-12-01', '2026-12-14'));
+    expect(state.selectedDate).toBe('2026-12-15');
+  });
+
+  it('раскрывает неделю конкретного дня из аргумента', () => {
+    initial.setDate('2026-12-01');
+    initial.expandWeek('2026-12-24');
+
+    const state = useCalendarState.getState();
+    expect(state.viewMode).toBe('week');
+    // 24 декабря 2026 — четверг; раскрыта неделя 21 декабря, выбранный день не тронут.
+    expect(state.weekIndex).toBe(calendarWeekIndexOf('2026-12-01', '2026-12-21'));
+    expect(state.selectedDate).toBe('2026-12-01');
+  });
+
+  it('возвращает к месяцу без смены выбранной даты', () => {
+    initial.setDate('2026-12-15');
+    initial.expandWeek();
+
+    initial.collapseToMonth();
+    const state = useCalendarState.getState();
+    expect(state.viewMode).toBe('month');
+    expect(state.selectedDate).toBe('2026-12-15');
+  });
+
+  it('переходит по неделям вперёд и назад через границу месяца', () => {
+    initial.setDate('2026-12-28');
+    initial.expandWeek();
+    // 28 декабря 2026 — последняя полная неделя декабря (28 декабря — 3 января).
+    const lastOfDecember = useCalendarState.getState();
+    expect(lastOfDecember.month).toBe('2026-12-01');
+
+    lastOfDecember.shiftWeek(1);
+    const nextMonth = useCalendarState.getState();
+    expect(nextMonth.month).toBe('2027-01-01');
+    expect(nextMonth.weekIndex).toBe(0);
+
+    nextMonth.shiftWeek(-1);
+    const backToDecember = useCalendarState.getState();
+    expect(backToDecember.month).toBe('2026-12-01');
+    expect(backToDecember.weekIndex).toBe(calendarWeekCount('2026-12-01') - 1);
+  });
+
+  it('смена месяца сбрасывает вид недели', () => {
+    initial.setDate('2026-12-15');
+    initial.expandWeek();
+    expect(useCalendarState.getState().viewMode).toBe('week');
+
+    initial.changeMonth('2027-02-01');
+    const state = useCalendarState.getState();
+    expect(state.viewMode).toBe('month');
+    expect(state.weekIndex).toBe(0);
+  });
+});
+
+describe('«Календарь»: чистые функции недель', () => {
+  it('возвращает границы недели из её ячеек', () => {
+    const first = buildCalendarWeeks('2026-12-01')[0] ?? [];
+    expect(calendarWeekBounds(first)).toEqual({ from: '2026-11-30', to: '2026-12-06' });
+    expect(calendarWeekBounds([])).toBeNull();
+  });
+
+  it('считает число недель месяца в диапазоне 4–6', () => {
+    // Февраль 2027 начинается с понедельника и содержит ровно 28 дней — четыре недели.
+    expect(calendarWeekCount('2027-02-01')).toBe(4);
+    expect(calendarWeekCount('2026-12-01')).toBe(5);
+    expect(calendarWeekCount('2027-01-01')).toBe(5);
+    expect(calendarWeekCount('2028-01-01')).toBe(6);
+  });
+
+  it('находит индекс недели дня текущего и не текущего месяца', () => {
+    // 1 декабря 2026 — вторник, попадает в первую неделю (30 ноября — 6 декабря).
+    expect(calendarWeekIndexOf('2026-12-01', '2026-12-01')).toBe(0);
+    expect(calendarWeekIndexOf('2026-12-01', '2026-12-07')).toBe(1);
+    // 30 ноября — соседний месяц, потому день вне месяца даёт первую неделю.
+    expect(calendarWeekIndexOf('2026-12-01', '2026-11-30')).toBe(0);
+  });
+
+  it('шагает по неделям внутри месяца, вставая на первый день месяца', () => {
+    const second = stepCalendarWeek('2026-12-01', 0, 1);
+    expect(second.month).toBe('2026-12-01');
+    expect(second.weekIndex).toBe(1);
+    expect(second.selectedDate).toBe('2026-12-07');
+
+    const backToFirst = stepCalendarWeek('2026-12-01', 1, -1);
+    expect(backToFirst.weekIndex).toBe(0);
+    expect(backToFirst.selectedDate).toBe('2026-12-01');
+  });
+
+  it('при выходе за месяц переводит на первую неделю следующего месяца', () => {
+    const count = calendarWeekCount('2026-12-01');
+    const next = stepCalendarWeek('2026-12-01', count - 1, 1);
+    expect(next.month).toBe('2027-01-01');
+    expect(next.weekIndex).toBe(0);
+    // 1 января 2027 — пятница, начало недели 28 декабря 2026, первый день месяца — 1 января.
+    expect(next.selectedDate).toBe('2027-01-01');
+  });
+
+  it('при выходе назад переводит на последнюю неделю предыдущего месяца', () => {
+    const previous = stepCalendarWeek('2027-01-01', 0, -1);
+    expect(previous.month).toBe('2026-12-01');
+    expect(previous.weekIndex).toBe(calendarWeekCount('2026-12-01') - 1);
+  });
+
+  it('ограничивает переданный индекс недели допустимым диапазоном', () => {
+    // Индекс меньше нуля удерживается на первой неделе, шаг вперёд даёт вторую.
+    const fromNegative = stepCalendarWeek('2026-12-01', -5, 1);
+    expect(fromNegative.month).toBe('2026-12-01');
+    expect(fromNegative.weekIndex).toBe(1);
   });
 });
 

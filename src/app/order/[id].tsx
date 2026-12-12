@@ -83,6 +83,7 @@ function OrderContent() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   // Статус ключа отличает «ещё не читали» от «прочитали и нет заказа»:
   // без этого первый кадр до начала чтения показал бы ложное «не найден».
@@ -222,6 +223,14 @@ function OrderContent() {
               </View>
             ) : null}
 
+            {linkError !== null ? (
+              <View style={styles.errorCard}>
+                <Text accessibilityRole="alert" style={styles.errorText}>
+                  {linkError}
+                </Text>
+              </View>
+            ) : null}
+
             <OrderCard
               order={detail}
               balance={balance}
@@ -231,6 +240,10 @@ function OrderContent() {
                 setPaymentError(null);
                 setPaymentOpen(true);
               }}
+              onOpenClient={(clientId) =>
+                router.push({ pathname: '/client/[id]', params: { id: clientId } })
+              }
+              onLinkError={setLinkError}
               busy={busy}
             />
           </>

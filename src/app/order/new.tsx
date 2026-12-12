@@ -8,7 +8,12 @@ import { EmptyState } from '@/ui/EmptyState';
 import { palette, spacing } from '@/ui/theme';
 
 export default function NewOrderRoute() {
-  const { dueDate } = useLocalSearchParams<{ dueDate?: string | string[] }>();
+  const { dueDate, clientId } = useLocalSearchParams<{
+    dueDate?: string | string[];
+    clientId?: string | string[];
+  }>();
+  const presetClientId =
+    clientId === undefined ? null : Array.isArray(clientId) ? (clientId[0] ?? null) : clientId;
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen}>
@@ -21,7 +26,9 @@ export default function NewOrderRoute() {
       </SafeAreaView>
     );
   }
-  return <OrderWizard dueDate={dueDate} />;
+  // Клиент может прийти из карточки клиента: тогда мастер открывается сразу
+  // на выборе изделий (дефект H).
+  return <OrderWizard dueDate={dueDate} clientId={presetClientId} />;
 }
 
 const styles = StyleSheet.create({

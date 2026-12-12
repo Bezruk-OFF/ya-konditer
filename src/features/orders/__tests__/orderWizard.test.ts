@@ -1,20 +1,42 @@
 import { createTestContext } from '@/data/__tests__/support/node-sqlite';
+import type { ClientAddressView } from '@/data/repositories/addresses';
 import { computeOrderTotals } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
 import { createOrderSchema } from '@/data/repositories/validation';
 import { calculateOrderBalance } from '@/domain/balance';
 import {
+  addressSnapshotText,
   changeDraftClient,
   changeDraftFulfillment,
+  editDraftAddressText,
   evaluateOrderDraft,
+  initialWizardStep,
   newOrderDraft,
   newWizardItem,
   nextWizardStep,
   nonNegativeDraftMoney,
   orderWizardError,
   previousWizardStep,
+  selectDraftAddress,
   type OrderDraft,
 } from '../orderWizard';
+
+/** Адрес книги для проверок снимка. */
+function address(overrides: Partial<ClientAddressView> = {}): ClientAddressView {
+  return {
+    id: 'addr-1',
+    clientId: 'demo-client',
+    label: 'home',
+    isDefault: true,
+    address: 'ул. Ленина, 1',
+    entrance: null,
+    floor: null,
+    intercom: null,
+    comment: null,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    ...overrides,
+  };
+}
 
 const DAY = '2026-12-06';
 const NOW = new Date(2026, 11, 6, 17, 5);
@@ -39,6 +61,11 @@ describe('черновик мастера заказа', () => {
     for (const routeDate of [undefined, '2026-02-29', ['2026-02-28'], ' 2026-12-06 ', 'abc']) {
       expect(newOrderDraft(routeDate, NOW).dueDate).toBe(DAY);
     }
+    // Предзаполненный клиент (заказ из карточки клиента) попадает в черновик,
+    // а мастер сразу открывается на шаге изделий (дефект H).
+    expect(newOrderDraft(DAY, NOW, CLIENT).client).toEqual(CLIENT);
+    expect(initialWizardStep(CLIENT)).toBe(1);
+    expect(initialWizardStep(null)).toBe(0);
     expect(evaluate(draft({ dueDate: '2005-01-01' })).input?.dueDate).toBe('2005-01-01');
     expect(fields(draft({ dueDate: '2026-02-30', dueTime: '24:00' }))).toEqual([
       'dueDate',
@@ -101,6 +128,7 @@ describe('черновик мастера заказа', () => {
 
   it('пересчитывает позиции, скидку и доставку тем же расчётом, что репозиторий', () => {
     const delivery = {
+      addressId: null,
       addressText: ' Центр, 10 ',
       cost: '300,10',
       windowFrom: '09:00',
@@ -116,6 +144,7 @@ describe('черновик мастера заказа', () => {
     expect(result.suggestedPrepayment).toBe(160_004);
     expect(evaluate(value, 0).suggestedPrepayment).toBeNull();
     expect(result.input?.delivery).toEqual({
+      addressId: null,
       addressText: 'Центр, 10',
       cost: 30_010,
       windowFrom: '09:00',
@@ -129,7 +158,13 @@ describe('черновик мастера заказа', () => {
   it('проверяет обе границы окна и очищает адрес/окно при смене клиента, всю доставку при самовывозе', () => {
     const value = draft({
       fulfillment: 'delivery',
-      delivery: { addressText: 'Центр', cost: '200', windowFrom: '10:00', windowTo: '' },
+      delivery: {
+        addressId: null,
+        addressText: 'Центр',
+        cost: '200',
+        windowFrom: '10:00',
+        windowTo: '',
+      },
     });
     expect(fields(value)).toEqual(['delivery.windowTo']);
     expect(fields({ ...value, delivery: { ...value.delivery, windowTo: '09:00' } })).toEqual([
@@ -139,6 +174,7 @@ describe('черновик мастера заказа', () => {
     expect(changeDraftClient(value, { ...CLIENT }).delivery).toEqual(value.delivery);
     const another = changeDraftClient(value, { ...CLIENT, id: 'other' });
     expect(another.delivery).toEqual({
+      addressId: null,
       addressText: '',
       windowFrom: '',
       windowTo: '',
@@ -146,7 +182,13 @@ describe('черновик мастера заказа', () => {
     });
     expect(fields(another)).toEqual(['delivery.addressText']);
     const pickup = changeDraftFulfillment(value, 'pickup');
-    expect(pickup.delivery).toEqual({ addressText: '', windowFrom: '', windowTo: '', cost: '' });
+    expect(pickup.delivery).toEqual({
+      addressId: null,
+      addressText: '',
+      windowFrom: '',
+      windowTo: '',
+      cost: '',
+    });
     expect(evaluate(pickup).input?.delivery).toBeUndefined();
   });
 
@@ -206,6 +248,58 @@ describe('черновик мастера заказа', () => {
     expect(evaluate(value).input).not.toBeNull();
     expect(value).toEqual(before);
   });
+
+  it('фиксирует адрес книги снимком и отвязывает заказ при ручной правке текста', () => {
+    const value = draft({ fulfillment: 'delivery' });
+    const full = address({
+      entrance: '2',
+      floor: '5',
+      intercom: '12',
+      comment: 'позвонить за 10 минут',
+    });
+
+    // Снимок текста: адрес и детали — одной строкой по-человечески.
+    expect(addressSnapshotText(full)).toBe(
+      'ул. Ленина, 1, подъезд 2, этаж 5, код 12, позвонить за 10 минут',
+    );
+    expect(addressSnapshotText(address())).toBe('ул. Ленина, 1');
+
+    const selected = selectDraftAddress(value, full);
+    expect(selected.delivery.addressId).toBe('addr-1');
+    expect(selected.delivery.addressText).toBe(addressSnapshotText(full));
+    expect(evaluate(selected).input?.delivery).toEqual({
+      addressId: 'addr-1',
+      addressText: addressSnapshotText(full),
+      windowFrom: undefined,
+      windowTo: undefined,
+      cost: 0,
+    });
+    expect(createOrderSchema.safeParse(evaluate(selected).input).success).toBe(true);
+
+    // Правка текста отвязывает заказ от записи в книге: снимок остаётся текстом.
+    const edited = editDraftAddressText(selected, 'другой адрес');
+    expect(edited.delivery.addressId).toBeNull();
+    expect(edited.delivery.addressText).toBe('другой адрес');
+
+    // Смена адреса на null («ввести вручную») очищает и ссылку, и текст,
+    // но не трогает окно доставки и стоимость — это отдельные поля формы.
+    const cleared = selectDraftAddress(selected, null);
+    expect(cleared.delivery.addressId).toBeNull();
+    expect(cleared.delivery.addressText).toBe('');
+    expect(cleared.delivery.cost).toBe(selected.delivery.cost);
+
+    // Смена клиента снимает ссылку: адрес другого клиента не «переезжает».
+    expect(changeDraftClient(selected, { ...CLIENT, id: 'other' }).delivery.addressId).toBeNull();
+  });
+
+  it('сохраняет необязательный повод свободным текстом и не создаёт пустой', () => {
+    expect(evaluate(draft()).input?.reason).toBeUndefined();
+    expect(evaluate(draft({ reason: '   ' })).input?.reason).toBeUndefined();
+    expect(evaluate(draft({ reason: ' День рождения ' })).input?.reason).toBe('День рождения');
+    expect(
+      createOrderSchema.safeParse(evaluate(draft({ reason: 'Новый год' })).input).success,
+    ).toBe(true);
+  });
 });
 
 describe('вход мастера на границе SQLite', () => {
@@ -238,6 +332,74 @@ describe('вход мастера на границе SQLite', () => {
       expect(paid.payments[0]).toMatchObject({ amount: 100_000, isPrepayment: true });
       expect(paid.totalAmount).toBe(delivery.totalAmount);
       expect(calculateOrderBalance(paid, DAY).due).toBe(200_000);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('фиксирует адрес-снимок и повод заказа; правка книги и реестра их не переписывает', async () => {
+    const ctx = createTestContext();
+    try {
+      const client = await ctx.clients.create({ name: 'Мария' });
+      const saved = await ctx.addresses.create(client.id, {
+        label: 'home',
+        address: 'ул. Ленина, 1',
+        entrance: '2',
+      });
+      const product = await ctx.products.create({ name: 'Торт', basePrice: 300_000 });
+
+      const value = draft({
+        client,
+        items: [newWizardItem(product)],
+        fulfillment: 'delivery',
+        reason: ' День рождения ',
+      });
+      const selected = selectDraftAddress(value, saved);
+      const evaluation = evaluate(selected);
+      if (!evaluation.input) throw new Error('Валидный черновик доставки не собрался');
+
+      const order = await ctx.orders.create(evaluation.input);
+      // Снимок адреса и ссылка записаны вместе с заказом.
+      expect(order.delivery.addressId).toBe(saved.id);
+      expect(order.delivery.addressText).toBe('ул. Ленина, 1, подъезд 2');
+      expect(order.reason).toBe('День рождения');
+
+      // Правка адреса в книге НЕ переписывает уже созданный заказ (решение №9).
+      await ctx.addresses.update(client.id, saved.id, { address: 'ул. Мира, 9' });
+      const afterAddressEdit = await ctx.orders.getById(order.id);
+      expect(afterAddressEdit?.delivery.addressText).toBe('ул. Ленина, 1, подъезд 2');
+
+      // Удаление адреса из книги тоже не трогает снимок: ссылка обнуляется,
+      // текст заказа остаётся прежним.
+      await ctx.addresses.remove(client.id, saved.id);
+      const afterAddressRemoval = await ctx.orders.getById(order.id);
+      expect(afterAddressRemoval?.delivery.addressId).toBeNull();
+      expect(afterAddressRemoval?.delivery.addressText).toBe('ул. Ленина, 1, подъезд 2');
+
+      // Реестр поводов — только подсказки: очистка варианта заказ не меняет.
+      const preset = await ctx.presets.saveReason('День рождения');
+      await ctx.presets.removeReason(preset.id);
+      expect((await ctx.orders.getById(order.id))?.reason).toBe('День рождения');
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('отклоняет ссылку на адрес чужого клиента', async () => {
+    const ctx = createTestContext();
+    try {
+      const maria = await ctx.clients.create({ name: 'Мария' });
+      const anna = await ctx.clients.create({ name: 'Анна' });
+      const foreign = await ctx.addresses.create(anna.id, { address: 'ул. Чужая, 1' });
+
+      const evaluation = evaluate(
+        selectDraftAddress(draft({ client: maria, fulfillment: 'delivery' }), foreign),
+      );
+      if (!evaluation.input) throw new Error('Валидный черновик доставки не собрался');
+
+      await expect(ctx.orders.create(evaluation.input)).rejects.toMatchObject({
+        code: 'not_found',
+      });
     } finally {
       ctx.close();
     }

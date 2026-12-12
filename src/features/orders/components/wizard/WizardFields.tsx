@@ -7,7 +7,7 @@ import { Field, type FieldProps } from '@/ui/Field';
 import { MoneyText } from '@/ui/MoneyText';
 import { TimeField } from '@/ui/TimeField';
 import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
-import type { OrderDraft } from '../../orderWizard';
+import { editDraftAddressText, type OrderDraft } from '../../orderWizard';
 
 export function DraftField({
   name,
@@ -44,6 +44,51 @@ export function DraftTimeField({
           {...props}
           value={field.value}
           onChangeText={field.onChange}
+          onBlur={field.onBlur}
+        />
+      )}
+    />
+  );
+}
+
+/**
+ * Поле текста адреса доставки.
+ *
+ * Отдельно от [`DraftField`](#), потому что ручная правка отвязывает заказ от
+ * записи в адресной книге: ссылка `delivery.addressId` снимается, а снимком
+ * остаётся введённый текст (решение №9). Иначе в заказе оказался бы чужой
+ * (устаревший) адрес книги при изменённом тексте.
+ */
+export function DraftAddressField({
+  label,
+  disabled,
+  error,
+  hint,
+}: {
+  label: string;
+  disabled?: boolean;
+  error?: string;
+  hint?: string;
+}) {
+  const { control, getValues, setValue } = useFormContext<OrderDraft>();
+  return (
+    <Controller
+      control={control}
+      name="delivery.addressText"
+      render={({ field }) => (
+        <Field
+          label={label}
+          required
+          disabled={disabled}
+          error={error}
+          hint={hint}
+          placeholder="Улица, дом, квартира"
+          value={field.value}
+          onChangeText={(text) => {
+            const next = editDraftAddressText(getValues(), text);
+            setValue('delivery.addressId', next.delivery.addressId, { shouldDirty: true });
+            field.onChange(text);
+          }}
           onBlur={field.onBlur}
         />
       )}

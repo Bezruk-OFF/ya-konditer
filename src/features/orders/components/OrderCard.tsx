@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { OrderBalance } from '@/domain/balance';
 import type { OrderStatus } from '@/domain/orderStatus';
@@ -9,9 +9,10 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
 import { StatusBadge } from '@/ui/StatusBadge';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
 
 import { orderActionLabel, orderBalanceLines } from '../orderCard';
+import { OrderContacts } from './OrderContacts';
 
 /**
  * Карточка заказа (§6 `plans/STAGE-2-ORDERS.md`).
@@ -62,6 +63,10 @@ export type OrderCardProps = {
   onStatusPress: (status: OrderStatus) => void;
   /** Открывает форму доплаты. */
   onAddPayment: () => void;
+  /** Открывает карточку клиента; без обработчика имя показывается текстом. */
+  onOpenClient?: (clientId: string) => void;
+  /** Сообщение об ошибке открытия контактной ссылки. */
+  onLinkError?: (message: string) => void;
   /** Идёт запись: блокирует действия, чтобы не отправить дважды. */
   busy?: boolean;
 };
@@ -72,32 +77,63 @@ export function OrderCard({
   actions,
   onStatusPress,
   onAddPayment,
+  onOpenClient,
+  onLinkError,
   busy = false,
 }: OrderCardProps) {
   const clientName =
     order.client?.name.trim() === '' || order.client === null ? 'Без имени' : order.client.name;
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
   const moneyLines = orderBalanceLines(balance);
+  const canOpenClient = order.client !== null && onOpenClient !== undefined;
 
   return (
     <View style={styles.container}>
       <Card>
         <View style={styles.head}>
           <View style={styles.headInfo}>
-            <Text style={styles.client}>
-              {clientName}
-              {order.client?.archived === true ? ' (архив)' : ''}
-            </Text>
+            {canOpenClient ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`Открыть карточку клиента ${clientName}`}
+                accessibilityHint="Откроет карточку клиента с контактами и историей заказов"
+                hitSlop={hitSlopSize / 4}
+                onPress={() => onOpenClient?.(order.clientId)}
+                style={({ pressed }) => [styles.clientLink, pressed && styles.pressed]}
+              >
+                <Text style={styles.client}>
+                  {clientName}
+                  {order.client?.archived === true ? ' (архив)' : ''}
+                </Text>
+                <Text style={styles.clientHint}>Открыть клиента ›</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.client}>
+                {clientName}
+                {order.client?.archived === true ? ' (архив)' : ''}
+              </Text>
+            )}
             <Text style={styles.meta}>
               {formatLongDate(order.dueDate)}
               {time} · {FULFILLMENT_LABELS[order.fulfillment]}
             </Text>
-            {order.client?.phone !== null && order.client?.phone !== undefined ? (
-              <Text style={styles.meta}>{order.client.phone}</Text>
-            ) : null}
           </View>
           <StatusBadge status={order.status} />
         </View>
+
+        {order.client !== null ? (
+          <View style={styles.block}>
+            <Text style={styles.blockTitle}>Связь с клиентом</Text>
+            <OrderContacts client={order.client} onOpenError={onLinkError} />
+          </View>
+        ) : null}
+
+        {order.reason !== null && order.reason.trim() !== '' ? (
+          <View style={styles.block}>
+            <Text style={styles.blockTitle}>Повод</Text>
+            <Text style={styles.text}>{order.reason}</Text>
+          </View>
+        ) : null}
 
         {order.fulfillment === 'delivery' ? (
           <View style={styles.block}>
@@ -218,6 +254,9 @@ export function OrderCard({
 
 const styles = StyleSheet.create({
   container: { gap: spacing.md },
+  clientLink: { gap: 2, minHeight: hitSlopSize, justifyContent: 'center' },
+  clientHint: { fontSize: fontSize.caption, color: palette.cocoa500, fontWeight: '600' },
+  pressed: { opacity: 0.7 },
   head: {
     flexDirection: 'row',
     alignItems: 'flex-start',

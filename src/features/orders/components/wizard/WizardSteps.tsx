@@ -1,15 +1,19 @@
 import { useFieldArray, useFormContext } from 'react-hook-form';
-import { Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRef, type ComponentRef } from 'react';
 
 import { FULFILLMENTS, PAYMENT_METHODS, UNITS } from '@/data/schema';
+import type { ClientAddressView } from '@/data/repositories/addresses';
+import type { PresetSuggestion } from '@/data/repositories/presets';
 import { Button } from '@/ui/Button';
 import { DatePicker } from '@/ui/DatePicker';
 import { SheetTriggerContext } from '@/ui/Sheet';
-import { spacing } from '@/ui/theme';
+import { fontSize, palette, spacing } from '@/ui/theme';
 import {
+  addressSnapshotText,
   changeDraftFulfillment,
   newWizardItem,
+  selectDraftAddress,
   type OrderDraft,
   type OrderDraftEvaluation,
   type WizardField,
@@ -18,6 +22,7 @@ import { WizardProductSheet } from './WizardCatalog';
 import {
   AmountRow,
   Choice,
+  DraftAddressField,
   DraftField,
   DraftTimeField,
   LabeledChoices,
@@ -29,7 +34,23 @@ import {
 const unitLabels = { pcs: 'шт.', kg: 'кг', g: 'г', l: 'л', ml: 'мл' };
 const fulfillmentLabels = { pickup: 'Самовывоз', delivery: 'Доставка' };
 const paymentLabels = { cash: 'Наличные', card: 'Карта', sbp: 'СБП', other: 'Другое' };
+/** Подписи меток адреса. Локальны для формы — это не правило данных. */
+const addressLabels = { home: 'Дом', work: 'Работа', other: 'Другой' };
 type FieldError = (field: WizardField) => string | undefined;
+
+/** Человекочитаемое описание деталей адреса, кроме самого текста. */
+function addressDetails(address: ClientAddressView): string | null {
+  const parts = [
+    address.entrance !== null && address.entrance.trim() !== ''
+      ? `подъезд ${address.entrance.trim()}`
+      : null,
+    address.floor !== null && address.floor.trim() !== '' ? `этаж ${address.floor.trim()}` : null,
+    address.intercom !== null && address.intercom.trim() !== ''
+      ? `код ${address.intercom.trim()}`
+      : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 export function WizardItemsStep({
   draft,
@@ -139,14 +160,30 @@ export function WizardDetailsStep({
   amounts,
   error,
   busy,
+  addresses,
+  addressesLoading,
+  reasonSuggestions,
 }: {
   draft: OrderDraft;
   amounts: OrderDraftEvaluation;
   error: FieldError;
   busy: boolean;
+  /** Адресная книга выбранного клиента; пустой список — ручной ввод. */
+  addresses: readonly ClientAddressView[];
+  addressesLoading?: boolean;
+  /** Подсказки повода из сохранённых вариантов (решение №7). */
+  reasonSuggestions: readonly PresetSuggestion[];
 }) {
   const { setValue, getValues } = useFormContext<OrderDraft>();
   const hasPayment = !!draft.prepayment.amount.trim();
+
+  /** Выбор адреса из книги: фиксирует снимок текста и ссылку (решение №9). */
+  const pickAddress = (address: ClientAddressView | null) => {
+    const next = selectDraftAddress(getValues(), address);
+    setValue('delivery.addressId', next.delivery.addressId, { shouldDirty: true });
+    setValue('delivery.addressText', next.delivery.addressText, { shouldDirty: true });
+  };
+
   return (
     <>
       <WizardSection title="Срок и получение">
@@ -179,13 +216,53 @@ export function WizardDetailsStep({
         />
         {draft.fulfillment === 'delivery' ? (
           <>
-            <DraftField
-              name="delivery.addressText"
-              label="Адрес доставки"
-              required
+            {addressesLoading ? (
+              <View style={styles.addressesLoading}>
+                <ActivityIndicator color={palette.cocoa500} />
+                <Text accessibilityLiveRegion="polite" style={styles.loadingText}>
+                  Загружаем адреса клиента…
+                </Text>
+              </View>
+            ) : addresses.length > 0 ? (
+              <View style={styles.addressChoices} accessibilityRole="radiogroup">
+                <Text style={styles.addressGroupLabel}>Адрес из книги клиента</Text>
+                {addresses.map((address) => (
+                  <Choice
+                    key={address.id}
+                    label={addressSnapshotText(address)}
+                    secondary={[
+                      addressLabels[address.label],
+                      address.isDefault ? 'основной' : null,
+                      addressDetails(address),
+                    ]
+                      .filter((part): part is string => part !== null && part !== '')
+                      .join(' · ')}
+                    radio
+                    fullWidth
+                    disabled={busy}
+                    selected={draft.delivery.addressId === address.id}
+                    onPress={() => pickAddress(address)}
+                  />
+                ))}
+                <Choice
+                  label="Ввести адрес вручную"
+                  radio
+                  fullWidth
+                  disabled={busy}
+                  selected={draft.delivery.addressId === null}
+                  onPress={() => pickAddress(null)}
+                />
+              </View>
+            ) : null}
+            <DraftAddressField
+              label={addresses.length > 0 ? 'Адрес доставки (можно поправить)' : 'Адрес доставки'}
               disabled={busy}
               error={error('delivery.addressText')}
-              placeholder="Улица, дом, квартира"
+              hint={
+                addresses.length > 0
+                  ? 'Правка текста отвязывает заказ от записи в книге: в заказе останется этот адрес.'
+                  : undefined
+              }
             />
             <WizardHint>
               Окно доставки необязательно. Укажите оба времени или оставьте оба поля пустыми.
@@ -226,6 +303,32 @@ export function WizardDetailsStep({
           multiline
           disabled={busy}
         />
+      </WizardSection>
+      <WizardSection
+        title="Повод заказа"
+        description="Необязательно. Можно написать свободно или выбрать из тех, что вы сохраняли раньше."
+      >
+        <DraftField
+          name="reason"
+          label="Повод (необязательно)"
+          placeholder="Например, день рождения"
+          disabled={busy}
+          error={error('reason')}
+        />
+        {reasonSuggestions.length > 0 ? (
+          <View style={styles.reasonChips} accessibilityRole="radiogroup">
+            <Text style={styles.addressGroupLabel}>Сохранённые поводы</Text>
+            {reasonSuggestions.map((preset) => (
+              <Choice
+                key={preset.id}
+                label={preset.text}
+                selected={draft.reason.trim() === preset.text.trim()}
+                disabled={busy}
+                onPress={() => setValue('reason', preset.text, { shouldDirty: true })}
+              />
+            ))}
+          </View>
+        ) : null}
       </WizardSection>
       <WizardSection title="Стоимость заказа">
         <DraftField
@@ -301,4 +404,14 @@ export function WizardDetailsStep({
 const styles = StyleSheet.create({
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   half: { flexGrow: 1, flexBasis: 128 },
+  addressChoices: { gap: spacing.sm },
+  addressGroupLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
+  addressesLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  loadingText: { fontSize: fontSize.small, color: palette.cocoa700 },
+  reasonChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 });

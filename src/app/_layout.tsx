@@ -7,6 +7,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DatabaseProvider, initializeDatabase, isDatabaseSupported } from '@/data/DatabaseProvider';
 import { DATABASE_NAME } from '@/data/db';
+import { CatalogServiceProvider } from '@/features/catalog/CompositionProvider';
+import { ClientsServiceProvider } from '@/features/clients/CompositionProvider';
 import { OrdersServiceProvider } from '@/features/orders/CompositionProvider';
 import { palette } from '@/ui/theme';
 
@@ -51,6 +53,8 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="client" />
+          <Stack.Screen name="catalog" />
           {/*
             ЛК живёт ВНЕ таб-бара (§5): маршрут `/profile` — сосед вкладок
             в корневом Stack, а не шестая вкладка. Настройки нужны редко
@@ -69,7 +73,14 @@ export default function RootLayout() {
   return (
     <SQLiteProvider databaseName={DATABASE_NAME} onInit={initializeDatabase}>
       <DatabaseProvider>
-        <OrdersServiceProvider>{screens}</OrdersServiceProvider>
+        <OrdersServiceProvider>
+          {/* Клиентский и каталоговый слои зависят от сервиса заказов: они живут
+              внутри `OrdersServiceProvider`, чтобы видеть общий экземпляр базы
+              и `deps`. Каталог разделяет с заказами репозиторий изделий. */}
+          <ClientsServiceProvider>
+            <CatalogServiceProvider>{screens}</CatalogServiceProvider>
+          </ClientsServiceProvider>
+        </OrdersServiceProvider>
       </DatabaseProvider>
     </SQLiteProvider>
   );

@@ -92,6 +92,113 @@ export function shiftCalendarMonth(month: DateOnly, direction: -1 | 1): DateOnly
 }
 
 /**
+ * Раскрытие «месяц → неделя»: чистая модель недельного представления.
+ *
+ * Месяц показывается сеткой полных недель с понедельника (`buildCalendarWeeks`),
+ * поэтому «неделя месяца» — это просто строка этой сетки. Недельный вид —
+ * та же строка, но крупно и с навигацией: кондитер работает с одной неделей
+ * подряд, когда сроки сгруппированы.
+ *
+ * Границы недели, разбиение месяца и шаг по неделям — чистые функции без
+ * React, списков и жестов: их вызывает и презентационная сетка, и состояние
+ * вкладки. Переход через границу месяца поддерживается шагом: с последней
+ * недели «вперёд» открывается первая неделя следующего месяца, и наоборот.
+ */
+
+/** Границы недели из её ячеек: от понедельника до воскресенья. `null` для пустого входа. */
+export function calendarWeekBounds(
+  week: readonly CalendarCell[],
+): { from: DateOnly; to: DateOnly } | null {
+  const first = week[0];
+  const last = week[week.length - 1];
+  if (first === undefined || last === undefined) return null;
+  return { from: first.date, to: last.date };
+}
+
+/** Число недель в разбиении месяца — от 4 до 6, зависит от года и дня недели первого числа. */
+export function calendarWeekCount(month: DateOnly): number {
+  return buildCalendarWeeks(month).length;
+}
+
+/**
+ * Индекс недели сетки месяца, содержащей указанный день ТЕКУЩЕГО месяца.
+ * День соседнего месяца или отсутствующая дата дают первую неделю (`0`):
+ * раскрывать неделю, которой нет в месяце, нельзя.
+ */
+export function calendarWeekIndexOf(month: DateOnly, date: DateOnly): number {
+  const weeks = buildCalendarWeeks(month);
+  const index = weeks.findIndex((week) =>
+    week.some((cell) => cell.isCurrentMonth && cell.date === date),
+  );
+  return index < 0 ? 0 : index;
+}
+
+/** Первый день недели, принадлежащий текущему месяцу. У граничной недели — не понедельник. */
+function firstCurrentMonthDate(week: readonly CalendarCell[]): DateOnly | null {
+  return week.find((cell) => cell.isCurrentMonth)?.date ?? null;
+}
+
+/** Начало недели: первый день текущего месяца, иначе понедельник, иначе запасное значение. */
+function weekStartDate(week: readonly CalendarCell[], fallback: DateOnly): DateOnly {
+  return firstCurrentMonthDate(week) ?? week[0]?.date ?? fallback;
+}
+
+/** Укладывает индекс недели в `[0, count − 1]`, чтобы навигация не вышла за месяц. */
+function clampWeekIndex(index: number, count: number): number {
+  return Math.min(Math.max(Math.trunc(index), 0), Math.max(count - 1, 0));
+}
+
+/** Позиция недельного вида: месяц, индекс недели и выбранный день. */
+export interface CalendarWeekPosition {
+  /** Первое число месяца, которому принадлежит неделя. */
+  month: DateOnly;
+  /** Индекс недели в сетке месяца. */
+  weekIndex: number;
+  /** Первый день недели текущего месяца — на него встаёт выбор. */
+  selectedDate: DateOnly;
+}
+
+/**
+ * Шаг по неделям внутри месяца с переходом через границу месяца.
+ *
+ * Возвращает первое число месяца, индекс недели и день, на который встаёт выбор.
+ * Выход за границы месяца переводит на первую неделю следующего (`direction = 1`)
+ * или на последнюю неделю предыдущего (`direction = −1`) месяца. Выбранный день —
+ * первый день недели, принадлежащий её месяцу: у граничной недели это может быть
+ * середина недели, потому что понедельник относится к соседнему месяцу.
+ */
+export function stepCalendarWeek(
+  month: DateOnly,
+  weekIndex: number,
+  direction: -1 | 1,
+): CalendarWeekPosition {
+  const first = startOfMonthDateOnly(month);
+  const weeks = buildCalendarWeeks(first);
+  const target = clampWeekIndex(weekIndex, weeks.length) + direction;
+
+  if (target >= 0 && target < weeks.length) {
+    const week = weeks[target];
+    if (week !== undefined) {
+      return {
+        month: first,
+        weekIndex: target,
+        selectedDate: weekStartDate(week, first),
+      };
+    }
+  }
+
+  const nextMonth = startOfMonthDateOnly(shiftCalendarMonth(first, direction));
+  const nextWeeks = buildCalendarWeeks(nextMonth);
+  const nextIndex = direction === 1 ? 0 : nextWeeks.length - 1;
+  const week = nextWeeks[nextIndex];
+  return {
+    month: nextMonth,
+    weekIndex: nextIndex,
+    selectedDate: week === undefined ? nextMonth : weekStartDate(week, nextMonth),
+  };
+}
+
+/**
  * Список дня и счётчик используют один набор активных заказов по сроку выдачи.
  * Хронологический порядок месячного запроса сохраняется, деньги не копируются.
  */

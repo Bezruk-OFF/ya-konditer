@@ -1,5 +1,5 @@
 import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
-import { useCallback, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import {
   BackHandler,
@@ -15,6 +15,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { RepositoryError } from '@/data/repositories/types';
+import { selectClientOption } from '@/features/clients/clientsList';
+import { useClientsStore } from '@/features/clients/CompositionProvider';
+import {
+  useClientAddresses,
+  useReasonSuggestions,
+  useSaveReasonPreset,
+} from '@/features/clients/hooks';
+import { useStore } from 'zustand';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
@@ -23,10 +31,12 @@ import { useCreateOrder, useSettings, useToday } from '../hooks';
 import {
   changeDraftClient,
   evaluateOrderDraft,
+  initialWizardStep,
   newOrderDraft,
   nextWizardStep,
   orderWizardError,
   previousWizardStep,
+  selectDraftAddress,
   WIZARD_STEPS,
   type OrderDraft,
   type WizardField,
@@ -36,11 +46,22 @@ import { WizardClientStep } from './wizard/WizardCatalog';
 import { AmountRow, Choice, WizardError, WizardHint } from './wizard/WizardFields';
 import { WizardDetailsStep, WizardItemsStep } from './wizard/WizardSteps';
 
-export function OrderWizard({ dueDate }: { dueDate: unknown }) {
-  const [initialDraft] = useState(() => newOrderDraft(dueDate, new Date()));
+export function OrderWizard({
+  dueDate,
+  clientId = null,
+}: {
+  dueDate: unknown;
+  /** Клиент, известный заранее: заказ открыт из карточки клиента (дефект H). */
+  clientId?: string | null;
+}) {
+  // Клиентские варианты — из того же кэша, что карточка и список клиентов.
+  const clientsStore = useClientsStore();
+  const clientOptions = useStore(clientsStore, (current) => current.options);
+  const presetClient = selectClientOption(clientOptions, clientId);
+  const [initialDraft] = useState(() => newOrderDraft(dueDate, new Date(), presetClient));
   const form = useForm<OrderDraft>({ defaultValues: initialDraft, shouldUnregister: false });
   const draft = useWatch({ control: form.control }) as OrderDraft;
-  const [step, setStep] = useState<WizardStep>(0);
+  const [step, setStep] = useState<WizardStep>(() => initialWizardStep(presetClient));
   const [attempted, setAttempted] = useState<WizardStep[]>([]);
   const [saveError, setSaveError] = useState<string>();
   const [clientOpen, setClientOpen] = useState(false);
@@ -56,9 +77,53 @@ export function OrderWizard({ dueDate }: { dueDate: unknown }) {
   const settings = useSettings();
   const today = useToday();
   const { submit, busy } = useCreateOrder();
+  // Адресная книга выбранного клиента и подсказки повода — из клиентского
+  // кэша: те же ключи, что в карточке клиента, поэтому данные не расходятся.
+  const { addresses, isLoading: addressesLoading } = useClientAddresses(draft.client?.id);
+  const reasonSuggestions = useReasonSuggestions();
+  const saveReasonPreset = useSaveReasonPreset();
   const amounts = evaluateOrderDraft(draft, today, settings.values.prepayment_threshold);
   const isDirty = form.formState.isDirty;
   const saving = busy || quickBusy;
+
+  // Клиент из маршрута может появиться уже после первого кадра (варианты ещё
+  // не прочитаны). Тогда подставляем его один раз и открываем шаг изделий —
+  // пока на шаге выбора клиента ничего не выбрано.
+  const presetApplied = useRef(presetClient !== null);
+  useEffect(() => {
+    if (presetApplied.current || presetClient === null) return;
+    presetApplied.current = true;
+    form.setValue('client', presetClient, { shouldDirty: false });
+    setStep((current) => (current === 0 ? 1 : current));
+  }, [form, presetClient]);
+
+  // Адрес по умолчанию клиента подставляется один раз на клиента, когда выбрана
+  // доставка и адрес ещё не задан. Ручной выбор или правку текста не перебиваем:
+  // повторно эффект для того же клиента не срабатывает.
+  const autoAddressRef = useRef<string | null>(null);
+  useEffect(() => {
+    const clientId = draft.client?.id ?? null;
+    if (clientId === null || draft.fulfillment !== 'delivery') return;
+    if (autoAddressRef.current === clientId) return;
+    if (addresses.length === 0) return;
+    if (draft.delivery.addressId !== null || draft.delivery.addressText.trim() !== '') return;
+    const preferred = addresses.find((address) => address.isDefault) ?? addresses[0];
+    if (preferred === undefined) return;
+    const next = selectDraftAddress(form.getValues(), preferred);
+    // Подстановка адреса по умолчанию — не ввод пользователя: помечаем поля
+    // заполненными, но не «грязными», иначе выход из мастера спрашивал бы
+    // подтверждение сразу после выбора клиента.
+    form.setValue('delivery.addressId', next.delivery.addressId, { shouldDirty: false });
+    form.setValue('delivery.addressText', next.delivery.addressText, { shouldDirty: false });
+    autoAddressRef.current = clientId;
+  }, [
+    addresses,
+    draft.client?.id,
+    draft.delivery.addressId,
+    draft.delivery.addressText,
+    draft.fulfillment,
+    form,
+  ]);
 
   const moveTo = useCallback((next: WizardStep) => {
     Keyboard.dismiss();
@@ -146,6 +211,16 @@ export function OrderWizard({ dueDate }: { dueDate: unknown }) {
     try {
       const order = await submit(evaluation.input);
       if (!order) return;
+      // Запоминаем непустой повод как вариант-подсказку. Сбой подсказки не
+      // отменяет уже сохранённый заказ: молча пропускаем — это удобство,
+      // а не часть данных заказа.
+      if (order.reason !== null && order.reason.trim() !== '') {
+        try {
+          await saveReasonPreset(order.reason);
+        } catch {
+          // Подсказка не сохранилась — заказ всё равно уже записан.
+        }
+      }
       // Preserve the originating tab beneath the new card. A direct link has
       // no prior tab, so the card's existing fallback returns to /orders.
       setLeaving(true);
@@ -236,6 +311,9 @@ export function OrderWizard({ dueDate }: { dueDate: unknown }) {
                   amounts={amounts}
                   error={fieldError}
                   busy={saving}
+                  addresses={addresses}
+                  addressesLoading={addressesLoading}
+                  reasonSuggestions={reasonSuggestions}
                 />
                 {settings.isError ? (
                   <Card muted>

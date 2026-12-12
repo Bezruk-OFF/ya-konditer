@@ -1,3 +1,4 @@
+import type { ClientAddressView } from '@/data/repositories/addresses';
 import type { ClientOption } from '@/data/repositories/clients';
 import type { ProductOption } from '@/data/repositories/products';
 import {
@@ -33,8 +34,21 @@ export interface OrderDraft {
   dueDate: DateOnly;
   dueTime: string;
   fulfillment: CreateOrderInput['fulfillment'];
-  delivery: { addressText: string; windowFrom: string; windowTo: string; cost: string };
+  /**
+   * Доставка. `addressId` — ссылка на выбранный адрес из книги клиента либо
+   * `null` при ручном вводе. `addressText` — снимок текста на момент заказа:
+   * правка адреса в книге не переписывает уже созданный заказ (решение №9).
+   */
+  delivery: {
+    addressId: string | null;
+    addressText: string;
+    windowFrom: string;
+    windowTo: string;
+    cost: string;
+  };
   discount: string;
+  /** Необязательный повод заказа (решение №7); свободный текст. */
+  reason: string;
   note: string;
   prepayment: {
     amount: string;
@@ -53,6 +67,7 @@ export type WizardField =
   | 'fulfillment'
   | 'discount'
   | 'total'
+  | 'reason'
   | `items.${number}.${'name' | 'qty' | 'unit' | 'unitPrice'}`
   | `delivery.${keyof OrderDraft['delivery']}`
   | `prepayment.${'amount' | 'method' | 'date' | 'time'}`;
@@ -62,16 +77,21 @@ function localTime(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-export function newOrderDraft(dueDate: unknown, now: Date): OrderDraft {
+export function newOrderDraft(
+  dueDate: unknown,
+  now: Date,
+  client: ClientOption | null = null,
+): OrderDraft {
   const localDay = toDateOnly(now);
   return {
-    client: null,
+    client,
     items: [],
     dueDate: isDateOnly(dueDate) ? dueDate : localDay,
     dueTime: '',
     fulfillment: 'pickup',
-    delivery: { addressText: '', windowFrom: '', windowTo: '', cost: '' },
+    delivery: { addressId: null, addressText: '', windowFrom: '', windowTo: '', cost: '' },
     discount: '',
+    reason: '',
     note: '',
     prepayment: { amount: '', method: 'cash', date: localDay, time: localTime(now), note: '' },
   };
@@ -81,6 +101,16 @@ export function previousWizardStep(step: WizardStep): WizardStep | null {
   return step === 2 ? 1 : step === 1 ? 0 : null;
 }
 
+/**
+ * Стартовый шаг мастера.
+ *
+ * Если клиент известен заранее (заказ открыт из карточки клиента), шаг выбора
+ * клиента пропускается — мастер начинается сразу с подбора изделий (дефект H).
+ */
+export function initialWizardStep(client: ClientOption | null): WizardStep {
+  return client === null ? 0 : 1;
+}
+
 export function nextWizardStep(step: WizardStep, issues: readonly WizardIssue[]): WizardStep {
   if (issues.some((issue) => issue.step === step)) return step;
   return step === 0 ? 1 : 2;
@@ -88,10 +118,12 @@ export function nextWizardStep(step: WizardStep, issues: readonly WizardIssue[])
 
 export function changeDraftClient(draft: OrderDraft, client: ClientOption | null): OrderDraft {
   if (draft.client?.id === client?.id) return { ...draft, client };
+  // Сменился клиент — прежняя адресная книга к нему не относится: снимаем
+  // ссылку и текст, чтобы адрес не «переехал» из карточки другого клиента.
   return {
     ...draft,
     client,
-    delivery: { ...draft.delivery, addressText: '', windowFrom: '', windowTo: '' },
+    delivery: { ...draft.delivery, addressId: null, addressText: '', windowFrom: '', windowTo: '' },
   };
 }
 
@@ -101,9 +133,60 @@ export function changeDraftFulfillment(
 ): OrderDraft {
   const delivery =
     fulfillment === 'pickup'
-      ? { addressText: '', windowFrom: '', windowTo: '', cost: '' }
+      ? { addressId: null, addressText: '', windowFrom: '', windowTo: '', cost: '' }
       : draft.delivery;
   return { ...draft, fulfillment, delivery };
+}
+
+/**
+ * Снимок текста адреса для заказа.
+ *
+ * Адрес книги и его детали складываются в одну строку: заказ хранит ровно
+ * текст (`orders.delivery_address_text`), а правка адреса в книге его не
+ * меняет. Детали показываются по-человечески («подъезд 2»), а не «2».
+ */
+export function addressSnapshotText(
+  address: Pick<ClientAddressView, 'address' | 'entrance' | 'floor' | 'intercom' | 'comment'>,
+): string {
+  return [
+    address.address.trim(),
+    address.entrance?.trim() ? `подъезд ${address.entrance.trim()}` : null,
+    address.floor?.trim() ? `этаж ${address.floor.trim()}` : null,
+    address.intercom?.trim() ? `код ${address.intercom.trim()}` : null,
+    address.comment?.trim() ? address.comment.trim() : null,
+  ]
+    .filter((part): part is string => part !== null && part !== '')
+    .join(', ');
+}
+
+/**
+ * Выбирает адрес из книги клиента: фиксирует снимок текста и ссылку.
+ *
+ * `null` («ввести адрес вручную») очищает и ссылку, и текст. Окно доставки и
+ * стоимость не трогаются — это отдельные поля формы, а не часть адреса.
+ */
+export function selectDraftAddress(
+  draft: OrderDraft,
+  address: ClientAddressView | null,
+): OrderDraft {
+  return {
+    ...draft,
+    delivery: {
+      ...draft.delivery,
+      addressId: address?.id ?? null,
+      addressText: address === null ? '' : addressSnapshotText(address),
+    },
+  };
+}
+
+/**
+ * Ручная правка текста адреса.
+ *
+ * Отвязанное от книги значение больше не соответствует сохранённому адресу,
+ * поэтому ссылка `addressId` снимается: заказ опирается только на снимок.
+ */
+export function editDraftAddressText(draft: OrderDraft, text: string): OrderDraft {
+  return { ...draft, delivery: { ...draft.delivery, addressId: null, addressText: text } };
 }
 
 export function newWizardItem(product?: ProductOption): WizardItem {
@@ -233,7 +316,13 @@ export function evaluateOrderDraft(
     }
     deliveryCost = optionalMoney(draft.delivery.cost);
     if (deliveryCost === null) issue(2, 'delivery.cost', 'Введите стоимость доставки от 0 ₽.');
-    delivery = { addressText, windowFrom, windowTo, cost: deliveryCost };
+    delivery = {
+      addressId: draft.delivery.addressId ?? null,
+      addressText,
+      windowFrom,
+      windowTo,
+      cost: deliveryCost,
+    };
   }
 
   const total =
@@ -293,6 +382,7 @@ export function evaluateOrderDraft(
           fulfillment: draft.fulfillment,
           delivery,
           discount,
+          reason: optionalText(draft.reason),
           note: optionalText(draft.note),
           prepayment,
         }

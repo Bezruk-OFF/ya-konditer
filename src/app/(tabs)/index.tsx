@@ -41,6 +41,8 @@ const ORDER_DETAIL_ROUTE = '/order/[id]';
 const NEW_ORDER_ROUTE = '/order/new';
 /** ЛК кондитера — вне таб-бара; вход только отсюда. */
 const PROFILE_ROUTE = '/profile';
+/** Каталог изделий — раздел справочника; открывается из шапки «Сегодня». */
+const CATALOG_ROUTE = '/catalog';
 
 /** Узел карты экранов Expo Router. */
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
@@ -204,11 +206,22 @@ function TodayContent() {
         */}
         <View style={styles.headerRow}>
           <Text style={styles.title}>Сегодня</Text>
-          <Button
-            title="Профиль"
-            variant="ghost"
-            onPress={() => router.push(PROFILE_ROUTE as Href)}
-          />
+          {/*
+            Каталог — не таб: изделия правят редко, вход нужен рядом с
+            ежедневными действиями, поэтому кнопка живёт в шапке «Сегодня».
+          */}
+          <View style={styles.headerActions}>
+            <Button
+              title="Каталог"
+              variant="ghost"
+              onPress={() => router.push(CATALOG_ROUTE as Href)}
+            />
+            <Button
+              title="Профиль"
+              variant="ghost"
+              onPress={() => router.push(PROFILE_ROUTE as Href)}
+            />
+          </View>
         </View>
         <Text style={styles.date}>{formatDateWithWeekday(day)}</Text>
         {canCreate ? (
@@ -294,6 +307,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
   },
   title: {
     fontSize: fontSize.display,
