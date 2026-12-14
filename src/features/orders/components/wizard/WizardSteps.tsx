@@ -1,12 +1,15 @@
-import { useFieldArray, useFormContext } from 'react-hook-form';
+import { Controller, useFieldArray, useFormContext } from 'react-hook-form';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRef, type ComponentRef } from 'react';
+import { useEffect, useRef, type ComponentRef } from 'react';
 
 import { FULFILLMENTS, PAYMENT_METHODS, UNITS } from '@/data/schema';
 import type { ClientAddressView } from '@/data/repositories/addresses';
 import type { PresetSuggestion } from '@/data/repositories/presets';
+import { formatKopecks } from '@/domain/money';
+import { useProductCost } from '@/features/recipes/hooks';
 import { Button } from '@/ui/Button';
 import { DatePicker } from '@/ui/DatePicker';
+import { Field } from '@/ui/Field';
 import { SheetTriggerContext } from '@/ui/Sheet';
 import { fontSize, palette, spacing } from '@/ui/theme';
 import {
@@ -17,6 +20,7 @@ import {
   type OrderDraft,
   type OrderDraftEvaluation,
   type WizardField,
+  type WizardItem,
 } from '../../orderWizard';
 import { WizardProductSheet } from './WizardCatalog';
 import {
@@ -50,6 +54,82 @@ function addressDetails(address: ClientAddressView): string | null {
       : null,
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+/**
+ * Себестоимость позиции с авто-подстановкой из рецепта (этап 4, §7.3).
+ *
+ * Для изделия с активным рецептом значение по умолчанию берётся из
+ * [`costForProduct()`](../../../../data/repositories/recipes.ts) через
+ * [`useProductCost()`](../../../recipes/hooks.ts) и помечается подписью «из
+ * рецепта»; поле остаётся редактируемым. Ручная правка снимает метку и не
+ * трогает рецепт — переопределение действует только на этот заказ. Без
+ * активного рецепта (или у разовой позиции) поведение прежнее: пустое поле и
+ * ручной ввод (мини-этап 3.2). Подстановка касается только новой позиции при
+ * создании заказа — снимки оформленных заказов неприкосновенны (§7.1).
+ */
+function WizardItemCostField({
+  index,
+  productId,
+  fromRecipe,
+  source,
+  error,
+}: {
+  index: number;
+  productId: string | null;
+  fromRecipe: boolean;
+  source: WizardItem['unitCostSource'];
+  error?: string;
+}) {
+  const { control, getValues, setValue } = useFormContext<OrderDraft>();
+  const { cost } = useProductCost(productId);
+  const autoCost = cost?.unitCost;
+  const applied = useRef(false);
+
+  // Авто-подстановка «один раз на позицию»: ручную правку не перебиваем, а при
+  // отсутствии активного рецепта оставляем поле пустым (ручной путь 3.2).
+  useEffect(() => {
+    if (applied.current) return;
+    if (source === 'recipe') {
+      applied.current = true;
+      return;
+    }
+    if (productId === null || autoCost === undefined) return;
+    applied.current = true;
+    if (getValues(`items.${index}.unitCost`).trim() === '') {
+      setValue(`items.${index}.unitCost`, formatKopecks(autoCost, { withSymbol: false }), {
+        shouldDirty: false,
+      });
+      setValue(`items.${index}.unitCostSource`, 'recipe', { shouldDirty: false });
+    }
+  }, [autoCost, getValues, index, productId, setValue, source]);
+
+  return (
+    <Controller
+      control={control}
+      name={`items.${index}.unitCost`}
+      render={({ field }) => (
+        <Field
+          label="Себестоимость за единицу, ₽ (необязательно)"
+          keyboardType="decimal-pad"
+          placeholder="0"
+          error={error}
+          hint={
+            fromRecipe
+              ? 'Себестоимость из рецепта — её можно изменить для этого заказа.'
+              : undefined
+          }
+          value={field.value}
+          onChangeText={(text) => {
+            field.onChange(text);
+            // Ручная правка снимает метку источника: значение больше не «из рецепта».
+            setValue(`items.${index}.unitCostSource`, undefined, { shouldDirty: true });
+          }}
+          onBlur={field.onBlur}
+        />
+      )}
+    />
+  );
 }
 
 export function WizardItemsStep({
@@ -131,11 +211,11 @@ export function WizardItemsStep({
               keyboardType="decimal-pad"
               error={error(`items.${index}.unitPrice`)}
             />
-            <DraftField
-              name={`items.${index}.unitCost`}
-              label="Себестоимость за единицу, ₽ (необязательно)"
-              keyboardType="decimal-pad"
-              placeholder="0"
+            <WizardItemCostField
+              index={index}
+              productId={item.productId}
+              fromRecipe={item.unitCostSource === 'recipe'}
+              source={item.unitCostSource}
               error={error(`items.${index}.unitCost`)}
             />
             <WizardHint>
