@@ -1,6 +1,7 @@
-import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
+import { router, Stack, useFocusEffect, useNavigation, usePreventRemove } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
+  Alert,
   BackHandler,
   KeyboardAvoidingView,
   Platform,
@@ -92,7 +93,6 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
   const [loaded, setLoaded] = useState<{ key: string; draft: ProductDraft | null } | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [saveError, setSaveError] = useState<string | undefined>();
-  const [exitRequested, setExitRequested] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
   const savingRef = useRef(false);
@@ -114,23 +114,37 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
   // Черновик — производное значение: правки, сохранённый ввод или изделие.
   const draft = useMemo<ProductDraft>(() => {
     if (edited !== null) return edited;
-    if (stored !== null) return stored;
+    // Несохранённый черновик восстанавливаем только для НОВОГО изделия. При
+    // редактировании показываем последнее явно сохранённое значение: иначе
+    // брошенные правки «восставали» при повторном входе в карточку.
+    if (productId === null && stored !== null) return stored;
     if (productId !== null && product !== undefined) return draftFromProduct(product);
     return emptyProductDraft();
   }, [edited, product, productId, stored]);
 
   // Автосохранение черновика с задержкой: диск не дёргается на каждую букву.
+  // Хранится только черновик НОВОГО изделия: незавершённый ввод при создании
+  // достаточно ценно сохранить, а брошенные правки существующего изделия —
+  // нет (их восстанавливать не нужно).
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || productId !== null) return;
     const timer = setTimeout(() => {
       void saveProductDraft(key, draft);
     }, AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [draft, hydrated, key]);
+  }, [draft, hydrated, key, productId]);
 
-  const update = useCallback((patch: Partial<ProductDraft>) => {
-    setEdited((current) => ({ ...(current ?? emptyProductDraft()), ...patch }));
-  }, []);
+  /**
+   * Основа первой правки — текущий черновик, а не пустой: иначе первое же
+   * изменение поля обнулило бы остальные загруженные значения. Актуальный
+   * `draft` берётся из замыкания.
+   */
+  const update = useCallback(
+    (patch: Partial<ProductDraft>) => {
+      setEdited((current) => ({ ...(current ?? draft), ...patch }));
+    },
+    [draft],
+  );
 
   const evaluation = evaluateProductDraft(draft);
   const fieldError = (field: keyof ProductDraft): string | undefined =>
@@ -146,31 +160,47 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
         draft.photoUri.trim() !== ''
       : !isSameProductDraft(draft, original);
 
-  const leave = useCallback(() => {
+  const navigation = useNavigation();
+
+  /**
+   * Отложенный выход: снимаем перехват (`leaving`) и выполняем переход уже
+   * после того, как React применит это состояние.
+   *
+   * Синхронно вызвать навигацию сразу после `setLeaving(true)` нельзя: пока
+   * `leaving` не применён, `usePreventRemove` продолжает перехватывать переход
+   * и подтверждение зацикливается — именно этот дефект делал выход
+   * невозможным. Переход выполняется следующим макротаском, когда блокировка
+   * уже снята.
+   */
+  const runExit = useCallback((fn: () => void) => {
     setLeaving(true);
-    onLeave();
-  }, [onLeave]);
+    setTimeout(fn, 0);
+  }, []);
 
-  const askExit = useCallback(() => setExitRequested(true), []);
+  /** Прямой выход без подтверждения (например, «К каталогу» у ненайденного изделия). */
+  const leave = useCallback(() => runExit(onLeave), [onLeave, runExit]);
 
-  const disablePrevention = usePreventRemove(!leaving && (isDirty || busy), () => {
+  usePreventRemove(!leaving && (isDirty || busy), ({ data }) => {
     if (savingRef.current || busy) return;
-    if (exitRequested) {
-      setExitRequested(false);
-      return;
-    }
-    askExit();
+    Alert.alert('Выйти без сохранения?', 'Изменения не сохранятся. В форме остались правки.', [
+      { text: 'Остаться', style: 'cancel' },
+      {
+        text: 'Выйти',
+        style: 'destructive',
+        onPress: () => runExit(() => navigation.dispatch(data.action)),
+      },
+    ]);
   });
 
   const finish = useCallback(
     (id: string) => {
-      setLeaving(true);
-      disablePrevention();
-      if (onSaved !== undefined) onSaved(id);
-      else if (router.canGoBack()) router.back();
-      else router.replace('/catalog');
+      runExit(() => {
+        if (onSaved !== undefined) onSaved(id);
+        else if (router.canGoBack()) router.back();
+        else router.replace('/catalog');
+      });
     },
-    [disablePrevention, onSaved],
+    [onSaved, runExit],
   );
 
   const save = async () => {
@@ -199,11 +229,17 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
     }
   };
 
+  /**
+   * Выход по кнопке и системному «назад».
+   *
+   * Всегда идём через `onLeave()`: если есть несохранённые правки, навигацию
+   * перехватит `usePreventRemove` и покажет подтверждение; если нет — переход
+   * произойдёт сразу.
+   */
   const back = useCallback(() => {
     if (savingRef.current || busy || leaving) return;
-    if (isDirty) askExit();
-    else leave();
-  }, [askExit, busy, isDirty, leave, leaving]);
+    onLeave();
+  }, [busy, leaving, onLeave]);
 
   useFocusEffect(
     useCallback(() => {
@@ -226,6 +262,11 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      {/*
+        Жест-возврат свайпом отключён: вместе с `usePreventRemove` на iOS он
+        «залипает» (экран отъезжает и возвращается) — это рекомендация
+        навигатора. Выход доступен кнопкой «Назад» и системной кнопкой назад.
+      */}
       <Stack.Screen options={{ gestureEnabled: false }} />
       <KeyboardAvoidingView
         style={styles.keyboard}
