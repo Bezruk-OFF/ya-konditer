@@ -35,6 +35,8 @@ import { createAddressesRepository } from '@/data/repositories/addresses';
 import type { AddressesRepository } from '@/data/repositories/addresses';
 import { createClientsRepository } from '@/data/repositories/clients';
 import type { ClientsRepository } from '@/data/repositories/clients';
+import { createIngredientsRepository } from '@/data/repositories/ingredients';
+import type { IngredientsRepository } from '@/data/repositories/ingredients';
 import { createOrdersRepository } from '@/data/repositories/orders';
 import type { OrdersRepository } from '@/data/repositories/orders';
 import { createPaymentsRepository } from '@/data/repositories/payments';
@@ -45,6 +47,8 @@ import { createPresetsRepository } from '@/data/repositories/presets';
 import type { PresetsRepository } from '@/data/repositories/presets';
 import { createProfileRepository } from '@/data/repositories/profile';
 import type { ProfileRepository } from '@/data/repositories/profile';
+import { createRecipesRepository } from '@/data/repositories/recipes';
+import type { RecipesRepository } from '@/data/repositories/recipes';
 import { createSettingsRepository } from '@/data/settings';
 import type { SettingsRepository } from '@/data/settings';
 import type { RepositoryDeps } from '@/data/repositories/types';
@@ -126,6 +130,10 @@ export interface TestContext {
   presets: PresetsRepository;
   payments: PaymentsRepository;
   products: ProductsRepository;
+  /** Справочник ингредиентов (этап 4). */
+  ingredients: IngredientsRepository;
+  /** Рецепты изделий и расчёт себестоимости (этап 4). */
+  recipes: RecipesRepository;
   settings: SettingsRepository;
   profile: ProfileRepository;
   deps: RepositoryDeps;
@@ -188,6 +196,8 @@ export function createTestContext(options: string | TestContextOptions = {}): Te
     now: () => currentNow,
   };
 
+  const settings = createSettingsRepository(db, { now: () => currentNow });
+
   return {
     raw,
     db,
@@ -197,7 +207,9 @@ export function createTestContext(options: string | TestContextOptions = {}): Te
     presets: createPresetsRepository(db, deps),
     payments: createPaymentsRepository(db, deps),
     products: createProductsRepository(db, deps),
-    settings: createSettingsRepository(db, { now: () => currentNow }),
+    ingredients: createIngredientsRepository(db, deps, { settings }),
+    recipes: createRecipesRepository(db, deps, { settings }),
+    settings,
     profile: createProfileRepository(db, { now: () => currentNow }),
     deps,
     nextId: () => createId(),

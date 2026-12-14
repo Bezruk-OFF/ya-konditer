@@ -120,11 +120,14 @@ describe('применение миграций', () => {
       'confectioner_profile',
       'date_title_presets',
       'expenses',
+      'ingredients',
       'order_items',
       'order_reason_presets',
       'orders',
       'payments',
       'products',
+      'recipe_items',
+      'recipes',
       'settings',
     ]);
 

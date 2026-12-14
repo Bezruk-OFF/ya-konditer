@@ -40,6 +40,7 @@ describe('реестр настроек: дефолты', () => {
       tax_in_net_profit: true,
       labor_rate_per_hour: 0,
       packaging_cost_default: 0,
+      target_margin_percent: 30,
     });
 
     // Дефолты не засеваются: база осталась пустой.
@@ -402,6 +403,7 @@ describe('демо-значения seed — корректные переопр
       ['tax_in_net_profit', 'true'],
       ['labor_rate_per_hour', '50000'],
       ['packaging_cost_default', '5000'],
+      ['target_margin_percent', '30'],
       ['daily_order_limit', '3'],
       ['daily_order_limit_enabled', 'true'],
       ['calendar_significant_dates_enabled', 'false'],
@@ -425,6 +427,7 @@ describe('демо-значения seed — корректные переопр
       tax_in_net_profit: true,
       labor_rate_per_hour: 50000,
       packaging_cost_default: 5000,
+      target_margin_percent: 30,
       daily_order_limit: 3,
       daily_order_limit_enabled: true,
       calendar_significant_dates_enabled: false,

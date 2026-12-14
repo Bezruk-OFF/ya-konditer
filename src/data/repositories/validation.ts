@@ -389,6 +389,130 @@ export const saveConfectionerProfileSchema = z.object({
   note: profileTextField,
 });
 
+/* ─────────────────────────────────────────────────────────────────────────
+ * Ингредиенты и рецепты (этап 4, §5 `plans/STAGE-4-RECIPES.md`)
+ *
+ * Валидация действует на границе репозитория: экран можно обойти, запись
+ * в базу — нет. Инварианты дублируют §5.1/§5.2 — непустое имя, положительная
+ * фасовка, неотрицательная цена, отход `0..100`, положительный выход,
+ * неотрицательный труд и упаковка, минимум одна строка рецепта.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Размер фасовки: положительное конечное число. */
+const packSizeSchema = z.number().refine((value) => Number.isFinite(value) && value > 0, {
+  message: 'Размер фасовки должен быть больше нуля',
+});
+
+/** Положительное конечное количество (для `qty` и `yieldQty`). */
+const positiveQuantitySchema = z.number().refine((value) => Number.isFinite(value) && value > 0, {
+  message: 'Количество должно быть больше нуля',
+});
+
+/** Отход: доля `0..100` включительно, дробная допустима. */
+const wastePercentSchema = z
+  .number()
+  .refine((value) => Number.isFinite(value) && value >= 0 && value <= 100, {
+    message: 'Отход должен быть от 0 до 100 процентов',
+  });
+
+/** Вход создания ингредиента. `baseUnitPrice` считает репозиторий, не форма. */
+export const createIngredientSchema = z.object({
+  name: z.string().trim().min(1, { message: 'Название ингредиента обязательно' }),
+  unit: unitSchema,
+  packPrice: nonNegativeKopecks.optional().default(0),
+  packSize: packSizeSchema.optional().default(1),
+  supplier: nullableText.optional().default(null),
+});
+
+/**
+ * Вход обновления ингредиента. Отсутствующий ключ означает «не менять»;
+ * `baseUnitPrice` не принимается — его материализует репозиторий.
+ */
+export const updateIngredientSchema = z.object({
+  name: z.string().trim().min(1, { message: 'Название ингредиента обязательно' }).optional(),
+  unit: unitSchema.optional(),
+  packPrice: nonNegativeKopecks.optional(),
+  packSize: packSizeSchema.optional(),
+  supplier: nullableText.optional(),
+});
+
+/** Новые цена и фасовка для `priceImpact`/`applyPriceChange`. */
+export const priceChangeSchema = z.object({
+  packPrice: nonNegativeKopecks,
+  packSize: packSizeSchema,
+});
+
+/** Строка рецепта на входе создания и обновления. */
+export const recipeItemSchema = z.object({
+  ingredientId: z.string().min(1, { message: 'Ингредиент обязателен' }),
+  qty: positiveQuantitySchema,
+  unit: unitSchema,
+  wastePct: wastePercentSchema.optional().default(0),
+});
+
+/** Вход создания рецепта изделия. */
+export const createRecipeSchema = z.object({
+  productId: z.string().min(1, { message: 'Изделие обязательно' }),
+  name: nullableText.optional().default(null),
+  yieldQty: positiveQuantitySchema.optional().default(1),
+  yieldUnit: unitSchema.optional().default('pcs'),
+  laborMinutes: z
+    .number()
+    .refine((value) => Number.isSafeInteger(value) && value >= 0, {
+      message: 'Труд не может быть отрицательным',
+    })
+    .optional()
+    .default(0),
+  packagingCost: nonNegativeKopecks.nullish(),
+  note: nullableText.optional().default(null),
+  items: z.array(recipeItemSchema).min(1, { message: 'Нужна хотя бы одна строка рецепта' }),
+});
+
+/**
+ * Вход обновления рецепта: всё, кроме `productId` (рецепт переносится между
+ * изделиями отдельно, через архив и создание нового). `items` заменяет набор
+ * строк целиком.
+ */
+export const updateRecipeSchema = z.object({
+  name: nullableText.optional(),
+  yieldQty: positiveQuantitySchema.optional(),
+  yieldUnit: unitSchema.optional(),
+  laborMinutes: z
+    .number()
+    .refine((value) => Number.isSafeInteger(value) && value >= 0, {
+      message: 'Труд не может быть отрицательным',
+    })
+    .optional(),
+  packagingCost: nonNegativeKopecks.nullish(),
+  note: nullableText.optional(),
+  items: z
+    .array(recipeItemSchema)
+    .min(1, { message: 'Нужна хотя бы одна строка рецепта' })
+    .optional(),
+});
+
+/** Вход предпросмотра себестоимости без записи (`costOf`). */
+export const recipeCostSchema = z.object({
+  yieldQty: positiveQuantitySchema,
+  laborMinutes: z
+    .number()
+    .refine((value) => Number.isSafeInteger(value) && value >= 0, {
+      message: 'Труд не может быть отрицательным',
+    })
+    .optional()
+    .default(0),
+  packagingCost: nonNegativeKopecks.nullish(),
+  items: z.array(recipeItemSchema).min(1, { message: 'Нужна хотя бы одна строка рецепта' }),
+});
+
+export type CreateIngredientParsed = z.output<typeof createIngredientSchema>;
+export type UpdateIngredientParsed = z.output<typeof updateIngredientSchema>;
+export type PriceChangeParsed = z.output<typeof priceChangeSchema>;
+export type RecipeItemParsed = z.output<typeof recipeItemSchema>;
+export type CreateRecipeParsed = z.output<typeof createRecipeSchema>;
+export type UpdateRecipeParsed = z.output<typeof updateRecipeSchema>;
+export type RecipeCostParsed = z.output<typeof recipeCostSchema>;
+
 export type CreateOrderSchemaInput = z.input<typeof createOrderSchema>;
 export type CreateOrderParsed = z.output<typeof createOrderSchema>;
 export type AddPaymentParsed = z.output<typeof addPaymentSchema>;

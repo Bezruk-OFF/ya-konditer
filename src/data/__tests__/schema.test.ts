@@ -35,11 +35,14 @@ import {
   confectionerProfile,
   dateTitlePresets,
   expenses,
+  ingredients,
   orderItems,
   orderReasonPresets,
   orders,
   payments,
   products,
+  recipeItems,
+  recipes,
   settings,
 } from '@/data/schema';
 import {
@@ -68,6 +71,10 @@ const TABLES: (readonly [string, SQLiteTable])[] = [
   ['order_reason_presets', orderReasonPresets],
   ['date_title_presets', dateTitlePresets],
   ['confectioner_profile', confectionerProfile],
+  // Этап 4: справочник ингредиентов и рецепты изделий.
+  ['ingredients', ingredients],
+  ['recipes', recipes],
+  ['recipe_items', recipeItems],
 ];
 
 const TABLE_BY_NAME = new Map<string, SQLiteTable>(TABLES);
@@ -128,7 +135,7 @@ function indexNames(target: SQLiteTable): string[] {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('состав схемы', () => {
-  it('описывает таблицы этапов 1–3 и профиль кондитера', () => {
+  it('описывает таблицы этапов 1–4 и профиль кондитера', () => {
     const names = TABLES.map(([expected, target]) => {
       expect(sqlName(target)).toBe(expected);
       return expected;
@@ -149,6 +156,9 @@ describe('состав схемы', () => {
       'order_reason_presets',
       'date_title_presets',
       'confectioner_profile',
+      'ingredients',
+      'recipes',
+      'recipe_items',
     ]);
   });
 
@@ -299,6 +309,11 @@ describe('денежные колонки', () => {
     ['order_items', 'unit_cost'],
     ['payments', 'amount'],
     ['expenses', 'amount'],
+    // Этап 4: цены ингредиентов и себестоимость рецепта — тоже копейки.
+    ['ingredients', 'pack_price'],
+    ['ingredients', 'base_unit_price'],
+    ['recipes', 'packaging_cost'],
+    ['recipe_items', 'price_snapshot'],
   ];
 
   it.each(MONEY_COLUMNS)('%s.%s хранится целым числом', (tableName, columnName) => {
@@ -315,8 +330,17 @@ describe('денежные колонки', () => {
       }
     }
 
-    // Дробное значение допустимо только у количества: 1,5 кг торта — норма.
-    expect(realColumns).toEqual(['order_items.qty']);
+    // Дробное значение допустимо только у количеств: 1,5 кг торта — норма,
+    // фасовка 0,5 кг и отход 12,5 % — тоже.
+    expect(realColumns.sort()).toEqual(
+      [
+        'order_items.qty',
+        'ingredients.pack_size',
+        'recipes.yield_qty',
+        'recipe_items.qty',
+        'recipe_items.waste_pct',
+      ].sort(),
+    );
   });
 
   it('количество позиции допускает дробное значение', () => {
@@ -346,6 +370,10 @@ describe('внешние ключи', () => {
     ['order_items', 'product_id', 'products', 'set null'],
     ['payments', 'order_id', 'orders', 'cascade'],
     ['expenses', 'order_id', 'orders', 'set null'],
+    // Этап 4: рецепт следует за изделием, строки — за рецептом и ингредиентом.
+    ['recipes', 'product_id', 'products', 'cascade'],
+    ['recipe_items', 'recipe_id', 'recipes', 'cascade'],
+    ['recipe_items', 'ingredient_id', 'ingredients', 'restrict'],
   ];
 
   it.each(EXPECTED)(
@@ -396,10 +424,27 @@ describe('индексы', () => {
     ['expenses', 'idx_expenses_order_id'],
     ['order_reason_presets', 'idx_order_reason_presets_normalized'],
     ['date_title_presets', 'idx_date_title_presets_normalized'],
+    // Этап 4: справочник ингредиентов и строки рецепта.
+    ['ingredients', 'idx_ingredients_name'],
+    ['recipes', 'idx_recipes_product_id'],
+    ['recipe_items', 'idx_recipe_items_recipe_id'],
+    ['recipe_items', 'idx_recipe_items_ingredient_id'],
   ];
 
   it.each(EXPECTED_INDEXES)('таблица %s имеет индекс %s', (tableName, indexName) => {
     expect(indexNames(table(tableName))).toContain(indexName);
+  });
+
+  it('рецепты имеют частичный уникальный индекс «один активный на изделие»', () => {
+    const config = getTableConfig(recipes);
+    const unique = config.indexes.find(
+      (index) => index.config.name === 'idx_recipes_product_id_active',
+    );
+
+    expect(unique?.config.unique).toBe(true);
+    expect(unique?.config.columns).toHaveLength(1);
+    // Частичность — ключ к тому, что архивный рецепт не мешает новому.
+    expect(unique?.config.where).toBeDefined();
   });
 
   it('композитный индекс покрывает фильтр «статус + срок»', () => {
@@ -615,5 +660,53 @@ describe('значения по умолчанию', () => {
     // а не в DDL: SQLite не умеет отдать ISO-8601 с часовым поясом.
     expect(createdAt?.hasDefault).toBe(true);
     expect(typeof createdAt?.defaultFn).toBe('function');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Этап 4: ингредиенты и рецепты
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('схема этапа 4: ингредиенты и рецепты', () => {
+  it('ingredients хранит цену за базовую единицу целыми копейками', () => {
+    const types = columnTypes(ingredients);
+    const unit = getTableConfig(ingredients).columns.find((column) => column.name === 'unit');
+
+    expect(types.get('pack_price')).toBe('SQLiteInteger');
+    expect(types.get('base_unit_price')).toBe('SQLiteInteger');
+    // Фасовка — количество, поэтому `real` (0,5 кг — норма).
+    expect(types.get('pack_size')).toBe('SQLiteReal');
+    expect(unit?.enumValues).toEqual([...UNITS]);
+    // Мягкое удаление: справочник не удаляется физически.
+    expect(getTableConfig(ingredients).columns.find((c) => c.name === 'archived_at')?.notNull).toBe(
+      false,
+    );
+  });
+
+  it('recipes хранит выход, труд и упаковку с правильными типами', () => {
+    const types = columnTypes(recipes);
+
+    expect(types.get('yield_qty')).toBe('SQLiteReal');
+    expect(types.get('labor_minutes')).toBe('SQLiteInteger');
+    // Упаковка необязательна: `NULL` → настройка по умолчанию.
+    expect(types.get('packaging_cost')).toBe('SQLiteInteger');
+    expect(getTableConfig(recipes).columns.find((c) => c.name === 'packaging_cost')?.notNull).toBe(
+      false,
+    );
+  });
+
+  it('recipe_items хранит снимок цены целым и количество дробным', () => {
+    const types = columnTypes(recipeItems);
+
+    expect(types.get('price_snapshot')).toBe('SQLiteInteger');
+    expect(types.get('qty')).toBe('SQLiteReal');
+    expect(types.get('waste_pct')).toBe('SQLiteReal');
+  });
+
+  it('у каждой таблицы этапа 4 есть первичный ключ UUID', () => {
+    for (const target of [ingredients, recipes, recipeItems]) {
+      const primary = getTableConfig(target).columns.find((column) => column.primary);
+      expect(primary?.columnType).toBe('SQLiteText');
+    }
   });
 });

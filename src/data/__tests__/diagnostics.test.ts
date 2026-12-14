@@ -90,6 +90,9 @@ describe('readDatabaseStatus', () => {
       'client_socials',
       'client_significant_dates',
       'products',
+      'ingredients',
+      'recipes',
+      'recipe_items',
       'orders',
       'order_items',
       'payments',
@@ -174,7 +177,7 @@ describe('readDatabaseStatus', () => {
     expect(status.migrationsTableExists).toBe(false);
     expect(status.appliedMigrations).toEqual([]);
     // Схема при этом на месте — читается остальное состояние.
-    expect(status.tables).toHaveLength(14);
+    expect(status.tables).toHaveLength(17);
   });
 
   it('не скрывает отсутствующую таблицу схемы', () => {

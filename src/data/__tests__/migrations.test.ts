@@ -144,10 +144,37 @@ describe('DDL миграций', () => {
     'client_significant_dates',
     'order_reason_presets',
     'date_title_presets',
+    // Таблицы этапа 4 добавлены прямой миграцией 0004.
+    'ingredients',
+    'recipes',
+    'recipe_items',
   ];
 
   it.each(TABLES)('создаёт таблицу %s', (table) => {
     expect(DDL).toContain(`CREATE TABLE \`${table}\``);
+  });
+
+  it('миграция 0004 создаёт индексы ингредиентов и рецептов', () => {
+    const INDEXES = [
+      'idx_ingredients_name',
+      'idx_recipe_items_recipe_id',
+      'idx_recipe_items_ingredient_id',
+      'idx_recipes_product_id',
+      // Частичный уникальный: один активный рецепт на изделие.
+      'idx_recipes_product_id_active',
+    ];
+
+    for (const index of INDEXES) {
+      expect({
+        index,
+        created:
+          DDL.includes(`CREATE INDEX \`${index}\``) ||
+          DDL.includes(`CREATE UNIQUE INDEX \`${index}\``),
+      }).toEqual({
+        index,
+        created: true,
+      });
+    }
   });
 
   it('не пересоздаёт таблицы через DROP — данные пользователя не должны удаляться', () => {
@@ -171,6 +198,11 @@ describe('DDL миграций', () => {
       'unit_price',
       'unit_cost',
       'amount',
+      // Этап 4: деньги ингредиентов и рецептов остаются целыми копейками.
+      'pack_price',
+      'base_unit_price',
+      'packaging_cost',
+      'price_snapshot',
     ];
 
     for (const column of MONEY_COLUMNS) {
@@ -181,13 +213,15 @@ describe('DDL миграций', () => {
     }
   });
 
-  it('дробным остаётся только количество позиции', () => {
+  it('дробными остаются только количества', () => {
+    // `real` — это количество: фасовка, количество строки, отход и выход
+    // рецепта допускают дробные значения (1,5 кг). Деньги — только `integer`.
     const realColumns = DDL.split('\n')
       .filter((line) => line.includes(' real '))
       .map((line) => line.trim());
 
-    expect(realColumns).toHaveLength(1);
-    expect(realColumns[0]).toContain('`qty` real');
+    const names = realColumns.map((line) => line.replace(/^`([^`]+)`.*$/, '$1'));
+    expect(names.sort()).toEqual(['pack_size', 'qty', 'qty', 'waste_pct', 'yield_qty'].sort());
   });
 
   it.each([
@@ -195,6 +229,10 @@ describe('DDL миграций', () => {
     ['order_id', 'orders', 'cascade'],
     ['product_id', 'products', 'set null'],
     ['delivery_address_id', 'client_addresses', 'set null'],
+    // Этап 4: рецепты следуют за изделием, строки — за рецептом и ингредиентом.
+    ['product_id', 'products', 'cascade'],
+    ['recipe_id', 'recipes', 'cascade'],
+    ['ingredient_id', 'ingredients', 'restrict'],
   ])('внешний ключ %s → %s удаляется по правилу %s', (column, foreignTable, action) => {
     const expected = `FOREIGN KEY (\`${column}\`) REFERENCES \`${foreignTable}\`(\`id\`) ON UPDATE no action ON DELETE ${action}`;
     expect(DDL).toContain(expected);
