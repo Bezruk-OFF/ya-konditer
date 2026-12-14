@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams, type Href } from 'expo-router';
+import { router, useLocalSearchParams, useSitemap, type Href } from 'expo-router';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -25,6 +25,16 @@ import { fontSize, palette, spacing } from '@/ui/theme';
  */
 
 const EDIT_ROUTE = '/catalog/edit';
+const RECIPE_ROUTE = '/recipe/[productId]';
+
+/** Узел карты экранов Expo Router. */
+type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
+
+/** Проверяет наличие маршрута в карте экранов, чтобы кнопка не вела на 404. */
+function hasRoute(node: RouteNode | null, path: string): boolean {
+  if (node === null) return false;
+  return node.href === path || node.children.some((child) => hasRoute(child, path));
+}
 
 export default function ProductScreen() {
   if (!isDatabaseSupported()) {
@@ -50,6 +60,9 @@ function ProductContent() {
   const params = useLocalSearchParams<{ id?: string }>();
   const id = params.id === undefined || params.id === '' ? null : params.id;
 
+  const sitemap = useSitemap();
+  const canOpenRecipe = hasRoute(sitemap, RECIPE_ROUTE);
+
   const { product, isLoading, isError, settled, error, reload } = useCatalogProduct(id);
   const archive = useArchiveProduct();
   const restore = useRestoreProduct();
@@ -61,6 +74,16 @@ function ProductContent() {
 
   const edit = () => {
     if (id !== null) router.push({ pathname: EDIT_ROUTE, params: { id } } as Href);
+  };
+
+  /**
+   * Редактор рецепта изделия. Маршрут в корневом стеке, поэтому проверяем
+   * его наличие через карту экранов, чтобы кнопка не вела в никуда.
+   */
+  const openRecipe = () => {
+    if (id !== null && canOpenRecipe) {
+      router.push({ pathname: RECIPE_ROUTE, params: { productId: id } } as Href);
+    }
   };
 
   const confirmArchive = () => {
@@ -152,6 +175,7 @@ function ProductContent() {
           <ProductCard
             product={product}
             onEdit={edit}
+            onOpenRecipe={canOpenRecipe ? openRecipe : undefined}
             onArchive={confirmArchive}
             onRestore={confirmRestore}
             busy={archive.busy || restore.busy}

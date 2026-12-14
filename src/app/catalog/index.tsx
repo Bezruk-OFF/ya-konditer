@@ -53,6 +53,8 @@ import { fontSize, palette, radius, spacing } from '@/ui/theme';
 
 const PRODUCT_DETAIL_ROUTE = '/catalog/[id]';
 const NEW_PRODUCT_ROUTE = '/catalog/new';
+/** Справочник ингредиентов — соседний раздел; вход из шапки каталога (§7.2). */
+const INGREDIENTS_ROUTE = '/ingredients';
 const SEARCH_DEBOUNCE_MS = 300;
 
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
@@ -88,6 +90,7 @@ function CatalogContent() {
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, PRODUCT_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_PRODUCT_ROUTE);
+  const canOpenIngredients = hasRoute(sitemap, INGREDIENTS_ROUTE);
 
   // Поле поиска живёт в локальном состоянии, а в кэш строка попадает с
   // задержкой: список не перечитывается на каждую букву, но ввод не «лагает».
@@ -123,6 +126,12 @@ function CatalogContent() {
     if (canCreate) router.push(NEW_PRODUCT_ROUTE as Href);
   };
 
+  /** Выход из каталога. Кнопка нужна, чтобы не полагаться только на системный «назад». */
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
+
   const resetFilters = () => {
     clearTimeout(debounceRef.current);
     setQueryInput('');
@@ -140,20 +149,41 @@ function CatalogContent() {
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <View style={styles.panel}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Назад"
+          hitSlop={8}
+          onPress={goBack}
+          style={styles.backButton}
+        >
+          <Text style={styles.back}>Назад</Text>
+        </Pressable>
         <View style={styles.titleRow}>
           <Text accessibilityRole="header" style={styles.title}>
             Каталог
           </Text>
-          {filtersActive ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Сбросить фильтры каталога"
-              hitSlop={8}
-              onPress={resetFilters}
-            >
-              <Text style={styles.reset}>Сбросить</Text>
-            </Pressable>
-          ) : null}
+          <View style={styles.titleActions}>
+            {canOpenIngredients ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Открыть справочник ингредиентов"
+                hitSlop={8}
+                onPress={() => router.push(INGREDIENTS_ROUTE as Href)}
+              >
+                <Text style={styles.headerLink}>Ингредиенты</Text>
+              </Pressable>
+            ) : null}
+            {filtersActive ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Сбросить фильтры каталога"
+                hitSlop={8}
+                onPress={resetFilters}
+              >
+                <Text style={styles.reset}>Сбросить</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         <TextInput
@@ -387,7 +417,11 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
+  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
+  backButton: { minHeight: 44, justifyContent: 'center', alignItems: 'flex-start' },
   reset: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
+  headerLink: { fontSize: fontSize.body, fontWeight: '600', color: palette.caramel },
+  titleActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
   input: {
     backgroundColor: palette.surface,
     borderColor: palette.borderStrong,

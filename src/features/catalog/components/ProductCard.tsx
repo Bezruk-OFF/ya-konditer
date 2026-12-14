@@ -24,6 +24,12 @@ export type ProductCardProps = {
   product: ProductView;
   /** Открывает форму редактирования. */
   onEdit: () => void;
+  /**
+   * Открывает редактор рецепта изделия; отсутствует, пока маршрут недоступен
+   * или рецепты неприменимы. Авто-себестоимость позиции заказа появляется
+   * только у изделия с рецептом (§5.3).
+   */
+  onOpenRecipe?: () => void;
   /** Архивирует изделие; экран отвечает за подтверждение. */
   onArchive: () => void;
   /** Возвращает изделие из архива. */
@@ -34,6 +40,7 @@ export type ProductCardProps = {
 export function ProductCard({
   product,
   onEdit,
+  onOpenRecipe,
   onArchive,
   onRestore,
   busy = false,
@@ -71,6 +78,9 @@ export function ProductCard({
 
         <View style={styles.actions}>
           <Button title="Редактировать" variant="secondary" onPress={onEdit} disabled={busy} />
+          {onOpenRecipe !== undefined ? (
+            <Button title="Рецепт" variant="secondary" onPress={onOpenRecipe} disabled={busy} />
+          ) : null}
         </View>
       </Card>
 
@@ -86,6 +96,10 @@ export function ProductCard({
         <Text style={styles.text}>
           Базовая цена — только подсказка мастеру заказа. В сам заказ записывается снимок названия и
           цены, поэтому изменение каталога не переписывает прошлые заказы.
+        </Text>
+        <Text style={styles.text}>
+          Рецепт задаёт состав изделия. По нему приложение считает себестоимость единицы и
+          предлагает рекомендуемую цену по целевой марже.
         </Text>
       </Card>
 

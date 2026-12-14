@@ -10,6 +10,7 @@ import { DATABASE_NAME } from '@/data/db';
 import { CatalogServiceProvider } from '@/features/catalog/CompositionProvider';
 import { ClientsServiceProvider } from '@/features/clients/CompositionProvider';
 import { OrdersServiceProvider } from '@/features/orders/CompositionProvider';
+import { RecipesServiceProvider } from '@/features/recipes/CompositionProvider';
 import { palette } from '@/ui/theme';
 
 /**
@@ -56,6 +57,13 @@ export default function RootLayout() {
           <Stack.Screen name="client" />
           <Stack.Screen name="catalog" />
           {/*
+            Справочник ингредиентов и редактор рецепта — разделы этапа 4.
+            Живут рядом с каталогом, вне таб-бара: ингредиенты и рецепты правят
+            адресно, а не переключают вкладки (§7.2, §8 плана).
+          */}
+          <Stack.Screen name="ingredients" />
+          <Stack.Screen name="recipe" />
+          {/*
             ЛК живёт ВНЕ таб-бара (§5): маршрут `/profile` — сосед вкладок
             в корневом Stack, а не шестая вкладка. Настройки нужны редко
             и не должны отнимать место у ежедневных действий.
@@ -78,7 +86,13 @@ export default function RootLayout() {
               внутри `OrdersServiceProvider`, чтобы видеть общий экземпляр базы
               и `deps`. Каталог разделяет с заказами репозиторий изделий. */}
           <ClientsServiceProvider>
-            <CatalogServiceProvider>{screens}</CatalogServiceProvider>
+            <CatalogServiceProvider>
+              {/* Рецепты читают справочник ингредиентов и изделия: провайдер
+                  живёт внутри каталога и сервиса заказов, чтобы видеть тот же
+                  экземпляр базы. Кэш рецептов не инвалидирует заказы — снимки
+                  неприкосновенны (§7.1). */}
+              <RecipesServiceProvider>{screens}</RecipesServiceProvider>
+            </CatalogServiceProvider>
           </ClientsServiceProvider>
         </OrdersServiceProvider>
       </DatabaseProvider>

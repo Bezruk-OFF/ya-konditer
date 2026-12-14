@@ -141,6 +141,7 @@ function ProfileContent() {
 
         <SettingsSection settings={settings} api={api} />
         <ProfileSection service={service} />
+        <ReferenceSection />
         <InfoSection onOpenHelp={() => setHelpOpen(true)} />
 
         <Sheet
@@ -310,6 +311,40 @@ function SettingsSection({
           ) : null}
         </Card>
       )}
+    </Section>
+  );
+}
+
+/**
+ * Раздел «Справочники»: вход в справочник ингредиентов.
+ *
+ * Ингредиенты — не таб: их правят редко, вход нужен рядом с настройками
+ * мастерской. Каталог изделий открывается из шапки «Сегодня», а ингредиенты —
+ * отсюда и из каталога (§7.2). Новый таб не добавляется — вкладок по-прежнему
+ * пять (§8 плана).
+ */
+function ReferenceSection() {
+  return (
+    <Section title="Справочники">
+      <Card>
+        <Text style={styles.body}>
+          Ингредиенты хранят цену и фасовку. По ним считается себестоимость рецептов изделий.
+        </Text>
+        <Button
+          title="Ингредиенты"
+          variant="secondary"
+          onPress={() => router.push('/ingredients')}
+          fullWidth
+          style={styles.inlineAction}
+        />
+        <Button
+          title="Каталог изделий"
+          variant="ghost"
+          onPress={() => router.push('/catalog')}
+          fullWidth
+          style={styles.inlineAction}
+        />
+      </Card>
     </Section>
   );
 }
