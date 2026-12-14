@@ -29,11 +29,11 @@
 
 ### Связь с соседними этапами
 
-| Этап | Что даёт этапу 4 | Что этап 4 не трогает |
-| --- | --- | --- |
-| 3 (клиенты, каталог) | Таблица `products`, CRUD каталога, `order_items.unit_cost`, `orders.cost_snapshot`, домен [`margin.ts`](../src/domain/margin.ts:1) | Клиентские сценарии, адреса, значимые даты |
-| 3.2 (мини-этап, §10) | Ручной ввод себестоимости позиции и блок маржи в карточке заказа — путь, который переиспользует авто-расчёт | — |
-| 5 (финансы) | Потребует себестоимость изделий из снимков заказов | Модель дополнительных расходов, налог, отчёты |
+| Этап                 | Что даёт этапу 4                                                                                                                   | Что этап 4 не трогает                         |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| 3 (клиенты, каталог) | Таблица `products`, CRUD каталога, `order_items.unit_cost`, `orders.cost_snapshot`, домен [`margin.ts`](../src/domain/margin.ts:1) | Клиентские сценарии, адреса, значимые даты    |
+| 3.2 (мини-этап, §10) | Ручной ввод себестоимости позиции и блок маржи в карточке заказа — путь, который переиспользует авто-расчёт                        | —                                             |
+| 5 (финансы)          | Потребует себестоимость изделий из снимков заказов                                                                                 | Модель дополнительных расходов, налог, отчёты |
 
 **Границы мини-этапа 3.2 не втягиваются в этап 4** и наоборот: 3.2 — ручная себестоимость разовой позиции, этап 4 — автоматический расчёт по рецепту.
 
@@ -54,23 +54,23 @@ flowchart TD
 
 ## 2. Файлы и зоны ответственности
 
-| Место | Назначение |
-| --- | --- |
-| [`src/data/schema.ts`](../src/data/schema.ts:1) | Новые таблицы `ingredients`, `recipes`, `recipe_items`, связи и типы |
-| [`src/data/migrations/0004_*.sql`](../src/data/migrations/) | Прямая аддитивная миграция: создание трёх таблиц и индексов |
-| [`src/data/repositories/ingredients.ts`](../src/data/repositories/) | Репозиторий ингредиентов: CRUD, поиск, влияние цены |
-| [`src/data/repositories/recipes.ts`](../src/data/repositories/) | Репозиторий рецептов: чтение, запись, расчёт себестоимости |
-| [`src/data/repositories/validation.ts`](../src/data/repositories/validation.ts:1) | Zod-схемы входа ингредиентов и рецептов |
-| [`src/domain/units.ts`](../src/domain/) | Единицы измерения: конвертация совместимых величин, цена за базовую единицу |
-| [`src/domain/cost.ts`](../src/domain/) | Себестоимость изделия, отход, рекомендуемая цена |
-| [`src/domain/margin.ts`](../src/domain/margin.ts:1) | Переиспользуется без изменений: маржа заказа |
-| [`src/data/settings.ts`](../src/data/settings.ts:1) | Ключ `target_margin_percent` в реестре настроек |
-| [`src/features/recipes/`](../src/features/) | Кэш, хуки и экраны рецептов и ингредиентов (по образцу [`src/features/catalog/`](../src/features/catalog/)) |
-| [`src/features/orders/`](../src/features/orders/) | Мастер и карточка: авто-себестоимость позиции, блок маржи |
-| [`src/app/ingredients/`](../src/app/) | Маршруты справочника ингредиентов |
-| [`src/app/recipe/[productId].tsx`](../src/app/) | Маршрут редактора рецепта изделия |
-| [`src/domain/__tests__/`](../src/domain/__tests__/) | Юнит-тесты единиц и себестоимости |
-| [`src/data/__tests__/`](../src/data/__tests__/) | Интеграционные тесты репозиториев и миграции |
+| Место                                                                             | Назначение                                                                                                  |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [`src/data/schema.ts`](../src/data/schema.ts:1)                                   | Новые таблицы `ingredients`, `recipes`, `recipe_items`, связи и типы                                        |
+| [`src/data/migrations/0004_*.sql`](../src/data/migrations/)                       | Прямая аддитивная миграция: создание трёх таблиц и индексов                                                 |
+| [`src/data/repositories/ingredients.ts`](../src/data/repositories/)               | Репозиторий ингредиентов: CRUD, поиск, влияние цены                                                         |
+| [`src/data/repositories/recipes.ts`](../src/data/repositories/)                   | Репозиторий рецептов: чтение, запись, расчёт себестоимости                                                  |
+| [`src/data/repositories/validation.ts`](../src/data/repositories/validation.ts:1) | Zod-схемы входа ингредиентов и рецептов                                                                     |
+| [`src/domain/units.ts`](../src/domain/)                                           | Единицы измерения: конвертация совместимых величин, цена за базовую единицу                                 |
+| [`src/domain/cost.ts`](../src/domain/)                                            | Себестоимость изделия, отход, рекомендуемая цена                                                            |
+| [`src/domain/margin.ts`](../src/domain/margin.ts:1)                               | Переиспользуется без изменений: маржа заказа                                                                |
+| [`src/data/settings.ts`](../src/data/settings.ts:1)                               | Ключ `target_margin_percent` в реестре настроек                                                             |
+| [`src/features/recipes/`](../src/features/)                                       | Кэш, хуки и экраны рецептов и ингредиентов (по образцу [`src/features/catalog/`](../src/features/catalog/)) |
+| [`src/features/orders/`](../src/features/orders/)                                 | Мастер и карточка: авто-себестоимость позиции, блок маржи                                                   |
+| [`src/app/ingredients/`](../src/app/)                                             | Маршруты справочника ингредиентов                                                                           |
+| [`src/app/recipe/[productId].tsx`](../src/app/)                                   | Маршрут редактора рецепта изделия                                                                           |
+| [`src/domain/__tests__/`](../src/domain/__tests__/)                               | Юнит-тесты единиц и себестоимости                                                                           |
+| [`src/data/__tests__/`](../src/data/__tests__/)                                   | Интеграционные тесты репозиториев и миграции                                                                |
 
 Зависимости проекта: новых npm-пакетов не требуется. Расчёты — на существующих [`money.ts`](../src/domain/money.ts:1) и домене дат; формы — React Hook Form + Zod; кэш — Zustand, как у этапов 2–3.
 
@@ -80,12 +80,12 @@ flowchart TD
 
 Новый модуль [`src/domain/units.ts`](../src/domain/) — **чистый**, без React и БД, покрыт юнит-тестами (см. §8).
 
-| Функция | Ответственность | Инварианты |
-| --- | --- | --- |
-| `unitDimension(unit)` | Относит единицу к величине: масса (`g`, `kg`), объём (`ml`, `l`), штуки (`pcs`) | Возвращает одно из трёх измерений |
-| `toBaseUnits(value, unit)` | Приводит количество к базовой единице измерения (`g`, `ml`, `pcs`) | `value ≥ 0`; базовая единица однозначна |
-| `convertQuantity(value, from, to)` | Пересчитывает количество между совместимыми единицами одной величины | Несовместимые величины (например `kg` и `ml`) дают `null`, а не «похожее» число |
-| `baseUnitPriceKopecks(packPrice, packSize)` | Цена за базовую единицу: `round(packPrice / packSize)` | `packSize > 0`, `packPrice ≥ 0`; округление один раз |
+| Функция                                     | Ответственность                                                                 | Инварианты                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `unitDimension(unit)`                       | Относит единицу к величине: масса (`g`, `kg`), объём (`ml`, `l`), штуки (`pcs`) | Возвращает одно из трёх измерений                                               |
+| `toBaseUnits(value, unit)`                  | Приводит количество к базовой единице измерения (`g`, `ml`, `pcs`)              | `value ≥ 0`; базовая единица однозначна                                         |
+| `convertQuantity(value, from, to)`          | Пересчитывает количество между совместимыми единицами одной величины            | Несовместимые величины (например `kg` и `ml`) дают `null`, а не «похожее» число |
+| `baseUnitPriceKopecks(packPrice, packSize)` | Цена за базовую единицу: `round(packPrice / packSize)`                          | `packSize > 0`, `packPrice ≥ 0`; округление один раз                            |
 
 **Решение (закрыто).** Единицы измерения — first-class сущность, конвертация — в одном модуле ([§11 плана](PLAN.md)). Правила:
 
@@ -97,13 +97,13 @@ flowchart TD
 
 Новый модуль [`src/domain/cost.ts`](../src/domain/) — чистый, без React и БД.
 
-| Функция | Ответственность |
-| --- | --- |
+| Функция                                                           | Ответственность                                                                            |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `ingredientLineCost({ qtyInBaseUnits, baseUnitPrice, wastePct })` | Стоимость строки ингредиента: `round(qtyInBaseUnits × baseUnitPrice × (1 + wastePct/100))` |
-| `batchIngredientsCost(items)` | Сумма округлённых строк ингредиентов |
-| `recipeCost(recipe, items, options)` | `{ ingredientsCost, packagingCost, laborCost, unitCost }` |
-| `unitProductCost(recipeCost)` | Себестоимость **одной** единицы изделия |
-| `recommendedPriceForMargin(unitCost, targetMarginPercent)` | Рекомендуемая цена единицы по целевой марже |
+| `batchIngredientsCost(items)`                                     | Сумма округлённых строк ингредиентов                                                       |
+| `recipeCost(recipe, items, options)`                              | `{ ingredientsCost, packagingCost, laborCost, unitCost }`                                  |
+| `unitProductCost(recipeCost)`                                     | Себестоимость **одной** единицы изделия                                                    |
+| `recommendedPriceForMargin(unitCost, targetMarginPercent)`        | Рекомендуемая цена единицы по целевой марже                                                |
 
 **Формула (уточняет §7 плана, семантика сохранена):**
 
@@ -152,50 +152,50 @@ price     = ceil(revenue)          // округление вверх, чтоб�
 
 **`ingredients`** (справочник ингредиентов)
 
-| Колонка | SQL | Обязательно | По умолчанию | Смысл |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | да | `createId()` | PK |
-| `name` | TEXT | да | — | Название ингредиента |
-| `unit` | TEXT enum `UNITS` | да | `g` | Базовая единица измерения |
-| `pack_price` | INTEGER | да | `0` | Копейки за фасовку |
-| `pack_size` | REAL | да | `1` | Размер фасовки в базовой единице; `> 0` |
-| `base_unit_price` | INTEGER | да | `0` | Копейки за базовую единицу; производное от двух полей выше |
-| `supplier` | TEXT | нет | NULL | Поставщик (справочно) |
-| `created_at` / `updated_at` | TEXT ISO | да | сейчас | Задел под синхронизацию |
-| `archived_at` | TEXT ISO | нет | NULL | Мягкое удаление (правило 6) |
+| Колонка                     | SQL               | Обязательно | По умолчанию | Смысл                                                      |
+| --------------------------- | ----------------- | ----------- | ------------ | ---------------------------------------------------------- |
+| `id`                        | TEXT              | да          | `createId()` | PK                                                         |
+| `name`                      | TEXT              | да          | —            | Название ингредиента                                       |
+| `unit`                      | TEXT enum `UNITS` | да          | `g`          | Базовая единица измерения                                  |
+| `pack_price`                | INTEGER           | да          | `0`          | Копейки за фасовку                                         |
+| `pack_size`                 | REAL              | да          | `1`          | Размер фасовки в базовой единице; `> 0`                    |
+| `base_unit_price`           | INTEGER           | да          | `0`          | Копейки за базовую единицу; производное от двух полей выше |
+| `supplier`                  | TEXT              | нет         | NULL         | Поставщик (справочно)                                      |
+| `created_at` / `updated_at` | TEXT ISO          | да          | сейчас       | Задел под синхронизацию                                    |
+| `archived_at`               | TEXT ISO          | нет         | NULL         | Мягкое удаление (правило 6)                                |
 
 Индексы: `idx_ingredients_name` (поиск и сортировка).
 
 **`recipes`** (рецепт изделия; одна активная запись на изделие)
 
-| Колонка | SQL | Обязательно | По умолчанию | Смысл |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | да | `createId()` | PK |
-| `product_id` | TEXT FK | да | — | → `products.id`, `ON DELETE CASCADE` |
-| `name` | TEXT | нет | NULL | Название рецепта, если отличается от изделия |
-| `yield_qty` | REAL | да | `1` | Сколько единиц изделия даёт рецепт; `> 0` |
-| `yield_unit` | TEXT enum `UNITS` | да | `pcs` | Единица выхода |
-| `labor_minutes` | INTEGER | да | `0` | Минуты труда на батч; `≥ 0` |
-| `packaging_cost` | INTEGER | нет | NULL | Копейки упаковки на батч; `NULL` → настройка по умолчанию |
-| `note` | TEXT | нет | NULL | Заметка |
-| `created_at` / `updated_at` | TEXT ISO | да | сейчас | |
-| `archived_at` | TEXT ISO | нет | NULL | Мягкое удаление |
+| Колонка                     | SQL               | Обязательно | По умолчанию | Смысл                                                     |
+| --------------------------- | ----------------- | ----------- | ------------ | --------------------------------------------------------- |
+| `id`                        | TEXT              | да          | `createId()` | PK                                                        |
+| `product_id`                | TEXT FK           | да          | —            | → `products.id`, `ON DELETE CASCADE`                      |
+| `name`                      | TEXT              | нет         | NULL         | Название рецепта, если отличается от изделия              |
+| `yield_qty`                 | REAL              | да          | `1`          | Сколько единиц изделия даёт рецепт; `> 0`                 |
+| `yield_unit`                | TEXT enum `UNITS` | да          | `pcs`        | Единица выхода                                            |
+| `labor_minutes`             | INTEGER           | да          | `0`          | Минуты труда на батч; `≥ 0`                               |
+| `packaging_cost`            | INTEGER           | нет         | NULL         | Копейки упаковки на батч; `NULL` → настройка по умолчанию |
+| `note`                      | TEXT              | нет         | NULL         | Заметка                                                   |
+| `created_at` / `updated_at` | TEXT ISO          | да          | сейчас       |                                                           |
+| `archived_at`               | TEXT ISO          | нет         | NULL         | Мягкое удаление                                           |
 
 Индексы: **частичный уникальный** `idx_recipes_product_id_active` на `product_id`, `WHERE archived_at IS NULL` — у изделия не больше одного активного рецепта; плюс `idx_recipes_product_id` для чтения (в том числе архивных).
 
 **`recipe_items`** (строки рецепта)
 
-| Колонка | SQL | Обязательно | По умолчанию | Смысл |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | да | `createId()` | PK |
-| `recipe_id` | TEXT FK | да | — | → `recipes.id`, `ON DELETE CASCADE` |
-| `ingredient_id` | TEXT FK | да | — | → `ingredients.id`, `ON DELETE RESTRICT` |
-| `qty` | REAL | да | — | Количество; `> 0`, в единице `unit` |
-| `unit` | TEXT enum `UNITS` | да | `g` | Единица количества; совместима с базовой единицей ингредиента |
-| `waste_pct` | REAL | да | `0` | Отход, `0 ≤ waste_pct ≤ 100` |
-| `price_snapshot` | INTEGER | да | `0` | Снимок `base_unit_price` на момент записи строки |
-| `position` | INTEGER | да | `0` | Стабильный порядок строк |
-| `created_at` | TEXT ISO | да | сейчас | |
+| Колонка          | SQL               | Обязательно | По умолчанию | Смысл                                                         |
+| ---------------- | ----------------- | ----------- | ------------ | ------------------------------------------------------------- |
+| `id`             | TEXT              | да          | `createId()` | PK                                                            |
+| `recipe_id`      | TEXT FK           | да          | —            | → `recipes.id`, `ON DELETE CASCADE`                           |
+| `ingredient_id`  | TEXT FK           | да          | —            | → `ingredients.id`, `ON DELETE RESTRICT`                      |
+| `qty`            | REAL              | да          | —            | Количество; `> 0`, в единице `unit`                           |
+| `unit`           | TEXT enum `UNITS` | да          | `g`          | Единица количества; совместима с базовой единицей ингредиента |
+| `waste_pct`      | REAL              | да          | `0`          | Отход, `0 ≤ waste_pct ≤ 100`                                  |
+| `price_snapshot` | INTEGER           | да          | `0`          | Снимок `base_unit_price` на момент записи строки              |
+| `position`       | INTEGER           | да          | `0`          | Стабильный порядок строк                                      |
+| `created_at`     | TEXT ISO          | да          | сейчас       |                                                               |
 
 Индексы: `idx_recipe_items_recipe_id`, `idx_recipe_items_ingredient_id`.
 
@@ -205,11 +205,11 @@ price     = ceil(revenue)          // округление вверх, чтоб�
 
 ### 4.2. Изменения существующих объектов
 
-| Объект | Изменение | Тип |
-| --- | --- | --- |
-| `SETTINGS_KEYS` | Ключ `target_margin_percent` | Без DDL: таблица `settings` — «ключ — значение», как при добавлении `calendar_significant_dates_enabled` (этап 3.1) |
-| `src/data/settings.ts` | Определение ключа: число 0–99, дефолт 30 | Без DDL |
-| Существующие таблицы | Не меняются | — |
+| Объект                 | Изменение                                | Тип                                                                                                                 |
+| ---------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `SETTINGS_KEYS`        | Ключ `target_margin_percent`             | Без DDL: таблица `settings` — «ключ — значение», как при добавлении `calendar_significant_dates_enabled` (этап 3.1) |
+| `src/data/settings.ts` | Определение ключа: число 0–99, дефолт 30 | Без DDL                                                                                                             |
+| Существующие таблицы   | Не меняются                              | —                                                                                                                   |
 
 ### 4.3. План миграции 0004
 
@@ -249,16 +249,16 @@ export interface IngredientsRepository {
 }
 ```
 
-| DTO | Поля |
-| --- | --- |
-| `IngredientOption` | `id`, `name`, `unit`, `baseUnitPrice` |
-| `IngredientView` | `id`, `name`, `unit`, `packPrice`, `packSize`, `baseUnitPrice`, `supplier`, `archived`, `createdAt`, `updatedAt` |
-| `IngredientFilters` | `query?`, `status?` (`active` / `archived` / `all`), `sort?` (`name_asc` / `price_asc` / `price_desc`) |
-| `CreateIngredientInput` | `name`, `unit`, `packPrice`, `packSize`, `supplier?` |
-| `UpdateIngredientInput` | те же поля, что у создания, все необязательны; отсутствующий ключ — «не менять» |
-| `PriceChangeInput` | `packPrice`, `packSize` (новые значения) |
-| `PriceImpact` | `ingredient`, `recipes: { recipeId, productId, productName, oldUnitCost, newUnitCost }[]` |
-| `ApplyPriceResult` | `ingredient`, `affected: { recipeId, productId, oldUnitCost, newUnitCost }[]` |
+| DTO                     | Поля                                                                                                             |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `IngredientOption`      | `id`, `name`, `unit`, `baseUnitPrice`                                                                            |
+| `IngredientView`        | `id`, `name`, `unit`, `packPrice`, `packSize`, `baseUnitPrice`, `supplier`, `archived`, `createdAt`, `updatedAt` |
+| `IngredientFilters`     | `query?`, `status?` (`active` / `archived` / `all`), `sort?` (`name_asc` / `price_asc` / `price_desc`)           |
+| `CreateIngredientInput` | `name`, `unit`, `packPrice`, `packSize`, `supplier?`                                                             |
+| `UpdateIngredientInput` | те же поля, что у создания, все необязательны; отсутствующий ключ — «не менять»                                  |
+| `PriceChangeInput`      | `packPrice`, `packSize` (новые значения)                                                                         |
+| `PriceImpact`           | `ingredient`, `recipes: { recipeId, productId, productName, oldUnitCost, newUnitCost }[]`                        |
+| `ApplyPriceResult`      | `ingredient`, `affected: { recipeId, productId, oldUnitCost, newUnitCost }[]`                                    |
 
 **Инварианты записи.**
 
@@ -285,16 +285,16 @@ export interface RecipesRepository {
 }
 ```
 
-| DTO | Поля |
-| --- | --- |
-| `RecipeItemInput` | `ingredientId`, `qty` (`> 0`), `unit`, `wastePct` (`0..100`) |
-| `RecipeView` | `id`, `productId`, `productName`, `name`, `yieldQty`, `yieldUnit`, `laborMinutes`, `packagingCost` (`Kopecks \| null`), `note`, `archived`, `items: RecipeItemView[]`, `cost: RecipeCost` |
-| `RecipeItemView` | `id`, `ingredientId`, `ingredientName`, `ingredientUnit`, `qty`, `unit`, `wastePct`, `priceSnapshot`, `position`, `lineCost` |
-| `RecipeCost` | `ingredientsCost`, `packagingCost`, `laborCost`, `batchCost`, `unitCost` (все `Kopecks`, `unitCost` — на единицу изделия) |
-| `CreateRecipeInput` | `productId`, `name?`, `yieldQty`, `yieldUnit`, `laborMinutes`, `packagingCost?`, `note?`, `items: RecipeItemInput[]` |
-| `UpdateRecipeInput` | те же, кроме `productId`; `items` заменяет набор строк целиком |
-| `RecipeCostInput` | `yieldQty`, `laborMinutes`, `packagingCost?`, `items: RecipeItemInput[]` |
-| `ProductCostInfo` | `productId`, `unitCost`, `ingredientsCost`, `packagingCost`, `laborCost`, `recommendedPrice` |
+| DTO                 | Поля                                                                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RecipeItemInput`   | `ingredientId`, `qty` (`> 0`), `unit`, `wastePct` (`0..100`)                                                                                                                              |
+| `RecipeView`        | `id`, `productId`, `productName`, `name`, `yieldQty`, `yieldUnit`, `laborMinutes`, `packagingCost` (`Kopecks \| null`), `note`, `archived`, `items: RecipeItemView[]`, `cost: RecipeCost` |
+| `RecipeItemView`    | `id`, `ingredientId`, `ingredientName`, `ingredientUnit`, `qty`, `unit`, `wastePct`, `priceSnapshot`, `position`, `lineCost`                                                              |
+| `RecipeCost`        | `ingredientsCost`, `packagingCost`, `laborCost`, `batchCost`, `unitCost` (все `Kopecks`, `unitCost` — на единицу изделия)                                                                 |
+| `CreateRecipeInput` | `productId`, `name?`, `yieldQty`, `yieldUnit`, `laborMinutes`, `packagingCost?`, `note?`, `items: RecipeItemInput[]`                                                                      |
+| `UpdateRecipeInput` | те же, кроме `productId`; `items` заменяет набор строк целиком                                                                                                                            |
+| `RecipeCostInput`   | `yieldQty`, `laborMinutes`, `packagingCost?`, `items: RecipeItemInput[]`                                                                                                                  |
+| `ProductCostInfo`   | `productId`, `unitCost`, `ingredientsCost`, `packagingCost`, `laborCost`, `recommendedPrice`                                                                                              |
 
 **Инварианты записи.**
 
@@ -317,11 +317,11 @@ export interface RecipesRepository {
 
 ## 6. Настройки
 
-| Ключ | Тип и значение | Дефолт | Где используется |
-| --- | --- | --- | --- |
-| `target_margin_percent` | Целое 0–99 | 30 | Рекомендуемая цена в редакторе рецепта и у изделия |
-| `labor_rate_per_hour` | Неотрицательное безопасное целое, копейки/час | 0 | Труд в себестоимости (задел этапа 2) |
-| `packaging_cost_default` | Неотрицательное безопасное целое, копейки | 0 | Упаковка, если у рецепта своя не задана (задел этапа 2) |
+| Ключ                     | Тип и значение                                | Дефолт | Где используется                                        |
+| ------------------------ | --------------------------------------------- | ------ | ------------------------------------------------------- |
+| `target_margin_percent`  | Целое 0–99                                    | 30     | Рекомендуемая цена в редакторе рецепта и у изделия      |
+| `labor_rate_per_hour`    | Неотрицательное безопасное целое, копейки/час | 0      | Труд в себестоимости (задел этапа 2)                    |
+| `packaging_cost_default` | Неотрицательное безопасное целое, копейки     | 0      | Упаковка, если у рецепта своя не задана (задел этапа 2) |
 
 Реестр [`settings.ts`](../src/data/settings.ts:1) расширяется исчерпывающим описанием ключа `target_margin_percent` (тип, Zod-схема, дефолт, разбор и сериализация). Отсутствующий ключ даёт дефолт; повреждённая строка даёт дефолт и диагностику без перезаписи. Ключ добавляется в `SETTINGS_KEYS` — DDL-миграция не нужна.
 
@@ -333,22 +333,22 @@ export interface RecipesRepository {
 
 Новый слой [`src/features/recipes/`](../src/features/) повторяет приём каталога ([`src/features/catalog/store.ts`](../src/features/catalog/store.ts:1)): Zustand-store, детерминированные ключи, дедупликация чтений, `dataRevision` против гонки, инвалидация по префиксам.
 
-| Ключ | Что хранит |
-| --- | --- |
-| `ingredients|list|<статус>|<поиск>|<порядок>` | Выборки справочника ингредиентов |
-| `ingredients|option|<поиск>|<limit>` | Варианты поиска для редактора рецепта и мастера |
-| `recipes|product|<productId>` | Рецепт изделия |
-| `recipes|cost|<productId>` | Авто-себестоимость изделия для мастера |
+| Ключ         | Что хранит |
+| ------------ | ---------- |
+| `ingredients | list       | <статус>     | <поиск>                                | <порядок>`                                      | Выборки справочника ингредиентов |
+| `ingredients | option     | <поиск>      | <limit>`                               | Варианты поиска для редактора рецепта и мастера |
+| `recipes     | product    | <productId>` | Рецепт изделия                         |
+| `recipes     | cost       | <productId>` | Авто-себестоимость изделия для мастера |
 
 Инвалидация: запись ингредиента (`create`/`update`/`archive`/`restore`/`applyPriceChange`) помечает устаревшими выборки ингредиентов **и** себестоимость затронутых изделий; запись рецепта — рецепт изделия и его себестоимость. **Заказы не инвалидируются**: их снимки не зависят от рецепта.
 
 ### 7.2. Экраны
 
-| Целевой файл | URL | Поведение |
-| --- | --- | --- |
-| [`src/app/ingredients/index.tsx`](../src/app/) | `/ingredients` | Справочник: список, поиск, цена за базовую единицу, архив. Пустое состояние предлагает создать ингредиент |
-| [`src/app/ingredients/new.tsx`](../src/app/) | `/ingredients/new` | Создание: название, базовая единица, фасовка, цена фасовки, поставщик |
-| [`src/app/ingredients/[id].tsx`](../src/app/) | `/ingredients/:id` | Карточка ингредиента; изменение цены — с предупреждением о затронутых рецептах |
+| Целевой файл                                    | URL                  | Поведение                                                                                                                                                |
+| ----------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`src/app/ingredients/index.tsx`](../src/app/)  | `/ingredients`       | Справочник: список, поиск, цена за базовую единицу, архив. Пустое состояние предлагает создать ингредиент                                                |
+| [`src/app/ingredients/new.tsx`](../src/app/)    | `/ingredients/new`   | Создание: название, базовая единица, фасовка, цена фасовки, поставщик                                                                                    |
+| [`src/app/ingredients/[id].tsx`](../src/app/)   | `/ingredients/:id`   | Карточка ингредиента; изменение цены — с предупреждением о затронутых рецептах                                                                           |
 | [`src/app/recipe/[productId].tsx`](../src/app/) | `/recipe/:productId` | Редактор рецепта: строки ингредиентов, количество, единица, отход; выход рецепта; время труда; упаковка; предпросмотр себестоимости и рекомендуемой цены |
 
 Вход в справочник — из каталога (кнопка «Ингредиенты») и из ЛК; новый таб не добавляется, чтобы не менять пять вкладок (§8 плана). Ссылка «Рецепт» — в карточке изделия каталога ([`src/app/catalog/[id].tsx`](../src/app/catalog/[id].tsx)).
@@ -372,14 +372,14 @@ export interface RecipesRepository {
 
 ### Домен — юнит (без устройства)
 
-| Область | Обязательные случаи |
-| --- | --- |
-| `units.ts` | `g ↔ kg` и `ml ↔ l`; несовместимые величины (`kg` и `ml`, `pcs` и `g`) дают ошибку/`null`; нулевое и отрицательное количество; `packSize = 0` отсекается |
-| `baseUnitPriceKopecks` | Целое деление с округлением; `packPrice = 0`; крупные фасовки |
-| `ingredientLineCost` | Отход 0 %, 50 %, 100 %; округление один раз на строку; сумма строк |
-| `recipeCost` | Упаковка из рецепта и из настройки; труд с нулевой и ненулевой ставкой; деление на `yieldQty` (в том числе дробный выход) |
-| `recommendedPriceForMargin` | `m = 0`, типичное `m`, округление вверх; `m ≥ 100` — ошибка |
-| [`margin.ts`](../src/domain/margin.ts:1) | Существующие тесты остаются зелёными; авто-себестоимость сходится со снимком |
+| Область                                  | Обязательные случаи                                                                                                                                      |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `units.ts`                               | `g ↔ kg` и `ml ↔ l`; несовместимые величины (`kg` и `ml`, `pcs` и `g`) дают ошибку/`null`; нулевое и отрицательное количество; `packSize = 0` отсекается |
+| `baseUnitPriceKopecks`                   | Целое деление с округлением; `packPrice = 0`; крупные фасовки                                                                                            |
+| `ingredientLineCost`                     | Отход 0 %, 50 %, 100 %; округление один раз на строку; сумма строк                                                                                       |
+| `recipeCost`                             | Упаковка из рецепта и из настройки; труд с нулевой и ненулевой ставкой; деление на `yieldQty` (в том числе дробный выход)                                |
+| `recommendedPriceForMargin`              | `m = 0`, типичное `m`, округление вверх; `m ≥ 100` — ошибка                                                                                              |
+| [`margin.ts`](../src/domain/margin.ts:1) | Существующие тесты остаются зелёными; авто-себестоимость сходится со снимком                                                                             |
 
 ### Репозитории — интеграционные на SQLite
 
@@ -405,18 +405,18 @@ export interface RecipesRepository {
 
 ## 9. Риски и способы их снятия
 
-| Риск | Способ снятия |
-| --- | --- |
+| Риск                                                                   | Способ снятия                                                                                                                                            |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Себестоимость рецептов сложнее, чем кажется (фасовки, отходы, единицы) | Единицы — first-class сущность ([`units.ts`](../src/domain/units.ts)); конвертация в одном модуле; юнит-тесты на граничные случаи ([§11 плана](PLAN.md)) |
-| Пользователь не заполнит рецепты → калькулятор бесполезен | Ручная себестоимость позиции (мини-этап 3.2) остаётся запасным путём; изделие без рецепта ведёт себя как раньше |
-| Две разные себестоимости одного заказа | Снимок и авто-расчёт считаются одной доменной функцией; округление один раз на строку |
-| Изменение цены ингредиента «задним числом» переписывает историю | Снимки заказов неприкосновенны; пересчёт рецептов — только после подтверждения; `priceImpact` показывает последствия до записи |
-| Частичный пересчёт рецепта смешивает старую и новую цену | `applyPriceChange` — одна транзакция на ингредиент и все затронутые строки |
-| Перепутаны измерения (`kg` и `ml`) | Конвертация только внутри одного измерения; несовместимость — ошибка валидации, а не «похожее» число |
-| Целевая маржа ≥ 100 % или отрицательная цена | Валидация `target_margin_percent` в `0..99`; `recommendedPriceForMargin` отсекает деление на ноль |
-| Миграция повредит старые данные | Миграция строго аддитивная (новые таблицы); интеграционный тест проверяет неизменность заказов |
-| Расхождение бандла миграций и файлов | Тест проверки ключа `m0004` и совпадения с журналом |
-| iOS-сборка недоступна с Windows | Вне v1; разработка и приёмка на Android и web ([§11 плана](PLAN.md)) |
+| Пользователь не заполнит рецепты → калькулятор бесполезен              | Ручная себестоимость позиции (мини-этап 3.2) остаётся запасным путём; изделие без рецепта ведёт себя как раньше                                          |
+| Две разные себестоимости одного заказа                                 | Снимок и авто-расчёт считаются одной доменной функцией; округление один раз на строку                                                                    |
+| Изменение цены ингредиента «задним числом» переписывает историю        | Снимки заказов неприкосновенны; пересчёт рецептов — только после подтверждения; `priceImpact` показывает последствия до записи                           |
+| Частичный пересчёт рецепта смешивает старую и новую цену               | `applyPriceChange` — одна транзакция на ингредиент и все затронутые строки                                                                               |
+| Перепутаны измерения (`kg` и `ml`)                                     | Конвертация только внутри одного измерения; несовместимость — ошибка валидации, а не «похожее» число                                                     |
+| Целевая маржа ≥ 100 % или отрицательная цена                           | Валидация `target_margin_percent` в `0..99`; `recommendedPriceForMargin` отсекает деление на ноль                                                        |
+| Миграция повредит старые данные                                        | Миграция строго аддитивная (новые таблицы); интеграционный тест проверяет неизменность заказов                                                           |
+| Расхождение бандла миграций и файлов                                   | Тест проверки ключа `m0004` и совпадения с журналом                                                                                                      |
+| iOS-сборка недоступна с Windows                                        | Вне v1; разработка и приёмка на Android и web ([§11 плана](PLAN.md))                                                                                     |
 
 ---
 
@@ -443,14 +443,14 @@ export interface RecipesRepository {
 
 **Последствия по слоям.**
 
-| Слой | Последствие |
-| --- | --- |
-| Схема и миграции | Изменений нет: `order_items.unit_cost` и `orders.cost_snapshot` уже есть |
-| Домен | Изменений нет: [`margin.ts`](../src/domain/margin.ts:1) уже считает маржу заказа |
-| Репозитории | Изменений нет: `unitCost` уже принимается, валидируется и пишется |
-| Мастер заказа | В [`WizardItem`](../src/features/orders/orderWizard.ts:23) добавляется `unitCost`; в [`evaluateOrderDraft()`](../src/features/orders/orderWizard.ts:248) — разбор и включение в `CreateOrderItemInput`; в шаг позиций — поле «Себестоимость за единицу, ₽ (необязательно)» |
-| Карточка заказа | Новый блок маржи по позициям и итогу заказа на [`orderMargin()`](../src/domain/margin.ts:126); подпись «Маржа по изделиям. Доставка, расходы и налог не входят» |
-| Кэш | Обновляется как обычно после создания заказа; новых ключей не требуется |
+| Слой             | Последствие                                                                                                                                                                                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Схема и миграции | Изменений нет: `order_items.unit_cost` и `orders.cost_snapshot` уже есть                                                                                                                                                                                                   |
+| Домен            | Изменений нет: [`margin.ts`](../src/domain/margin.ts:1) уже считает маржу заказа                                                                                                                                                                                           |
+| Репозитории      | Изменений нет: `unitCost` уже принимается, валидируется и пишется                                                                                                                                                                                                          |
+| Мастер заказа    | В [`WizardItem`](../src/features/orders/orderWizard.ts:23) добавляется `unitCost`; в [`evaluateOrderDraft()`](../src/features/orders/orderWizard.ts:248) — разбор и включение в `CreateOrderItemInput`; в шаг позиций — поле «Себестоимость за единицу, ₽ (необязательно)» |
+| Карточка заказа  | Новый блок маржи по позициям и итогу заказа на [`orderMargin()`](../src/domain/margin.ts:126); подпись «Маржа по изделиям. Доставка, расходы и налог не входят»                                                                                                            |
+| Кэш              | Обновляется как обычно после создания заказа; новых ключей не требуется                                                                                                                                                                                                    |
 
 **Целевой сценарий.**
 
@@ -472,53 +472,57 @@ export interface RecipesRepository {
 
 ### A. Домен и единицы
 
-- [ ] `units.ts`: конвертация внутри измерения, ошибка на несовместимых величинах; юнит-тесты границ
-- [ ] `cost.ts`: строка с отходом, упаковка из рецепта и настройки, труд, деление на `yieldQty`; округление один раз на строку
-- [ ] `recommendedPriceForMargin`: границы 0 и `< 100`, округление вверх, отсечение некорректной цели
-- [ ] Тесты [`margin.ts`](../src/domain/margin.ts:1) остаются зелёными; авто-себестоимость сходится со снимком
+- [x] `units.ts`: конвертация внутри измерения, ошибка на несовместимых величинах; юнит-тесты границ
+- [x] `cost.ts`: строка с отходом, упаковка из рецепта и настройки, труд, деление на `yieldQty`; округление один раз на строку
+- [x] `recommendedPriceForMargin`: границы 0 и `< 100`, округление вверх, отсечение некорректной цели
+- [x] Тесты [`margin.ts`](../src/domain/margin.ts:1) остаются зелёными; авто-себестоимость сходится со снимком
 
 ### B. Схема и миграция
 
-- [ ] `schema.ts` описывает `ingredients`, `recipes`, `recipe_items`, связи и типы
-- [ ] Миграция `0004` аддитивна, генерируется `npm run db:generate`, попадает в бандл ключом `m0004`
-- [ ] Частичный уникальный индекс: один активный рецепт на изделие
-- [ ] `ON DELETE`-правила: `recipes.product_id` cascade, `recipe_items.recipe_id` cascade, `recipe_items.ingredient_id` restrict
-- [ ] Тест схемы и интеграционный тест миграции на базе со старыми заказами — история неизменна
+- [x] `schema.ts` описывает `ingredients`, `recipes`, `recipe_items`, связи и типы
+- [x] Миграция `0004` аддитивна, генерируется `npm run db:generate`, попадает в бандл ключом `m0004`
+- [x] Частичный уникальный индекс: один активный рецепт на изделие
+- [x] `ON DELETE`-правила: `recipes.product_id` cascade, `recipe_items.recipe_id` cascade, `recipe_items.ingredient_id` restrict
+- [x] Тест схемы и интеграционный тест миграции на базе со старыми заказами — история неизменна
 
 ### C. Репозитории
 
-- [ ] Ингредиенты: CRUD, поиск, архивация, `base_unit_price` вычисляется репозиторием
-- [ ] Рецепты: чтение, создание и обновление строк одной транзакцией, откат при сбое
-- [ ] `priceImpact` и `applyPriceChange`: показ последствий до записи, единая транзакция пересчёта снимков
-- [ ] `costForProduct`: авто-себестоимость изделия для мастера; `null` без активного рецепта
-- [ ] Настройка `target_margin_percent` в реестре, дефолт 30, повреждённая строка — дефолт и диагностика
+- [x] Ингредиенты: CRUD, поиск, архивация, `base_unit_price` вычисляется репозиторием
+- [x] Рецепты: чтение, создание и обновление строк одной транзакцией, откат при сбое
+- [x] `priceImpact` и `applyPriceChange`: показ последствий до записи, единая транзакция пересчёта снимков
+- [x] `costForProduct`: авто-себестоимость изделия для мастера; `null` без активного рецепта
+- [x] Настройка `target_margin_percent` в реестре, дефолт 30, повреждённая строка — дефолт и диагностика
 
 ### D. Экраны и кэш
 
-- [ ] Справочник ингредиентов: список, поиск, создание, карточка, архив, пустое состояние с действием
-- [ ] Редактор рецепта: строки ингредиентов, количество, единица, отход, выход, труд, упаковка, предпросмотр себестоимости и рекомендуемой цены
-- [ ] Вход в справочник из каталога и ЛК; ссылка «Рецепт» в карточке изделия; нового таба нет
-- [ ] Изменение цены ингредиента: диалог с обеими ценами и списком затронутых рецептов; отмена не меняет цену
-- [ ] Кэш: ключи ингредиентов, рецептов и себестоимости; инвалидация по префиксам; заказы не инвалидируются
+- [x] Справочник ингредиентов: список, поиск, создание, карточка, архив, пустое состояние с действием
+- [x] Редактор рецепта: строки ингредиентов, количество, единица, отход, выход, труд, упаковка, предпросмотр себестоимости и рекомендуемой цены
+- [x] Вход в справочник из каталога и ЛК; ссылка «Рецепт» в карточке изделия; нового таба нет
+- [x] Изменение цены ингредиента: диалог с обеими ценами и списком затронутых рецептов; отмена не меняет цену
+- [x] Кэш: ключи ингредиентов, рецептов и себестоимости; инвалидация по префиксам; заказы не инвалидируются
 
 ### E. Заказы
 
-- [ ] Мастер подставляет авто-себестоимость для изделия с рецептом; поле редактируемо; без рецепта — ручной ввод
-- [ ] Карточка заказа показывает маржу по позициям и по заказу через [`orderMargin()`](../src/domain/margin.ts:126)
-- [ ] Снимки заказов не перезаписываются после пересчёта рецепта или цены ингредиента
+- [x] Мастер подставляет авто-себестоимость для изделия с рецептом; поле редактируемо; без рецепта — ручной ввод
+- [x] Карточка заказа показывает маржу по позициям и по заказу через [`orderMargin()`](../src/domain/margin.ts:126)
+- [x] Снимки заказов не перезаписываются после пересчёта рецепта или цены ингредиента
 
 ### F. Мини-этап 3.2 (пропущенный пункт этапа 3)
 
-- [ ] Поле себестоимости в шаге позиций мастера; `WizardItem.unitCost` и разбор в [`evaluateOrderDraft()`](../src/features/orders/orderWizard.ts:248)
-- [ ] Блок маржи на карточке заказа с разделением по изделиям и итогу; доставка/расходы/налог исключены
-- [ ] Тесты: разбор себестоимости в мастере, строки маржи карточки, запись снимка
-- [ ] Отметки в [`PLAN.md`](PLAN.md:396) и [`STAGE-3-CLIENTS.md`](STAGE-3-CLIENTS.md:105) приведены в соответствие с фактом
+> Пункты ниже закрыты **ранее**, отдельным мини-этапом 3.2 ([§10](#10-пропущенный-пункт-этапа-3--ручная-себестоимость-и-маржа-в-ui), [§12 плана](PLAN.md), решение №13), а не в рамках этапа 4. Отметки оставлены в историческом разделе и к приёмке этапа 4 не относятся.
+
+- [x] Поле себестоимости в шаге позиций мастера; `WizardItem.unitCost` и разбор в [`evaluateOrderDraft()`](../src/features/orders/orderWizard.ts:248)
+- [x] Блок маржи на карточке заказа с разделением по изделиям и итогу; доставка/расходы/налог исключены
+- [x] Тесты: разбор себестоимости в мастере, строки маржи карточки, запись снимка
+- [x] Отметки в [`PLAN.md`](PLAN.md:396) и [`STAGE-3-CLIENTS.md`](STAGE-3-CLIENTS.md:105) приведены в соответствие с фактом
 
 ### G. Сквозная проверка
 
-- [ ] `npm run check` зелёный (`tsc`, `eslint`, `prettier`, `jest`); web-сборка проходит
-- [ ] Перед реализацией сверены SDK 58 и зависимости по документации Expo и [`AGENTS.md`](../AGENTS.md)
+- [x] `npm run check` зелёный (`tsc`, `eslint`, `prettier`, `jest`); web-сборка проходит
+- [x] Перед реализацией сверены SDK 58 и зависимости по документации Expo и [`AGENTS.md`](../AGENTS.md)
 - [ ] Ручной прогон на Android: создать ингредиент → рецепт → увидеть себестоимость и рекомендуемую цену → оформить заказ → изменить цену ингредиента с подтверждением → убедиться, что старый заказ не изменился
+
+**Итог приёмки этапа 4.** Закрыты разделы A–E и G (кроме ручного прогона на Android). Реализованы слои: домен [`units.ts`](../src/domain/units.ts)/[`cost.ts`](../src/domain/cost.ts); схема и аддитивная миграция `0004` (ключ `m0004`, `idx=4`); репозитории [`ingredients.ts`](../src/data/repositories/ingredients.ts)/[`recipes.ts`](../src/data/repositories/recipes.ts)/[`costing.ts`](../src/data/repositories/costing.ts); фичи [`src/features/recipes/`](../src/features/recipes/store.ts:1); экраны [`src/app/ingredients/`](../src/app/ingredients/index.tsx:1) и [`src/app/recipe/[productId].tsx`](../src/app/recipe/[productId].tsx:1); интеграция мастера/карточки (авто-себестоимость, маржа). Снимки прошлых заказов не перезаписываются при пересчёте рецепта или изменении цены ингредиента. `npm run check` зелёный, web-сборка проходит. Раздел F (мини-этап 3.2) закрыт ранее отдельным мини-этапом, а не этапом 4.
 
 ---
 
