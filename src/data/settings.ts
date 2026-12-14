@@ -63,6 +63,13 @@ export interface SettingsValues {
   labor_rate_per_hour: number;
   /** Неотрицательное безопасное целое, копейки. */
   packaging_cost_default: number;
+  /**
+   * Целевая маржинальность, целые проценты `0..99` (этап 4, §6). Верхняя
+   * граница строго меньше 100: при 100 % рекомендуемая цена уходит в
+   * бесконечность, а маржа считается как `маржа / доход`. Используется
+   * для подсказки рекомендуемой цены в редакторе рецепта (§3.2).
+   */
+  target_margin_percent: number;
 }
 
 /** Диагностика повреждённого значения: ключ, сырая строка и причина. */
@@ -220,6 +227,19 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     schema: nonNegativeIntegerSchema,
     defaultValue: 0,
     parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
+    serialize: (value) => String(value),
+  },
+  target_margin_percent: {
+    // Целые проценты 0..99: 100 % означало бы деление на ноль в расчёте
+    // рекомендуемой цены (§3.2), поэтому верхняя граница строго меньше 100.
+    schema: z
+      .number()
+      .refine((value) => Number.isSafeInteger(value), { message: 'Ожидается целое число' })
+      .refine((value) => value >= 0 && value <= 99, {
+        message: 'Значение должно быть от 0 до 99',
+      }),
+    defaultValue: 30,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 99),
     serialize: (value) => String(value),
   },
 };

@@ -25,11 +25,13 @@
  * в `src/domain/` и покрыты юнит-тестами без запуска устройства.
  */
 
-import { relations } from 'drizzle-orm';
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { relations, sql } from 'drizzle-orm';
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 import { ORDER_STATUSES } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
+import { UNITS } from '@/domain/units';
+import type { Unit } from '@/domain/units';
 
 /**
  * Статусы заказа объявлены в домене (`src/domain/orderStatus.ts`) и
@@ -69,8 +71,16 @@ export const EXPENSE_CATEGORIES = [
   'other',
 ] as const;
 
-/** Единицы измерения количества. Допускают дробные значения (1,5 кг). */
-export const UNITS = ['pcs', 'kg', 'g', 'l', 'ml'] as const;
+/**
+ * Единицы измерения количества (этап 4, §3).
+ *
+ * Единственный источник правды — доменный [`units.ts`](../domain/units.ts:1):
+ * там же живут величины (масса/объём/штуки), совместимость и пересчёт.
+ * Переэкспорт нужен, чтобы схема, валидация и интерфейс продолжали брать
+ * `UNITS`/`Unit` из схемы, а определение оставалось ровно в одном месте.
+ */
+export { UNITS };
+export type { Unit };
 
 /** Метки сохранённого адреса клиента. */
 export const ADDRESS_LABELS = ['home', 'work', 'other'] as const;
@@ -94,6 +104,7 @@ export const SETTINGS_KEYS = [
   'tax_in_net_profit',
   'labor_rate_per_hour',
   'packaging_cost_default',
+  'target_margin_percent',
   'daily_order_limit',
   'daily_order_limit_enabled',
   'calendar_significant_dates_enabled',
@@ -109,7 +120,6 @@ export type CustomerType = (typeof CUSTOMER_TYPES)[number];
 export type Fulfillment = (typeof FULFILLMENTS)[number];
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
-export type Unit = (typeof UNITS)[number];
 export type AddressLabel = (typeof ADDRESS_LABELS)[number];
 export type TaxMode = (typeof TAX_MODES)[number];
 export type RevenueBasis = (typeof REVENUE_BASES)[number];
@@ -349,6 +359,130 @@ export const products = sqliteTable('products', {
   updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
   archivedAt: text('archived_at'),
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ингредиенты и рецепты (этап 4)
+//
+// Себестоимость изделия считается по цене за базовую единицу ингредиента
+// (`base_unit_price`), а не по фасовке: фасовки у одного ингредиента разные,
+// а рецепту нужна одна цифра «копейки за грамм». Поэтому `base_unit_price`
+// материализуется в строке ингредиента (`round(pack_price / pack_size)`)
+// и пересчитывается при изменении цены или фасовки. Единственная точка
+// расчёта — доменный [`baseUnitPriceKopecks()`](../domain/units.ts:1).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Справочник ингредиентов (`plans/STAGE-4-RECIPES.md` §4.1).
+ *
+ * `unit` — базовая единица измерения, задаёт систему счёта цены. Допустимы
+ * `g`, `ml`, `pcs` (а также `kg`, `l`: цена всё равно приводится к базовой
+ * единице того же измерения). Справочник с мягким удалением `archived_at`.
+ */
+export const ingredients = sqliteTable(
+  'ingredients',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    /** Базовая единица измерения: задаёт, за что считается цена. */
+    unit: text('unit', { enum: UNITS }).notNull().default('g'),
+    /** Копейки за фасовку. */
+    packPrice: integer('pack_price').notNull().default(0),
+    /** Размер фасовки в базовой единице; `> 0`. */
+    packSize: real('pack_size').notNull().default(1),
+    /**
+     * Копейки за базовую единицу: производное от `pack_price`/`pack_size`.
+     * Пересчитывается репозиторием, а не приходит из формы.
+     */
+    baseUnitPrice: integer('base_unit_price').notNull().default(0),
+    /** Поставщик, справочно. */
+    supplier: text('supplier'),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+    /** Мягкое удаление (правило 6). */
+    archivedAt: text('archived_at'),
+  },
+  (table) => [index('idx_ingredients_name').on(table.name)],
+);
+
+/**
+ * Рецепт изделия (`plans/STAGE-4-RECIPES.md` §4.1). У изделия не больше одного
+ * активного рецепта — это гарантирует частичный уникальный индекс
+ * `idx_recipes_product_id_active`. Архивный рецепт чтению не мешает.
+ */
+export const recipes = sqliteTable(
+  'recipes',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    /** Название рецепта, если отличается от названия изделия. */
+    name: text('name'),
+    /** Сколько единиц изделия даёт рецепт; `> 0`. */
+    yieldQty: real('yield_qty').notNull().default(1),
+    /** Единица выхода рецепта. */
+    yieldUnit: text('yield_unit', { enum: UNITS }).notNull().default('pcs'),
+    /** Минуты труда на батч; `≥ 0`. */
+    laborMinutes: integer('labor_minutes').notNull().default(0),
+    /**
+     * Копейки упаковки на батч; `NULL` — взять `settings.packaging_cost_default`.
+     * Отдельная колонка позволяет разным изделиям иметь разную упаковку (§3.1).
+     */
+    packagingCost: integer('packaging_cost'),
+    note: text('note'),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+    /** Мягкое удаление. */
+    archivedAt: text('archived_at'),
+  },
+  (table) => [
+    // Частичный уникальный индекс: у изделия не больше одного активного рецепта.
+    uniqueIndex('idx_recipes_product_id_active')
+      .on(table.productId)
+      .where(sql`${table.archivedAt} IS NULL`),
+    // Отдельный индекс для чтения, в том числе архивных рецептов.
+    index('idx_recipes_product_id').on(table.productId),
+  ],
+);
+
+/**
+ * Строка рецепта (`plans/STAGE-4-RECIPES.md` §4.1).
+ *
+ * `ingredient_id` защищён `ON DELETE RESTRICT`: ингредиент со строками рецепта
+ * физически не удаляется, обычный путь — мягкая архивация. Это согласовано
+ * с `orders.client_id RESTRICT`.
+ *
+ * `price_snapshot` фиксирует `base_unit_price` на момент записи строки: редактор
+ * показывает «цену на момент сохранения», а пересчёт при изменении цены
+ * ингредиента — осознанное действие (`applyPriceChange`), а не фон.
+ */
+export const recipeItems = sqliteTable(
+  'recipe_items',
+  {
+    id: text('id').primaryKey(),
+    recipeId: text('recipe_id')
+      .notNull()
+      .references(() => recipes.id, { onDelete: 'cascade' }),
+    ingredientId: text('ingredient_id')
+      .notNull()
+      .references(() => ingredients.id, { onDelete: 'restrict' }),
+    /** Количество; `> 0`, в единице `unit`. */
+    qty: real('qty').notNull(),
+    /** Единица количества; совместима с базовой единицей ингредиента. */
+    unit: text('unit', { enum: UNITS }).notNull().default('g'),
+    /** Отход, `0 ≤ waste_pct ≤ 100`. */
+    wastePct: real('waste_pct').notNull().default(0),
+    /** Снимок `base_unit_price` на момент записи строки. */
+    priceSnapshot: integer('price_snapshot').notNull().default(0),
+    /** Стабильный порядок строк. */
+    position: integer('position').notNull().default(0),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+  },
+  (table) => [
+    index('idx_recipe_items_recipe_id').on(table.recipeId),
+    index('idx_recipe_items_ingredient_id').on(table.ingredientId),
+  ],
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Заказы, доставка и деньги
@@ -610,6 +744,30 @@ export const clientAddressesRelations = relations(clientAddresses, ({ one, many 
 
 export const productsRelations = relations(products, ({ many }) => ({
   orderItems: many(orderItems),
+  recipes: many(recipes),
+}));
+
+export const ingredientsRelations = relations(ingredients, ({ many }) => ({
+  recipeItems: many(recipeItems),
+}));
+
+export const recipesRelations = relations(recipes, ({ one, many }) => ({
+  product: one(products, {
+    fields: [recipes.productId],
+    references: [products.id],
+  }),
+  items: many(recipeItems),
+}));
+
+export const recipeItemsRelations = relations(recipeItems, ({ one }) => ({
+  recipe: one(recipes, {
+    fields: [recipeItems.recipeId],
+    references: [recipes.id],
+  }),
+  ingredient: one(ingredients, {
+    fields: [recipeItems.ingredientId],
+    references: [ingredients.id],
+  }),
 }));
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
@@ -666,6 +824,9 @@ export const ALL_TABLES = {
   clientSocials,
   clientSignificantDates,
   products,
+  ingredients,
+  recipes,
+  recipeItems,
   orders,
   orderItems,
   payments,
@@ -706,6 +867,15 @@ export type NewDateTitlePreset = typeof dateTitlePresets.$inferInsert;
 
 export type Product = typeof products.$inferSelect;
 export type NewProduct = typeof products.$inferInsert;
+
+export type Ingredient = typeof ingredients.$inferSelect;
+export type NewIngredient = typeof ingredients.$inferInsert;
+
+export type Recipe = typeof recipes.$inferSelect;
+export type NewRecipe = typeof recipes.$inferInsert;
+
+export type RecipeItem = typeof recipeItems.$inferSelect;
+export type NewRecipeItem = typeof recipeItems.$inferInsert;
 
 export type Order = typeof orders.$inferSelect;
 export type NewOrder = typeof orders.$inferInsert;
