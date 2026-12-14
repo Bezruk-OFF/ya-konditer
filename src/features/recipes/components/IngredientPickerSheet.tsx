@@ -1,0 +1,143 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import type { IngredientOption } from '@/data/repositories/ingredients';
+import { formatKopecks } from '@/domain/money';
+import { Button } from '@/ui/Button';
+import { Field } from '@/ui/Field';
+import { Sheet } from '@/ui/Sheet';
+import { fontSize, palette, radius, spacing } from '@/ui/theme';
+
+import { useIngredientOptions } from '../hooks';
+import { recipesReadError } from '../recipesMessages';
+import { baseUnitLabel } from '../ingredientLabels';
+
+/**
+ * Лист выбора ингредиента для строки рецепта (§7.2 `plans/STAGE-4-RECIPES.md`).
+ *
+ * Поиск по справочнику идёт через [`useIngredientOptions`](../hooks.ts): варианты
+ * приходят готовыми с ценой за базовую единицу. Выбор сообщается экрану через
+ * `onSelect`, а форма строки решает, как подставить ингредиент и его единицу.
+ *
+ * Лист не прокручивается сам (`scrollable={false}`): список вариантов скроллится
+ * собственным `ScrollView` с ограничением высоты, иначе вложенные прокрутки
+ * мешали бы друг другу и поле поиска уезжало бы вместе со списком.
+ */
+
+const SEARCH_LIMIT = 20;
+const SEARCH_DEBOUNCE_MS = 250;
+
+export type IngredientPickerSheetProps = {
+  visible: boolean;
+  onClose: () => void;
+  onSelect: (option: IngredientOption) => void;
+};
+
+export function IngredientPickerSheet({ visible, onClose, onSelect }: IngredientPickerSheetProps) {
+  const [queryInput, setQueryInput] = useState('');
+  const [query, setQuery] = useState('');
+
+  // Ввод не «лагает»: список перечитывается с задержкой, а строка поиска
+  // остаётся локальной.
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(queryInput), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [queryInput]);
+
+  const { options, isLoading, isError, error, reload } = useIngredientOptions(query, SEARCH_LIMIT);
+
+  // Поиск сбрасывается при закрытии — не эффектом, а обработчиком: `setState`
+  // в теле эффекта вызывает каскадные рендеры и запрещён правилом
+  // `react-hooks/set-state-in-effect`.
+  const close = () => {
+    setQueryInput('');
+    setQuery('');
+    onClose();
+  };
+
+  const pick = (option: IngredientOption) => {
+    onSelect(option);
+    close();
+  };
+
+  return (
+    <Sheet visible={visible} title="Выбор ингредиента" onClose={close} scrollable={false}>
+      <Field
+        label="Поиск ингредиента"
+        value={queryInput}
+        onChangeText={setQueryInput}
+        placeholder="Название"
+        hint="Если нужного нет — добавьте его в справочнике ингредиентов."
+      />
+
+      <View style={styles.listBlock}>
+        {isLoading && options.length === 0 ? (
+          <View style={styles.centered}>
+            <ActivityIndicator color={palette.cocoa500} />
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>
+              Ищем в справочнике…
+            </Text>
+          </View>
+        ) : isError ? (
+          <View style={styles.stack}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              Не удалось загрузить справочник
+            </Text>
+            <Text style={styles.hint}>{recipesReadError(error)}</Text>
+            <Button title="Повторить" variant="secondary" onPress={() => void reload()} />
+          </View>
+        ) : options.length === 0 ? (
+          <Text style={styles.hint}>
+            Ничего не нашли. Уточните название или добавьте ингредиент в справочнике.
+          </Text>
+        ) : (
+          <View style={styles.stack}>
+            {options.map((option) => (
+              <Pressable
+                key={option.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${option.name}, ${formatKopecks(option.baseUnitPrice)} за 1 ${baseUnitLabel(
+                  option.unit,
+                )}`}
+                onPress={() => pick(option)}
+                style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+              >
+                <Text style={styles.optionName} numberOfLines={2}>
+                  {option.name}
+                </Text>
+                <Text style={styles.optionPrice}>
+                  {formatKopecks(option.baseUnitPrice)} за 1 {baseUnitLabel(option.unit)}
+                </Text>
+              </Pressable>
+            ))}
+            {options.length === SEARCH_LIMIT ? (
+              <Text style={styles.hint}>Уточните запрос, если нужного нет в списке.</Text>
+            ) : null}
+          </View>
+        )}
+      </View>
+    </Sheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  listBlock: { maxHeight: 360 },
+  stack: { gap: spacing.sm },
+  centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.lg },
+  option: {
+    minHeight: 44,
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: palette.border,
+    backgroundColor: palette.surface,
+  },
+  optionPressed: { opacity: 0.75 },
+  optionName: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
+  optionPrice: { fontSize: fontSize.small, color: palette.textMuted },
+  hint: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
+  error: { fontSize: fontSize.body, fontWeight: '600', color: palette.danger },
+});

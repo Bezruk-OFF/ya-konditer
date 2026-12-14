@@ -1,0 +1,528 @@
+import { router } from 'expo-router';
+import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import type { IngredientOption } from '@/data/repositories/ingredients';
+import { formatKopecks } from '@/domain/money';
+import { UNITS } from '@/domain/units';
+import type { Unit } from '@/domain/units';
+import { useSettings } from '@/features/orders/hooks';
+import { Button } from '@/ui/Button';
+import { Card } from '@/ui/Card';
+import { Chip } from '@/ui/Chip';
+import { EmptyState } from '@/ui/EmptyState';
+import { Field } from '@/ui/Field';
+import { MoneyText } from '@/ui/MoneyText';
+import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
+
+import { useRecipe, useSaveRecipe } from '../hooks';
+import { recipesReadError, recipesWriteError } from '../recipesMessages';
+import { draftItemLineCost, previewRecipeCost } from '../recipePreview';
+import {
+  draftFromRecipe,
+  emptyRecipeDraft,
+  evaluateRecipeDraft,
+  isSameRecipeDraft,
+  newRecipeItemKey,
+  toCreateRecipeInput,
+  toUpdateRecipeInput,
+} from '../recipeDraft';
+import type { RecipeDraft, RecipeItemDraft, RecipeItemIssue } from '../recipeDraft';
+import { UNIT_LABELS, unitCostLabel, unitLabel } from '../ingredientLabels';
+import { IngredientPickerSheet } from './IngredientPickerSheet';
+import { RecipeItemRow } from './RecipeItemRow';
+
+/**
+ * Редактор рецепта изделия (§7.2 `plans/STAGE-4-RECIPES.md`).
+ *
+ * Состав (строки ингредиентов с количеством, единицей и отходом), выход рецепта,
+ * время труда и упаковка. Себестоимость единицы и рекомендуемая цена считаются
+ * **живьём** тем же доменом, что и репозиторий ([`previewRecipeCost`](../recipePreview.ts)),
+ * и показываются с расшифровкой: ингредиенты / упаковка / труд (§7.2). «Себестоимость
+ * 210 ₽» без разложения доверия не вызывает.
+ *
+ * Единица строки ограничена совместимыми по величине — несовместимость даёт
+ * сообщение под строкой, а не молчаливое сохранение (§3). Упаковка, если поле
+ * пустое, берётся из настройки `packaging_cost_default`; подсказка показывает
+ * подставленное значение.
+ */
+
+export type RecipeFormProps = {
+  productId: string;
+  productName: string;
+  /** Возврат без сохранения. */
+  onLeave: () => void;
+};
+
+export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps) {
+  const { recipe, isError, error, settled, reload } = useRecipe(productId);
+  const { submit, busy } = useSaveRecipe();
+  const settings = useSettings();
+
+  const packagingDefaultLabel = formatKopecks(settings.values.packaging_cost_default);
+  const laborRateLabel = formatKopecks(settings.values.labor_rate_per_hour);
+
+  const [edited, setEdited] = useState<RecipeDraft | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  const [saveError, setSaveError] = useState<string | undefined>();
+  const [pickerIndex, setPickerIndex] = useState<number | null>(null);
+
+  const savingRef = useRef(false);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const draft = useMemo<RecipeDraft>(() => {
+    if (edited !== null) return edited;
+    if (recipe !== undefined) return draftFromRecipe(recipe);
+    return emptyRecipeDraft();
+  }, [edited, recipe]);
+
+  /**
+   * Основа для первой правки — текущее производное значение черновика.
+   *
+   * Пока пользователь не правил ничего, `edited === null`, а данные живут в
+   * `draft` (из сохранённого рецепта). Раньше первая правка начиналась с
+   * пустого черновика и обнуляла остальные поля — теперь обработчики берут
+   * актуальный `draft` из замыкания, поэтому ничего не теряется.
+   */
+  const update = useCallback(
+    (patch: Partial<RecipeDraft>) => {
+      setEdited((current) => ({ ...(current ?? draft), ...patch }));
+    },
+    [draft],
+  );
+
+  const updateItem = useCallback(
+    (index: number, patch: Partial<RecipeItemDraft>) => {
+      setEdited((current) => {
+        const base = current ?? draft;
+        const items = base.items.map((item, i) => (i === index ? { ...item, ...patch } : item));
+        return { ...base, items };
+      });
+    },
+    [draft],
+  );
+
+  const addItem = useCallback(() => {
+    setEdited((current) => {
+      const base = current ?? draft;
+      const items = [
+        ...base.items,
+        {
+          key: newRecipeItemKey(),
+          ingredientId: '',
+          ingredientName: '',
+          ingredientUnit: 'g' as Unit,
+          baseUnitPrice: null,
+          qty: '',
+          unit: 'g' as Unit,
+          wastePct: '',
+        },
+      ];
+      return { ...base, items };
+    });
+  }, [draft]);
+
+  const removeItem = useCallback(
+    (index: number) => {
+      setEdited((current) => {
+        const base = current ?? draft;
+        return { ...base, items: base.items.filter((_, i) => i !== index) };
+      });
+    },
+    [draft],
+  );
+
+  const pickIngredient = useCallback(
+    (index: number, option: IngredientOption) => {
+      updateItem(index, {
+        ingredientId: option.id,
+        ingredientName: option.name,
+        ingredientUnit: option.unit,
+        baseUnitPrice: option.baseUnitPrice,
+        unit: option.unit,
+      });
+    },
+    [updateItem],
+  );
+
+  const evaluation = evaluateRecipeDraft(draft);
+  const fieldError = (field: keyof Omit<RecipeDraft, 'items'>): string | undefined =>
+    attempted ? evaluation.fieldIssues.find((issue) => issue.field === field)?.message : undefined;
+
+  const itemErrors = (index: number): Partial<Record<RecipeItemIssue['field'], string>> => {
+    if (!attempted) return {};
+    const result: Partial<Record<RecipeItemIssue['field'], string>> = {};
+    for (const issue of evaluation.itemIssues) {
+      if (issue.index === index) result[issue.field] = issue.message;
+    }
+    return result;
+  };
+
+  const preview = useMemo(
+    () =>
+      previewRecipeCost(
+        draft,
+        {
+          laborRatePerHour: settings.values.labor_rate_per_hour,
+          packagingCostDefault: settings.values.packaging_cost_default,
+        },
+        settings.values.target_margin_percent,
+      ),
+    [
+      draft,
+      settings.values.labor_rate_per_hour,
+      settings.values.packaging_cost_default,
+      settings.values.target_margin_percent,
+    ],
+  );
+
+  const save = async () => {
+    if (savingRef.current || busy) return;
+    setAttempted(true);
+
+    if (!evaluateRecipeDraft(draft).valid) {
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      return;
+    }
+
+    savingRef.current = true;
+    setSaveError(undefined);
+    try {
+      const saved = await submit(
+        recipe?.id ?? null,
+        toCreateRecipeInput(productId, draft),
+        toUpdateRecipeInput(draft),
+      );
+      if (saved === undefined) return;
+      if (router.canGoBack()) router.back();
+      else router.replace({ pathname: '/catalog/[id]', params: { id: productId } });
+    } catch (caught) {
+      setSaveError(recipesWriteError(caught));
+      scroll.current?.scrollTo({ y: 0, animated: false });
+      if (recipe !== undefined) void reload();
+    } finally {
+      savingRef.current = false;
+    }
+  };
+
+  const showInitialLoading = recipe === undefined && !isError && !settled;
+  const isNew = recipe === undefined && settled && !isError;
+  const isDirty = recipe !== undefined ? !isSameRecipeDraft(draft, recipe) : draft.items.length > 0;
+  const title = recipe?.productName ?? productName;
+
+  return (
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.keyboard}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <ScrollView
+          ref={scroll}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={styles.content}
+        >
+          <View style={styles.header}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Назад"
+              hitSlop={8}
+              onPress={onLeave}
+              disabled={busy}
+              style={styles.backButton}
+            >
+              <Text style={styles.back}>Назад</Text>
+            </Pressable>
+            <Text accessibilityRole="header" style={styles.title}>
+              {title}
+            </Text>
+            <Text style={styles.subtitle}>{isNew ? 'Новый рецепт изделия' : 'Рецепт изделия'}</Text>
+          </View>
+
+          {saveError !== undefined ? (
+            <Card muted>
+              <Text accessibilityRole="alert" style={styles.errorTitle}>
+                Не удалось сохранить рецепт
+              </Text>
+              <Text style={styles.text}>{saveError}</Text>
+            </Card>
+          ) : null}
+
+          {showInitialLoading ? (
+            <Text accessibilityLiveRegion="polite" style={styles.text}>
+              Загружаем рецепт…
+            </Text>
+          ) : isError ? (
+            <EmptyState
+              title="Не удалось загрузить рецепт"
+              description={recipesReadError(error)}
+              actionTitle="Повторить"
+              onAction={() => void reload()}
+            />
+          ) : (
+            <>
+              <Card>
+                <Text style={styles.blockTitle}>Состав на один замес</Text>
+                <Text style={styles.hint}>
+                  Что и сколько идёт на один замес. Количество можно указать в граммах или
+                  килограммах — приложение само переводит к цене ингредиента.
+                </Text>
+
+                {draft.items.length === 0 ? (
+                  <Text style={styles.hint}>
+                    Состав пока пуст — добавьте первый ингредиент ниже.
+                  </Text>
+                ) : (
+                  <View style={styles.items}>
+                    {draft.items.map((item, index) => (
+                      <RecipeItemRow
+                        key={item.key}
+                        item={item}
+                        index={index}
+                        lineCost={draftItemLineCost(item)}
+                        errors={itemErrors(index)}
+                        disabled={busy}
+                        onPickIngredient={() => setPickerIndex(index)}
+                        onChangeQty={(value) => updateItem(index, { qty: value })}
+                        onChangeUnit={(unit) => updateItem(index, { unit })}
+                        onChangeWaste={(value) => updateItem(index, { wastePct: value })}
+                        onRemove={() => removeItem(index)}
+                      />
+                    ))}
+                  </View>
+                )}
+
+                {attempted
+                  ? evaluation.fieldIssues
+                      .filter((issue) => issue.field === 'items')
+                      .map((issue) => (
+                        <Text key={issue.message} accessibilityRole="alert" style={styles.error}>
+                          {issue.message}
+                        </Text>
+                      ))
+                  : null}
+
+                <Button
+                  title="Добавить ингредиент"
+                  variant="secondary"
+                  onPress={addItem}
+                  fullWidth
+                />
+              </Card>
+
+              <Card>
+                <Text style={styles.blockTitle}>Выход за один замес</Text>
+                <Text style={styles.hint}>
+                  Сколько изделия получается из одного замеса. Для торта на 2 кг выберите единицу
+                  «кг» и количество «2».
+                </Text>
+                <View style={styles.fieldsRow}>
+                  <View style={styles.fieldGrow}>
+                    <Field
+                      label={`Сколько получается, ${unitLabel(draft.yieldUnit)}`}
+                      value={draft.yieldQty}
+                      onChangeText={(value) => update({ yieldQty: value })}
+                      keyboardType="decimal-pad"
+                      placeholder="Например, 2"
+                      hint={`Выход одного замеса в ${unitLabel(draft.yieldUnit)}`}
+                      error={fieldError('yieldQty')}
+                    />
+                  </View>
+                  <View style={styles.fieldGrow}>
+                    <Field
+                      label="Время на замес, минут"
+                      value={draft.laborMinutes}
+                      onChangeText={(value) => update({ laborMinutes: value })}
+                      keyboardType="number-pad"
+                      placeholder="Например, 45"
+                      hint={`Ставка ${laborRateLabel} в час — из «Профиль» → «Настройки приложения». Время умножается на ставку.`}
+                      error={fieldError('laborMinutes')}
+                    />
+                  </View>
+                </View>
+
+                <View
+                  style={styles.group}
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Единица выхода"
+                >
+                  <Text style={styles.groupLabel}>В чём считаем выход</Text>
+                  <View style={styles.chips}>
+                    {UNITS.map((unit) => (
+                      <Chip
+                        key={unit}
+                        label={UNIT_LABELS[unit]}
+                        selected={draft.yieldUnit === unit}
+                        accessibilityHint="В какой единице измеряется выход"
+                        onPress={() => update({ yieldUnit: unit })}
+                      />
+                    ))}
+                  </View>
+                </View>
+
+                <Field
+                  label="Упаковка на замес, ₽"
+                  value={draft.packagingCost}
+                  onChangeText={(value) => update({ packagingCost: value })}
+                  keyboardType="decimal-pad"
+                  placeholder="Оставьте пустым для общей настройки"
+                  hint={`Пусто — возьмётся общая упаковка из настроек: ${packagingDefaultLabel}. Её можно изменить в «Профиль» → «Настройки приложения».`}
+                  error={fieldError('packagingCost')}
+                />
+              </Card>
+
+              <Card muted>
+                <Text style={styles.blockTitle}>Себестоимость и рекомендуемая цена</Text>
+
+                {preview.hasItems ? (
+                  <View style={styles.breakdown}>
+                    <BreakdownRow label="Ингредиенты" value={preview.cost.ingredientsCost} />
+                    <BreakdownRow label="Упаковка" value={preview.cost.packagingCost} />
+                    <BreakdownRow label="Стоимость времени" value={preview.cost.laborCost} />
+                    <BreakdownRow
+                      label="Себестоимость всего замеса"
+                      value={preview.cost.batchCost}
+                    />
+                    <BreakdownRow
+                      label={unitCostLabel(draft.yieldUnit)}
+                      value={preview.cost.unitCost}
+                      emphasis
+                    />
+                  </View>
+                ) : (
+                  <Text style={styles.text}>
+                    Заполните состав, выход и время — расчёт появится здесь.
+                  </Text>
+                )}
+
+                {preview.hasItems ? (
+                  <View style={styles.recommended}>
+                    <Text style={styles.recommendedLabel}>
+                      Рекомендуемая цена (маржа {settings.values.target_margin_percent} %)
+                    </Text>
+                    {preview.recommendedPrice === null ? (
+                      <Text style={styles.text}>Цель по марже задана некорректно.</Text>
+                    ) : (
+                      <MoneyText value={preview.recommendedPrice} size="title" />
+                    )}
+                  </View>
+                ) : null}
+
+                <Text style={styles.hint}>
+                  Доставка, расходы и налог в себестоимость изделия не входят. Рекомендуемая цена —
+                  подсказка, она не записывается в изделие сама.
+                </Text>
+              </Card>
+
+              <Card>
+                <Field
+                  label="Заметка к рецепту"
+                  value={draft.note}
+                  onChangeText={(value) => update({ note: value })}
+                  multiline
+                  placeholder="Например, порядок замеса или температура"
+                  hint="Необязательно."
+                />
+              </Card>
+
+              <Button
+                title={isNew ? 'Сохранить рецепт' : 'Сохранить изменения'}
+                onPress={() => void save()}
+                loading={busy}
+                disabled={!isDirty && !isNew}
+                fullWidth
+              />
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <IngredientPickerSheet
+        visible={pickerIndex !== null}
+        onClose={() => setPickerIndex(null)}
+        onSelect={(option) => {
+          if (pickerIndex !== null) pickIngredient(pickerIndex, option);
+        }}
+      />
+    </SafeAreaView>
+  );
+}
+
+/** Строка разложения: подпись слева, сумма справа. */
+function BreakdownRow({
+  label,
+  value,
+  emphasis = false,
+}: {
+  label: string;
+  value: number;
+  emphasis?: boolean;
+}) {
+  return (
+    <View style={styles.breakdownRow}>
+      {/*
+        Подпись сжимается и переносится, сумма — нет: длинная подпись
+        («Себестоимость одного килограмма») не должна выдавливать сумму
+        за пределы блока (§7.2 «не выходить за область родителей»).
+      */}
+      <Text
+        style={[
+          emphasis ? styles.breakdownStrong : styles.breakdownLabel,
+          styles.breakdownLabelText,
+        ]}
+      >
+        {label}
+      </Text>
+      <MoneyText value={value} size={emphasis ? 'title' : 'body'} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
+  keyboard: { flex: 1 },
+  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+  header: { gap: spacing.xs },
+  backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
+  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
+  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
+  subtitle: { fontSize: fontSize.small, color: palette.textMuted },
+  text: { fontSize: fontSize.body, lineHeight: 22, color: palette.cocoa700 },
+  errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.danger },
+  blockTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
+  hint: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
+  error: { fontSize: fontSize.small, color: palette.danger },
+  items: { gap: spacing.md },
+  fieldsRow: { flexDirection: 'row', gap: spacing.md },
+  fieldGrow: { flex: 1, minWidth: 0 },
+  group: { gap: spacing.sm },
+  groupLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  breakdown: { gap: spacing.sm, marginTop: spacing.sm },
+  breakdownRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  breakdownLabel: { fontSize: fontSize.body, color: palette.cocoa700 },
+  breakdownStrong: { fontSize: fontSize.body, fontWeight: '700', color: palette.cocoa900 },
+  breakdownLabelText: { flexShrink: 1, minWidth: 0 },
+  recommended: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: palette.border,
+    gap: spacing.xs,
+  },
+  recommendedLabel: { fontSize: fontSize.small, color: palette.textMuted },
+});

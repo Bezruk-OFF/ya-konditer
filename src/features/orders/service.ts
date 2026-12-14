@@ -19,6 +19,8 @@ import { createId } from '@/lib/ids';
 import type { AppDatabase } from '@/data/DatabaseProvider';
 import { createClientsRepository } from '@/data/repositories/clients';
 import type { ClientsRepository } from '@/data/repositories/clients';
+import { createIngredientsRepository } from '@/data/repositories/ingredients';
+import type { IngredientsRepository } from '@/data/repositories/ingredients';
 import { createOrdersRepository } from '@/data/repositories/orders';
 import type { OrdersRepository } from '@/data/repositories/orders';
 import { createPaymentsRepository } from '@/data/repositories/payments';
@@ -27,6 +29,8 @@ import { createProductsRepository } from '@/data/repositories/products';
 import type { ProductsRepository } from '@/data/repositories/products';
 import { createProfileRepository } from '@/data/repositories/profile';
 import type { ProfileRepository } from '@/data/repositories/profile';
+import { createRecipesRepository } from '@/data/repositories/recipes';
+import type { RecipesRepository } from '@/data/repositories/recipes';
 import type { RepositoryDeps } from '@/data/repositories/types';
 import { createSettingsRepository } from '@/data/settings';
 import type { SettingsRepository } from '@/data/settings';
@@ -39,6 +43,10 @@ export interface OrdersService {
   clients: ClientsRepository;
   payments: PaymentsRepository;
   products: ProductsRepository;
+  /** Справочник ингредиентов (этап 4). */
+  ingredients: IngredientsRepository;
+  /** Рецепты изделий и расчёт себестоимости (этап 4). */
+  recipes: RecipesRepository;
   settings: SettingsRepository;
   profile: ProfileRepository;
 }
@@ -64,6 +72,11 @@ export function createOrdersService(
     now: () => new Date().toISOString(),
   };
 
+  // Настройки создаются первыми: расчёт себестоимости (этап 4) берёт из них
+  // ставку труда, упаковку по умолчанию и целевую маржу — единый источник,
+  // а не второй экземпляр репозитория настроек.
+  const settings = createSettingsRepository(db, { now: deps.now });
+
   return {
     db,
     deps,
@@ -71,7 +84,9 @@ export function createOrdersService(
     clients: createClientsRepository(db, deps),
     payments: createPaymentsRepository(db, deps),
     products: createProductsRepository(db, deps),
-    settings: createSettingsRepository(db, { now: deps.now }),
+    ingredients: createIngredientsRepository(db, deps, { settings }),
+    recipes: createRecipesRepository(db, deps, { settings }),
+    settings,
     // Профиль делит те же часы, что и остальные репозитории: временные
     // метки управляемы в тестах. Кэша заказов он не заводит.
     profile: createProfileRepository(db, { now: deps.now }),

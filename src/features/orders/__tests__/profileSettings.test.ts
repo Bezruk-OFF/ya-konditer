@@ -37,6 +37,8 @@ function makeStore(ctx: TestContext) {
     clients: ctx.clients,
     payments: ctx.payments,
     products: ctx.products,
+    ingredients: ctx.ingredients,
+    recipes: ctx.recipes,
     settings: ctx.settings,
     profile: ctx.profile,
   };
