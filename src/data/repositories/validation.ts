@@ -20,10 +20,18 @@
 import { z } from 'zod';
 
 import { isDateOnly } from '@/lib/dates';
-import { ADDRESS_LABELS, CUSTOMER_TYPES, FULFILLMENTS, PAYMENT_METHODS, UNITS } from '../schema';
+import {
+  ADDRESS_LABELS,
+  CUSTOMER_TYPES,
+  EXPENSE_CATEGORIES,
+  FULFILLMENTS,
+  PAYMENT_METHODS,
+  UNITS,
+} from '../schema';
 import type {
   AddressLabel,
   CustomerType,
+  ExpenseCategory,
   Fulfillment,
   OrderStatus,
   PaymentMethod,
@@ -463,7 +471,6 @@ export const createRecipeSchema = z.object({
     })
     .optional()
     .default(0),
-  packagingCost: nonNegativeKopecks.nullish(),
   note: nullableText.optional().default(null),
   items: z.array(recipeItemSchema).min(1, { message: 'Нужна хотя бы одна строка рецепта' }),
 });
@@ -483,7 +490,6 @@ export const updateRecipeSchema = z.object({
       message: 'Труд не может быть отрицательным',
     })
     .optional(),
-  packagingCost: nonNegativeKopecks.nullish(),
   note: nullableText.optional(),
   items: z
     .array(recipeItemSchema)
@@ -501,9 +507,51 @@ export const recipeCostSchema = z.object({
     })
     .optional()
     .default(0),
-  packagingCost: nonNegativeKopecks.nullish(),
   items: z.array(recipeItemSchema).min(1, { message: 'Нужна хотя бы одна строка рецепта' }),
 });
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Расходы (этап 5, §5.1 `plans/STAGE-5-FINANCE.md`)
+ *
+ * Валидация действует на границе репозитория: экран можно обойти, запись
+ * в базу — нет. Инварианты §5.1: категория — из `EXPENSE_CATEGORIES`,
+ * сумма — неотрицательные целые копейки, дата — календарный день,
+ * `orderId` пустой строкой нормализуется в отсутствие (`null`).
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Категория расхода: известное значение из перечисления. */
+export const expenseCategorySchema = z.enum(
+  EXPENSE_CATEGORIES as unknown as [ExpenseCategory, ...ExpenseCategory[]],
+);
+
+/**
+ * Ссылка на заказ: необязательна, пустая строка и `undefined` — общий расход
+ * периода (репозиторий нормализует в `null`, проверяя существование заказа).
+ */
+const expenseOrderId = z
+  .union([z.string(), z.null(), z.undefined()])
+  .transform((value) => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null));
+
+/** Вход создания расхода. */
+export const createExpenseSchema = z.object({
+  date: dateOnly,
+  category: expenseCategorySchema,
+  amount: nonNegativeKopecks,
+  note: nullableText.optional().default(null),
+  orderId: expenseOrderId.optional().default(null),
+});
+
+/** Вход обновления расхода: отсутствующий ключ означает «не менять». */
+export const updateExpenseSchema = z.object({
+  date: dateOnly.optional(),
+  category: expenseCategorySchema.optional(),
+  amount: nonNegativeKopecks.optional(),
+  note: nullableText.optional(),
+  orderId: expenseOrderId.optional(),
+});
+
+export type CreateExpenseParsed = z.output<typeof createExpenseSchema>;
+export type UpdateExpenseParsed = z.output<typeof updateExpenseSchema>;
 
 export type CreateIngredientParsed = z.output<typeof createIngredientSchema>;
 export type UpdateIngredientParsed = z.output<typeof updateIngredientSchema>;

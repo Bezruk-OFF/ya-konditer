@@ -36,6 +36,13 @@
       "when": 1797094437853,
       "tag": "0004_nifty_chamber",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797265333256,
+      "tag": "0005_public_whizzer",
+      "breakpoints": true
     }
   ]
 }

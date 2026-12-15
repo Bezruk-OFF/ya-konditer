@@ -35,6 +35,8 @@ import { createAddressesRepository } from '@/data/repositories/addresses';
 import type { AddressesRepository } from '@/data/repositories/addresses';
 import { createClientsRepository } from '@/data/repositories/clients';
 import type { ClientsRepository } from '@/data/repositories/clients';
+import { createExpensesRepository } from '@/data/repositories/expenses';
+import type { ExpensesRepository } from '@/data/repositories/expenses';
 import { createIngredientsRepository } from '@/data/repositories/ingredients';
 import type { IngredientsRepository } from '@/data/repositories/ingredients';
 import { createOrdersRepository } from '@/data/repositories/orders';
@@ -130,6 +132,8 @@ export interface TestContext {
   presets: PresetsRepository;
   payments: PaymentsRepository;
   products: ProductsRepository;
+  /** Расходы: общие за период и затраты заказа (этап 5). */
+  expenses: ExpensesRepository;
   /** Справочник ингредиентов (этап 4). */
   ingredients: IngredientsRepository;
   /** Рецепты изделий и расчёт себестоимости (этап 4). */
@@ -207,6 +211,7 @@ export function createTestContext(options: string | TestContextOptions = {}): Te
     presets: createPresetsRepository(db, deps),
     payments: createPaymentsRepository(db, deps),
     products: createProductsRepository(db, deps),
+    expenses: createExpensesRepository(db, deps),
     ingredients: createIngredientsRepository(db, deps, { settings }),
     recipes: createRecipesRepository(db, deps, { settings }),
     settings,
