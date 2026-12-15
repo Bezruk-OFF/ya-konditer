@@ -1,0 +1,128 @@
+/**
+ * Тесты ключей кэша финансов (этап 5, §7.1 `plans/STAGE-5-FINANCE.md`).
+ *
+ * Проверяются формат ключей, канонизация периода и — главное — правило
+ * инвалидации: ключи финансов и расходов не пересекаются с ключами рецептов,
+ * ингредиентов и снимков заказов, поэтому инвалидация финансов не может
+ * пометить устаревшими снимки заказов.
+ */
+
+import { calendarQueryKey, ordersQueryKey, todayQueryKey } from '@/features/orders/keys';
+import {
+  ingredientKey,
+  ingredientsListKey,
+  INGREDIENTS_PREFIX,
+  RECIPES_PREFIX,
+  recipeProductKey,
+} from '@/features/recipes/keys';
+
+import {
+  canonicalPeriod,
+  EXPENSES_ORDER_PREFIX,
+  EXPENSES_PREFIX,
+  FINANCE_DEFAULT_TOP_LIMIT,
+  FINANCE_PREFIX,
+  FINANCE_SERIES_PREFIX,
+  FINANCE_SUMMARY_PREFIX,
+  FINANCE_TOPS_PREFIX,
+  financeSeriesKey,
+  financeSummaryKey,
+  financeTopsKey,
+  orderExpensesKey,
+} from '../keys';
+import { FINANCE_CACHE_PREFIXES } from '../store';
+
+/** Период декабря 2026. */
+const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
+
+describe('ключи финансов', () => {
+  it('строит ключ сводки с периодом и базой', () => {
+    expect(financeSummaryKey(DECEMBER, 'due_date')).toBe(
+      'finance|summary|2026-12-01..2026-12-31|due_date',
+    );
+    expect(financeSummaryKey(DECEMBER, 'payment_date')).toBe(
+      'finance|summary|2026-12-01..2026-12-31|payment_date',
+    );
+  });
+
+  it('строит ключ ряда и топов', () => {
+    expect(financeSeriesKey(DECEMBER, 'due_date')).toBe(
+      'finance|series|2026-12-01..2026-12-31|due_date',
+    );
+    expect(financeTopsKey(DECEMBER)).toBe(
+      `finance|tops|2026-12-01..2026-12-31|${FINANCE_DEFAULT_TOP_LIMIT}`,
+    );
+    expect(financeTopsKey(DECEMBER, 3)).toBe('finance|tops|2026-12-01..2026-12-31|3');
+  });
+
+  it('строит ключ затрат заказа', () => {
+    expect(orderExpensesKey('o1')).toBe('expenses|order|o1');
+  });
+
+  it('канонизация периода: одинаковые границы дают одинаковый ключ', () => {
+    expect(canonicalPeriod({ from: '2026-12-01', to: '2026-12-31' })).toBe(
+      '2026-12-01..2026-12-31',
+    );
+    // Перевёрнутый период нормализуется к тому же ключу.
+    expect(canonicalPeriod({ from: '2026-12-31', to: '2026-12-01' })).toBe(
+      '2026-12-01..2026-12-31',
+    );
+    expect(financeSummaryKey({ from: '2026-12-31', to: '2026-12-01' }, 'due_date')).toBe(
+      financeSummaryKey(DECEMBER, 'due_date'),
+    );
+  });
+
+  it('разные периоды и базы дают разные ключи', () => {
+    expect(financeSummaryKey(DECEMBER, 'due_date')).not.toBe(
+      financeSummaryKey(DECEMBER, 'payment_date'),
+    );
+    expect(financeSummaryKey(DECEMBER, 'due_date')).not.toBe(
+      financeSummaryKey({ from: '2026-11-01', to: '2026-11-30' }, 'due_date'),
+    );
+  });
+
+  it('мусорный лимит топов сворачивается к значению по умолчанию', () => {
+    expect(financeTopsKey(DECEMBER, Number.NaN)).toBe(
+      financeTopsKey(DECEMBER, FINANCE_DEFAULT_TOP_LIMIT),
+    );
+    expect(financeTopsKey(DECEMBER, -1)).toBe(financeTopsKey(DECEMBER, 0));
+  });
+
+  it('все ключи финансов лежат под своими префиксами', () => {
+    expect(financeSummaryKey(DECEMBER, 'due_date').startsWith(FINANCE_SUMMARY_PREFIX)).toBe(true);
+    expect(financeSeriesKey(DECEMBER, 'due_date').startsWith(FINANCE_SERIES_PREFIX)).toBe(true);
+    expect(financeTopsKey(DECEMBER).startsWith(FINANCE_TOPS_PREFIX)).toBe(true);
+    expect(financeSummaryKey(DECEMBER, 'due_date').startsWith(FINANCE_PREFIX)).toBe(true);
+    expect(orderExpensesKey('o1').startsWith(EXPENSES_ORDER_PREFIX)).toBe(true);
+    expect(orderExpensesKey('o1').startsWith(EXPENSES_PREFIX)).toBe(true);
+  });
+});
+
+describe('правило инвалидации: снимки заказов не инвалидируются', () => {
+  const orderKeys = [
+    ordersQueryKey({}),
+    todayQueryKey('2026-12-05'),
+    calendarQueryKey('2026-12-05'),
+  ];
+
+  const recipeKeys = [ingredientsListKey(), ingredientKey('i1'), recipeProductKey('p1')];
+
+  it('префиксы финансов не пересекаются с ключами заказов и рецептов', () => {
+    for (const key of [...orderKeys, ...recipeKeys]) {
+      for (const prefix of FINANCE_CACHE_PREFIXES) {
+        expect(key.startsWith(prefix)).toBe(false);
+      }
+    }
+  });
+
+  it('набор префиксов инвалидации — ровно финансы и расходы', () => {
+    expect([...FINANCE_CACHE_PREFIXES].sort()).toEqual([FINANCE_PREFIX, EXPENSES_PREFIX].sort());
+    for (const prefix of FINANCE_CACHE_PREFIXES) {
+      expect(prefix.startsWith('orders|')).toBe(false);
+      expect(prefix.startsWith('today|')).toBe(false);
+      expect(prefix.startsWith('calendar|')).toBe(false);
+      expect(prefix.startsWith(INGREDIENTS_PREFIX)).toBe(false);
+      expect(prefix.startsWith(RECIPES_PREFIX)).toBe(false);
+    }
+  });
+});

@@ -1,0 +1,541 @@
+/**
+ * Чистые модели блоков экрана «Финансы» (этап 5, фаза 5.4, §7.2, §7.3
+ * `plans/STAGE-5-FINANCE.md`).
+ *
+ * Модуль не зависит ни от React, ни от базы данных: на вход подаются уже
+ * посчитанные доменные значения (сводка, ряд, топы, налог, прибыль, расходы),
+ * на выходе — строки и подписи для показа. Благодаря этому правила экрана
+ * («какие строки, в каком порядке, с какой подписью») проверяются Node-тестами
+ * без устройства.
+ *
+ * Ключевые правила, которые модуль не переопределяет:
+ *
+ * - ни одна сумма не пересчитывается: значения берутся из [`finance.ts`](../../domain/finance.ts:1),
+ *   [`tax.ts`](../../domain/tax.ts:1) и [`orderExpenses.ts`](orderExpenses.ts:1);
+ * - каждая цифра идёт с подписью и расшифровкой (`hint`), а не одиночным числом:
+ *   «прибыль без разложения не вызывает доверия» (§7.2);
+ * - выручка изделий и доставка — РАЗНЫЕ строки: маржинальность относится только
+ *   к изделиям (§3.3);
+ * - блок затрат заказа показывает итог затрат и полную себестоимость, но НЕ
+ *   меняет итог, оплаты и остаток заказа (решения №21, №29).
+ */
+
+import {
+  EXPENSE_CATEGORIES,
+  type ExpenseCategory,
+  type FinancePeriod,
+  type FinancePeriodKind,
+  type FinanceSummary,
+  type MonthlyRevenuePoint,
+  type RevenueBasis,
+  type TopClient,
+  type TopProduct,
+} from '@/domain/finance';
+import type { Kopecks } from '@/domain/money';
+import { formatKopecks, kopecksToRubles } from '@/domain/money';
+import type { ProfitBreakdown, TaxBreakdown } from '@/domain/tax';
+import { formatDateRange, formatMonthTitle } from '@/lib/dates';
+import type { DateOnly } from '@/lib/dates';
+
+import type { ExpenseView } from '@/data/repositories/expenses';
+
+import type { OrderExpensesModel } from './orderExpenses';
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Период
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Вариант выбора периода: вид и его подпись на экране. */
+export interface PeriodOption {
+  kind: FinancePeriodKind;
+  label: string;
+  /** Подсказка для доступности: что именно покажет вариант. */
+  hint: string;
+}
+
+/** Варианты периода в порядке показа: от самого короткого к самому длинному. */
+export const FINANCE_PERIOD_OPTIONS: readonly PeriodOption[] = [
+  { kind: 'day', label: 'День', hint: 'Выручка и расходы одного дня' },
+  { kind: 'week', label: 'Неделя', hint: 'Текущая неделя с понедельника по воскресенье' },
+  { kind: 'month', label: 'Месяц', hint: 'Календарный месяц выбранного дня' },
+  { kind: 'year', label: 'Год', hint: 'Календарный год выбранного дня' },
+  { kind: 'custom', label: 'Период', hint: 'Произвольный диапазон: укажите даты начала и конца' },
+];
+
+/** Подпись варианта периода; неизвестный вид даёт «Период». */
+export function periodOptionLabel(kind: FinancePeriodKind): string {
+  return FINANCE_PERIOD_OPTIONS.find((option) => option.kind === kind)?.label ?? 'Период';
+}
+
+/**
+ * Заголовок выбранного периода.
+ *
+ * Для одного дня — словесная дата, для диапазона — «1 — 31 декабря 2026».
+ * Год не дублируется, если обе границы в одном году: `formatDateRange` уже
+ * следует этому правилу.
+ */
+export function periodRangeLabel(period: FinancePeriod): string {
+  if (period.from === period.to) {
+    const [year, month, day] = period.from.split('-');
+    return `${Number(day)} ${MONTH_GENITIVE[Number(month) - 1] ?? ''} ${year}`.trim();
+  }
+  return formatDateRange(period.from, period.to);
+}
+
+/** Подпись базы выручки: по какой дате заказ попадает в период. */
+export function basisLabel(basis: RevenueBasis): string {
+  return basis === 'payment_date' ? 'по датам оплат' : 'по сроку выдачи';
+}
+
+const MONTH_GENITIVE = [
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
+] as const;
+
+/** Короткие подписи месяцев для оси графика. */
+const MONTH_SHORT = [
+  'янв',
+  'фев',
+  'мар',
+  'апр',
+  'май',
+  'июн',
+  'июл',
+  'авг',
+  'сен',
+  'окт',
+  'ноя',
+  'дек',
+] as const;
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Общие строки показа
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Смысловая подсветка строки: та же, что принимает `MoneyText`. */
+export type MoneyTone = 'default' | 'muted' | 'success' | 'danger';
+
+/** Строка с подписью и суммой в копейках. */
+export interface MoneyLine {
+  key: string;
+  label: string;
+  value: Kopecks;
+  tone: MoneyTone;
+  /** Расшифровка: как получилась цифра. Показывается мелким текстом. */
+  hint?: string;
+}
+
+/** Склоняет существительное при числе: 1 заказ, 2 заказа, 5 заказов. */
+export function pluralize(count: number, one: string, few: string, many: string): string {
+  const value = Math.abs(Math.trunc(count));
+  const mod10 = value % 10;
+  const mod100 = value % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+  return many;
+}
+
+/** Подпись числа заказов: «5 заказов». */
+export function ordersCountLabel(count: number): string {
+  return `${count} ${pluralize(count, 'заказ', 'заказа', 'заказов')}`;
+}
+
+/** Подпись числа изделий/позиций: «3 изделия». */
+export function itemsCountLabel(count: number): string {
+  return `${count} ${pluralize(count, 'изделие', 'изделия', 'изделий')}`;
+}
+
+/** Количество для подписи строки топа: «1,5» без лишних нулей. */
+export function formatQuantityView(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const rounded = Math.round(value * 1000) / 1000;
+  return String(rounded).replace('.', ',');
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Сводка
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Строки блока «Сводка».
+ *
+ * Изделия и доставка — отдельные строки (§3.3): маржинальность относится
+ * только к изделиям, а доставка — «чужая» выручка. Итог подписан расшифровкой
+ * «изделия + доставка», остаток — «выручка − получено».
+ */
+export function summaryLines(summary: FinanceSummary): MoneyLine[] {
+  const { revenue, averageTicket } = summary;
+
+  const lines: MoneyLine[] = [
+    {
+      key: 'items',
+      label: 'Выручка изделий',
+      value: revenue.itemsRevenue,
+      tone: 'default',
+      hint: 'Стоимость изделий за вычетом скидок',
+    },
+    {
+      key: 'delivery',
+      label: 'Выручка доставки',
+      value: revenue.deliveryRevenue,
+      tone: 'muted',
+      hint: 'Считается отдельно от изделий',
+    },
+    {
+      key: 'total',
+      label: 'Выручка всего',
+      value: revenue.total,
+      tone: 'default',
+      hint: 'Изделия + доставка',
+    },
+    {
+      key: 'paid',
+      label: 'Получено',
+      value: revenue.paid,
+      tone: revenue.paid > 0 ? 'success' : 'muted',
+      hint: 'Деньги, фактически принятые за период',
+    },
+    {
+      key: 'due',
+      label: 'Остаток к получению',
+      value: revenue.due,
+      tone: revenue.due > 0 ? 'danger' : 'muted',
+      hint: 'Выручка − получено',
+    },
+    {
+      key: 'average',
+      label: 'Средний чек',
+      value: averageTicket,
+      tone: 'default',
+      hint: 'Выручка ÷ число заказов',
+    },
+  ];
+
+  return lines;
+}
+
+/** Число заказов периода отдельной подписью: это счётчик, а не сумма. */
+export function ordersCountText(summary: FinanceSummary): string {
+  return ordersCountLabel(summary.revenue.ordersCount);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * График выручки по месяцам
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Точка графика в рублях: значение для `BarChart` и подписи для доступности. */
+export interface RevenueChartPoint {
+  month: DateOnly;
+  /** Выручка месяца в копейках — как пришла из домена. */
+  revenue: Kopecks;
+  /** Значение для графика в рублях (библиотека работает в единицах столбца). */
+  value: number;
+  /** Короткая подпись оси: «дек». */
+  label: string;
+  /** Полная подпись для доступности: «Декабрь 2026: 12 000 ₽». */
+  accessibilityLabel: string;
+}
+
+/**
+ * Точки графика выручки.
+ *
+ * Месяцы без заказов приходят из домена точками с нулём (`monthlyRevenueSeries`),
+ * поэтому разрыв в графике не появляется: ноль — это «выручки не было»,
+ * а не «данных нет» (§3.3).
+ */
+export function revenueChartPoints(points: readonly MonthlyRevenuePoint[]): RevenueChartPoint[] {
+  return points.map((point) => ({
+    month: point.month,
+    revenue: point.revenue,
+    value: kopecksToRubles(point.revenue),
+    label: monthShortLabel(point.month),
+    accessibilityLabel: `${formatMonthTitle(point.month)}: ${formatKopecks(point.revenue)}`,
+  }));
+}
+
+/** Короткая подпись месяца для оси: «дек». Некорректная дата даёт пустую строку. */
+export function monthShortLabel(month: DateOnly): string {
+  const index = Number(month.slice(5, 7)) - 1;
+  return MONTH_SHORT[index] ?? '';
+}
+
+/** Максимум шкалы графика: максимальная выручка месяца или 0. */
+export function chartMaxValue(points: readonly RevenueChartPoint[]): number {
+  return points.reduce((max, point) => (point.value > max ? point.value : max), 0);
+}
+
+/** Есть ли в ряду хоть одна ненулевая точка: иначе график бессмысленен. */
+export function hasRevenue(points: readonly RevenueChartPoint[]): boolean {
+  return points.some((point) => point.revenue > 0);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Топы
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Строка топа: название, подпись и сумма. */
+export interface TopRow {
+  key: string;
+  title: string;
+  subtitle: string;
+  value: Kopecks;
+}
+
+/** Строки топа изделий: название, проданное количество и выручка. */
+export function topProductRows(products: readonly TopProduct[]): TopRow[] {
+  return products.map((product) => ({
+    key: product.productId ?? `name:${product.name}`,
+    title: product.name.trim() === '' ? 'Без названия' : product.name,
+    subtitle: `Продано: ${formatQuantityView(product.quantity)}`,
+    value: product.revenue,
+  }));
+}
+
+/** Строки топа клиентов: имя, число заказов и выручка. */
+export function topClientRows(clients: readonly TopClient[]): TopRow[] {
+  return clients.map((client) => ({
+    key: client.clientId,
+    title: client.name.trim() === '' ? 'Без имени' : client.name,
+    subtitle: ordersCountLabel(client.ordersCount),
+    value: client.revenue,
+  }));
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Расходы по категориям
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Подписи категорий расходов на человеческом языке. */
+export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  ingredients: 'Ингредиенты',
+  packaging: 'Упаковка',
+  delivery: 'Доставка',
+  rent: 'Аренда',
+  ads: 'Реклама',
+  equipment: 'Оборудование',
+  taxes: 'Налоги',
+  other: 'Прочее',
+};
+
+/** Варианты категории для формы расхода. */
+export const EXPENSE_CATEGORY_OPTIONS: readonly { category: ExpenseCategory; label: string }[] =
+  EXPENSE_CATEGORIES.map((category) => ({
+    category,
+    label: EXPENSE_CATEGORY_LABELS[category],
+  }));
+
+/** Подпись категории; неизвестное значение показывается как «Прочее». */
+export function expenseCategoryLabel(category: ExpenseCategory): string {
+  return EXPENSE_CATEGORY_LABELS[category] ?? 'Прочее';
+}
+
+/** Строка расходов по категории. */
+export interface ExpenseCategoryRow {
+  category: ExpenseCategory;
+  label: string;
+  value: Kopecks;
+  /** Ноль в категории — «здесь не тратили», а не пропуск строки. */
+  isEmpty: boolean;
+}
+
+/**
+ * Строки расходов по всем категориям.
+ *
+ * Возвращаются ВСЕ категории, включая нулевые: сводке нужна полная картина
+ * «где ноль», а не только ненулевые строки. Сумма строк равна итогу расходов —
+ * каждая сумма попадает ровно в одну категорию.
+ */
+export function expenseCategoryRows(
+  byCategory: Record<ExpenseCategory, Kopecks>,
+): ExpenseCategoryRow[] {
+  return EXPENSE_CATEGORIES.map((category) => {
+    const value = byCategory[category] ?? 0;
+    return {
+      category,
+      label: expenseCategoryLabel(category),
+      value,
+      isEmpty: value === 0,
+    };
+  });
+}
+
+/** Общие расходы периода: строки БЕЗ привязки к заказу (их правят на экране). */
+export function generalExpenses(rows: readonly ExpenseView[]): ExpenseView[] {
+  return rows.filter((row) => row.orderId === null);
+}
+
+/** Затраты заказов периода: строки СО ссылкой на заказ (их правят в карточке). */
+export function orderLinkedTotal(rows: readonly ExpenseView[]): Kopecks {
+  return rows.reduce((total, row) => (row.orderId === null ? total : total + row.amount), 0);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Налог и чистая прибыль
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Строка блока налога: подпись, сумма и признак «итог». */
+export interface BreakdownLine extends MoneyLine {
+  /** Итоговая строка блока: выделяется крупнее остальных. */
+  isTotal?: boolean;
+}
+
+/**
+ * Строки расчёта налога НПД.
+ *
+ * Показываются обе базы и обе суммы налога: ставка у физлиц и юрлиц разная,
+ * и одиночное «налог 2 000 ₽» не даёт проверить цифру. При режиме `none`
+ * база заполнена справочно, а налог — нули: пользователь видит порядок цифр.
+ */
+export function taxLines(tax: TaxBreakdown): BreakdownLine[] {
+  const { base, rates } = tax;
+
+  return [
+    {
+      key: 'base-individual',
+      label: `Получено от физлиц (${rates.individualPercent} %)`,
+      value: base.individual,
+      tone: 'muted',
+      hint: 'Налоговая база по ставке для физлиц',
+    },
+    {
+      key: 'base-legal',
+      label: `Получено от юрлиц (${rates.legalPercent} %)`,
+      value: base.legal,
+      tone: 'muted',
+      hint: 'Налоговая база по ставке для юрлиц и ИП',
+    },
+    {
+      key: 'tax-individual',
+      label: 'Налог с физлиц',
+      value: tax.individualTax,
+      tone: 'default',
+    },
+    {
+      key: 'tax-legal',
+      label: 'Налог с юрлиц',
+      value: tax.legalTax,
+      tone: 'default',
+    },
+    {
+      key: 'tax-total',
+      label: 'Налог всего',
+      value: tax.tax,
+      tone: tax.tax > 0 ? 'danger' : 'muted',
+      hint: tax.mode === 'none' ? 'Режим налога выключен в настройках' : 'НПД по ставкам',
+      isTotal: true,
+    },
+  ];
+}
+
+/** Показывать ли оговорку о налоге: только когда есть цифра налога (§3.4). */
+export function taxDisclaimerText(tax: TaxBreakdown): string | null {
+  return tax.disclaimer.trim() === '' ? null : tax.disclaimer;
+}
+
+/**
+ * Строки расшифровки чистой прибыли.
+ *
+ * Формула домена — `получено − себестоимость − расходы − налог`. Вычитаемые
+ * строки отдаются отрицательными: блок читается как выписка, и сумма строк
+ * сходится с итогом без пояснений. Сама прибыль может быть отрицательной —
+ * убыток показывается, а не прячется (§3.4).
+ */
+export function profitLines(profit: ProfitBreakdown): BreakdownLine[] {
+  const netTone: MoneyTone = profit.netProfit < 0 ? 'danger' : 'success';
+
+  return [
+    {
+      key: 'paid',
+      label: 'Получено',
+      value: profit.paid,
+      tone: 'default',
+      hint: 'Деньги, принятые за период',
+    },
+    {
+      key: 'cost',
+      label: 'Себестоимость изделий',
+      value: -profit.cost,
+      tone: 'muted',
+      hint: 'Снимки себестоимости выполненных заказов',
+    },
+    {
+      key: 'expenses',
+      label: 'Расходы периода',
+      value: -profit.expenses,
+      tone: 'muted',
+      hint: 'Общие расходы и затраты заказов',
+    },
+    {
+      key: 'tax',
+      label: 'Налог',
+      value: -profit.tax,
+      tone: 'muted',
+      hint: 'НПД по ставкам; при выключенной настройке — ноль',
+    },
+    {
+      key: 'net',
+      label: 'Чистая прибыль',
+      value: profit.netProfit,
+      tone: netTone,
+      hint: 'Получено − себестоимость − расходы − налог',
+      isTotal: true,
+    },
+  ];
+}
+
+/** Подпись маржинальности прибыли: «20 % от полученного». Пустая выручка — пусто. */
+export function profitMarginText(profit: ProfitBreakdown): string | null {
+  return profit.paid > 0 ? `${profit.marginPercent} % от полученного` : null;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Блок «Затраты заказа» в карточке
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Подпись блока затрат заказа: что означают эти деньги. */
+export const ORDER_EXPENSES_NOTE =
+  'Затраты заказа — ваши расходы: упаковка, декор, доставка. Итог заказа, оплаты и остаток они не меняют.';
+
+/**
+ * Строки блока «Затраты заказа».
+ *
+ * Себестоимость изделий — снимок заказа (`cost_snapshot`), затраты — сумма
+ * строк расхода, полная себестоимость — их сумма. Ни одна из строк не меняет
+ * итог заказа: значения берутся из чистой модели [`orderExpensesModel()`](orderExpenses.ts:101),
+ * где итог, оплаты и остаток считаются только по полям заказа (решения №21, №29).
+ */
+export function orderExpenseLines(model: OrderExpensesModel): MoneyLine[] {
+  return [
+    {
+      key: 'items-cost',
+      label: 'Себестоимость изделий',
+      value: model.itemsCost,
+      tone: 'muted',
+      hint: 'Снимок себестоимости заказа',
+    },
+    {
+      key: 'expenses',
+      label: 'Затраты заказа',
+      value: model.expensesTotal,
+      tone: 'default',
+      hint: 'Упаковка, декор и прочие расходы по заказу',
+    },
+    {
+      key: 'full-cost',
+      label: 'Полная себестоимость',
+      value: model.fullCost,
+      tone: 'default',
+      hint: 'Себестоимость изделий + затраты заказа',
+    },
+  ];
+}

@@ -1,0 +1,352 @@
+/**
+ * Тесты чистых моделей блоков экрана «Финансы» (этап 5, фаза 5.4, §7.2
+ * `plans/STAGE-5-FINANCE.md`).
+ *
+ * Стенд — без React и БД: модели принимают уже посчитанные доменные значения.
+ * Проверяются строки сводки (изделия отдельно от доставки), подписи, топы,
+ * категории расходов, налог и прибыль — и инвариант «затраты заказа не меняют
+ * итог, оплаты и остаток».
+ */
+
+import { financeSummary } from '@/domain/finance';
+import type { FinanceOrder, RevenuePayment } from '@/domain/finance';
+import type { OrderExpenseLike } from '../orderExpenses';
+import { orderExpensesModel } from '../orderExpenses';
+
+import {
+  basisLabel,
+  chartMaxValue,
+  expenseCategoryRows,
+  formatQuantityView,
+  generalExpenses,
+  hasRevenue,
+  itemsCountLabel,
+  monthShortLabel,
+  orderExpenseLines,
+  ordersCountLabel,
+  periodOptionLabel,
+  periodRangeLabel,
+  profitLines,
+  profitMarginText,
+  revenueChartPoints,
+  summaryLines,
+  taxDisclaimerText,
+  taxLines,
+  topClientRows,
+  topProductRows,
+} from '../financeView';
+
+/** Заказ для сводки: изделия, доставка, тип клиента, снимок себестоимости. */
+function order(overrides: Partial<FinanceOrder> = {}): FinanceOrder {
+  return {
+    id: 'o1',
+    clientId: 'c1',
+    clientName: 'Анна',
+    itemsAmount: 100_000,
+    discount: 0,
+    deliveryCost: 10_000,
+    dueDate: '2026-12-10',
+    paidOn: '2026-12-05',
+    customerType: 'individual',
+    items: [{ productId: 'p1', name: 'Торт', qty: 1, unitPrice: 100_000 }],
+    ...overrides,
+  };
+}
+
+const PERIOD = { from: '2026-12-01', to: '2026-12-31' };
+
+describe('подписи периода', () => {
+  it('помечает неизвестный вариант как «Период»', () => {
+    expect(periodOptionLabel('month')).toBe('Месяц');
+    expect(periodOptionLabel('custom')).toBe('Период');
+  });
+
+  it('показывает один день словами, диапазон — через тире', () => {
+    expect(periodRangeLabel({ from: '2026-12-05', to: '2026-12-05' })).toBe('5 декабря 2026');
+    // Диапазон отдаётся доменным formatDateRange: месяц у обеих границ не сокращается.
+    expect(periodRangeLabel({ from: '2026-12-01', to: '2026-12-31' })).toBe(
+      '1 декабря — 31 декабря 2026',
+    );
+  });
+
+  it('подписывает базу выручки человеческим языком', () => {
+    expect(basisLabel('due_date')).toBe('по сроку выдачи');
+    expect(basisLabel('payment_date')).toBe('по датам оплат');
+  });
+});
+
+describe('склонение подписей', () => {
+  it('склоняет число заказов', () => {
+    expect(ordersCountLabel(1)).toBe('1 заказ');
+    expect(ordersCountLabel(3)).toBe('3 заказа');
+    expect(ordersCountLabel(11)).toBe('11 заказов');
+  });
+
+  it('склоняет число изделий', () => {
+    expect(itemsCountLabel(2)).toBe('2 изделия');
+    expect(itemsCountLabel(5)).toBe('5 изделий');
+  });
+
+  it('обрезает лишние нули в количестве', () => {
+    expect(formatQuantityView(1.5)).toBe('1,5');
+    expect(formatQuantityView(2)).toBe('2');
+  });
+});
+
+describe('строки сводки', () => {
+  const summary = financeSummary({
+    orders: [order()],
+    payments: [{ orderId: 'o1', amount: 60_000, paidAt: '2026-12-05' }] as RevenuePayment[],
+    expenses: [{ category: 'packaging', amount: 5_000 }],
+    period: PERIOD,
+    basis: 'due_date',
+    cost: 40_000,
+    taxSettings: { mode: 'npd', rates: { individualPercent: 4, legalPercent: 6 } },
+    taxInNetProfit: true,
+  });
+
+  it('разделяет выручку изделий и доставки', () => {
+    const lines = summaryLines(summary);
+    const items = lines.find((line) => line.key === 'items');
+    const delivery = lines.find((line) => line.key === 'delivery');
+
+    expect(items?.value).toBe(100_000);
+    expect(delivery?.value).toBe(10_000);
+    expect(lines.find((line) => line.key === 'total')?.value).toBe(110_000);
+  });
+
+  it('каждая строка идёт с расшифровкой', () => {
+    for (const line of summaryLines(summary)) {
+      expect(line.hint !== undefined && line.hint !== '').toBe(true);
+    }
+  });
+
+  it('показывает получено и остаток из доменной сводки', () => {
+    const lines = summaryLines(summary);
+    expect(lines.find((line) => line.key === 'paid')?.value).toBe(60_000);
+    expect(lines.find((line) => line.key === 'due')?.value).toBe(50_000);
+  });
+});
+
+describe('график выручки по месяцам', () => {
+  it('переводит копейки в рубли и подписывает точки', () => {
+    const points = revenueChartPoints([
+      { month: '2026-11-01', revenue: 120_000 },
+      { month: '2026-12-01', revenue: 0 },
+    ]);
+
+    expect(points[0]?.value).toBe(1200);
+    expect(points[0]?.label).toBe('ноя');
+    expect(points[0]?.accessibilityLabel).toContain('Ноябрь 2026');
+    expect(chartMaxValue(points)).toBe(1200);
+  });
+
+  it('месяц без заказов — ноль, а не пропуск', () => {
+    const points = revenueChartPoints([{ month: '2026-12-01', revenue: 0 }]);
+    expect(points).toHaveLength(1);
+    expect(points[0]?.revenue).toBe(0);
+    expect(hasRevenue(points)).toBe(false);
+  });
+
+  it('распознаёт наличие выручки', () => {
+    expect(hasRevenue(revenueChartPoints([{ month: '2026-12-01', revenue: 1 }]))).toBe(true);
+  });
+
+  it('короткая подпись месяца устойчива к мусору', () => {
+    expect(monthShortLabel('2026-12-01')).toBe('дек');
+    expect(monthShortLabel('')).toBe('');
+  });
+});
+
+describe('топы', () => {
+  it('подписывает строки изделий количеством и суммой', () => {
+    const rows = topProductRows([
+      { productId: 'p1', name: 'Торт', revenue: 100_000, quantity: 1.5 },
+    ]);
+    expect(rows[0]?.title).toBe('Торт');
+    expect(rows[0]?.subtitle).toBe('Продано: 1,5');
+    expect(rows[0]?.value).toBe(100_000);
+  });
+
+  it('подписывает строки клиентов числом заказов', () => {
+    const rows = topClientRows([{ clientId: 'c1', name: 'Анна', revenue: 90_000, ordersCount: 3 }]);
+    expect(rows[0]?.subtitle).toBe('3 заказа');
+  });
+
+  it('пустое название показывается человеческой заглушкой', () => {
+    expect(
+      topProductRows([{ productId: null, name: '  ', revenue: 0, quantity: 0 }])[0]?.title,
+    ).toBe('Без названия');
+  });
+});
+
+describe('расходы по категориям', () => {
+  const byCategory = {
+    ingredients: 0,
+    packaging: 10_000,
+    delivery: 0,
+    rent: 20_000,
+    ads: 0,
+    equipment: 0,
+    taxes: 0,
+    other: 5_000,
+  } as const;
+
+  it('возвращает все категории, включая нулевые', () => {
+    const rows = expenseCategoryRows(byCategory);
+    expect(rows).toHaveLength(8);
+    expect(rows.find((row) => row.category === 'ads')?.isEmpty).toBe(true);
+  });
+
+  it('подписывает категории человеческим языком', () => {
+    const rows = expenseCategoryRows(byCategory);
+    expect(rows.find((row) => row.category === 'packaging')?.label).toBe('Упаковка');
+  });
+
+  it('оставляет только общие расходы периода', () => {
+    const rows = generalExpenses([
+      {
+        id: 'e1',
+        date: '2026-12-01',
+        category: 'rent',
+        amount: 1,
+        note: null,
+        orderId: null,
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'e2',
+        date: '2026-12-01',
+        category: 'packaging',
+        amount: 2,
+        note: null,
+        orderId: 'o1',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ]);
+
+    expect(rows.map((row) => row.id)).toEqual(['e1']);
+  });
+});
+
+describe('налог и прибыль', () => {
+  const summary = financeSummary({
+    orders: [order()],
+    payments: [{ orderId: 'o1', amount: 60_000, paidAt: '2026-12-05' }],
+    expenses: [{ category: 'packaging', amount: 5_000 }],
+    period: PERIOD,
+    basis: 'due_date',
+    cost: 40_000,
+    taxSettings: { mode: 'npd', rates: { individualPercent: 4, legalPercent: 6 } },
+    taxInNetProfit: true,
+  });
+
+  it('показывает базы и суммы налога отдельно по ставкам', () => {
+    const lines = taxLines(summary.tax);
+    expect(lines.map((line) => line.key)).toEqual([
+      'base-individual',
+      'base-legal',
+      'tax-individual',
+      'tax-legal',
+      'tax-total',
+    ]);
+    // 60 000 получено от физлица → 4 % = 2 400.
+    expect(lines.find((line) => line.key === 'tax-total')?.value).toBe(2_400);
+  });
+
+  it('возвращает оговорку только при ненулевом налоге', () => {
+    expect(taxDisclaimerText(summary.tax)).not.toBeNull();
+    const none = financeSummary({
+      orders: [order()],
+      payments: [],
+      expenses: [],
+      period: PERIOD,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: { mode: 'none', rates: { individualPercent: 4, legalPercent: 6 } },
+      taxInNetProfit: true,
+    });
+    expect(taxDisclaimerText(none.tax)).toBeNull();
+  });
+
+  it('вычитает себестоимость, расходы и налог в расшифровке прибыли', () => {
+    const lines = profitLines(summary.profit);
+    expect(lines.find((line) => line.key === 'paid')?.value).toBe(60_000);
+    expect(lines.find((line) => line.key === 'cost')?.value).toBe(-40_000);
+    expect(lines.find((line) => line.key === 'expenses')?.value).toBe(-5_000);
+    expect(lines.find((line) => line.key === 'tax')?.value).toBe(-2_400);
+    expect(lines.find((line) => line.key === 'net')?.value).toBe(12_600);
+  });
+
+  it('показывает убыток отрицательной прибылью, а не нулём', () => {
+    const lines = profitLines({
+      paid: 10_000,
+      cost: 20_000,
+      expenses: 0,
+      tax: 0,
+      netProfit: -10_000,
+      marginPercent: -100,
+    });
+    const net = lines.find((line) => line.key === 'net');
+    expect(net?.value).toBe(-10_000);
+    expect(net?.tone).toBe('danger');
+  });
+
+  it('маржинальность прибыли показывается только при полученных деньгах', () => {
+    expect(profitMarginText(summary.profit)).toContain('%');
+    expect(
+      profitMarginText({ paid: 0, cost: 0, expenses: 0, tax: 0, netProfit: 0, marginPercent: 0 }),
+    ).toBeNull();
+  });
+});
+
+describe('блок «Затраты заказа»', () => {
+  /** Строка затраты заказа. */
+  function expense(overrides: Partial<OrderExpenseLike> & { id: string }): OrderExpenseLike {
+    return {
+      date: '2026-12-05',
+      category: 'packaging',
+      amount: 10_000,
+      note: null,
+      ...overrides,
+    };
+  }
+
+  it('показывает итог затрат и полную себестоимость', () => {
+    const model = orderExpensesModel(
+      {
+        costSnapshot: 40_000,
+        totalAmount: 100_000,
+        dueDate: '2026-12-20',
+        payments: [{ amount: 30_000 }],
+        expenses: [expense({ id: 'e1', amount: 5_000, category: 'other' }), expense({ id: 'e2' })],
+      },
+      '2026-12-05',
+    );
+
+    const lines = orderExpenseLines(model);
+    expect(lines.find((line) => line.key === 'expenses')?.value).toBe(15_000);
+    expect(lines.find((line) => line.key === 'full-cost')?.value).toBe(55_000);
+    expect(lines.find((line) => line.key === 'items-cost')?.value).toBe(40_000);
+  });
+
+  it('затраты НЕ меняют итог, оплаты и остаток заказа', () => {
+    const base = {
+      costSnapshot: 40_000,
+      totalAmount: 100_000,
+      dueDate: '2026-12-20',
+      payments: [{ amount: 30_000 }],
+    };
+    const without = orderExpensesModel({ ...base, expenses: [] }, '2026-12-05');
+    const withExpenses = orderExpensesModel(
+      { ...base, expenses: [expense({ id: 'e1', amount: 25_000 })] },
+      '2026-12-05',
+    );
+
+    expect(withExpenses.orderTotal).toBe(without.orderTotal);
+    expect(withExpenses.paid).toBe(without.paid);
+    expect(withExpenses.due).toBe(without.due);
+  });
+});

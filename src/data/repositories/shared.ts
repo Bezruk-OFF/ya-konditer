@@ -27,9 +27,11 @@ import { itemsCostKopecks } from '@/domain/margin';
 import type { OrderStatus } from '@/domain/orderStatus';
 
 import { payments as paymentsTable } from '../schema';
+import type { ExpenseView } from './expenses';
 import type {
   Client,
   CustomerType,
+  Expense,
   Fulfillment,
   OrderItem,
   Payment,
@@ -139,6 +141,12 @@ export interface OrderDetail {
   completedAt: IsoDateTime | null;
   items: OrderItemView[];
   payments: OrderPaymentView[];
+  /**
+   * Затраты заказа — строки `expenses` с этим `order_id` (этап 5, §5.2).
+   * Читаются вместе с карточкой, но НЕ участвуют в `totalAmount` и
+   * `costSnapshot`: затраты кондитера, а не доплата клиента (решение №21).
+   */
+  expenses: ExpenseView[];
 }
 
 /** Сводка заказа для списков: имя клиента и суммы платежей отдельно друг от друга. */
@@ -322,6 +330,14 @@ function sortPayments(payments: readonly Payment[]): Payment[] {
   });
 }
 
+/** Затраты заказа: по дате расхода, затем по ID — стабильный порядок. */
+function sortExpenses(expenses: readonly Expense[]): Expense[] {
+  return [...expenses].sort((left, right) => {
+    if (left.date !== right.date) return left.date < right.date ? -1 : 1;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
+}
+
 /**
  * Клиент со считанными контактами.
  *
@@ -387,6 +403,9 @@ export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null
         client: { with: { phones: true, socials: true } },
         items: true,
         payments: true,
+        // Затраты заказа — реляционно, вместе с карточкой: блок «Затраты
+        // заказа» не делает второго чтения (§5.2).
+        expenses: true,
       },
     })
     .sync();
@@ -438,6 +457,16 @@ export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null
       isPrepayment: payment.isPrepayment,
       note: payment.note,
       createdAt: payment.createdAt,
+    })),
+    expenses: sortExpenses(row.expenses).map((expense) => ({
+      id: expense.id,
+      date: expense.date,
+      category: expense.category,
+      amount: expense.amount,
+      note: expense.note,
+      orderId: expense.orderId,
+      createdAt: expense.createdAt,
+      updatedAt: expense.updatedAt,
     })),
   };
 }
