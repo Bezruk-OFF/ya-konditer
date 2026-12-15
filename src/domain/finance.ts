@@ -1,0 +1,643 @@
+/**
+ * Финансы: период, выручка, расходы, налог и чистая прибыль (§3, §7
+ * `plans/STAGE-5-FINANCE.md`, решения №21–№29).
+ *
+ * Модуль чистый: ни React, ни базы данных. Он опирается на уже проверенные
+ * доменные модули — [`money.ts`](money.ts:1) (копейки и округление),
+ * [`tax.ts`](tax.ts:1) (налог НПД и чистая прибыль) и [`dates.ts`](../lib/dates.ts:1)
+ * (календарные границы). Здесь **не создаётся вторая формула** налога или
+ * прибыли: и то, и другое считается существующими `calculateTax()` и
+ * `calculateNetProfit()` (§3.4). Это принципиально: расхождение двух формул
+ * одной и той же цифры — самый дорогой класс ошибок в приложении.
+ *
+ * Разделение выручки (§3.3, §7 [плана](plans/PLAN.md)). Изделия и доставка —
+ * РАЗНЫЕ числа: маржинальность относится только к изделиям, а доставка — чужая
+ * выручка. Поэтому `summarizeRevenue()` возвращает `itemsRevenue` и
+ * `deliveryRevenue` отдельно, а не одну сумму.
+ *
+ * Инвариант «нет двойного вычета» (§3.5, решения №21, №29). Упаковка выведена
+ * из `unit_cost`/`cost_snapshot` (фаза 5.0), поэтому в чистой прибыли она
+ * вычитается РОВНО ОДИН РАЗ — через расходы. Себестоимость изделий в прибыль
+ * приходит уже без упаковки, а упаковка — строкой `expenses`. Двойного
+ * вычитания нет; это покрыто тестом.
+ *
+ * Деньги — только целые копейки (`integer`). Округление выполняется один раз
+ * в конце расчёта, как в [`money.ts`](money.ts:1).
+ */
+
+import { roundKopecks, sumKopecks, lineTotalKopecks } from './money';
+import type { Kopecks } from './money';
+import {
+  addMonthsToDateOnly,
+  endOfMonthDateOnly,
+  isDateOnly,
+  startOfMonthDateOnly,
+  weekRangeDateOnly,
+} from '@/lib/dates';
+import type { DateOnly } from '@/lib/dates';
+import { calculateNetProfit, calculateTax } from './tax';
+import type {
+  ProfitBreakdown,
+  TaxBreakdown,
+  TaxCustomerType,
+  TaxSettings,
+  TaxableIncome,
+} from './tax';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Перечисления домена
+//
+// Домен не должен зависеть от схемы БД, поэтому категории расходов и базы
+// выручки объявлены здесь. Согласованность значений со схемой проверяется
+// тестом (по образцу `tax.ts`): если наборы разойдутся — упадёт тест,
+// а не пользователь получит неверную картину.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Категории расходов. Дублируют `EXPENSE_CATEGORIES` схемы намеренно. */
+export const EXPENSE_CATEGORIES = [
+  'ingredients',
+  'packaging',
+  'delivery',
+  'rent',
+  'ads',
+  'equipment',
+  'taxes',
+  'other',
+] as const;
+
+/** Категория расхода. */
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+/** Базы для расчёта выручки периода. Дублируют `REVENUE_BASES` схемы. */
+export const REVENUE_BASES = ['due_date', 'payment_date'] as const;
+
+/** База выручки: по сроку выдачи заказа или по датам платежей. */
+export type RevenueBasis = (typeof REVENUE_BASES)[number];
+
+/** Ограничение топов по умолчанию. */
+const DEFAULT_TOP_LIMIT = 5;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Период
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Вид периода раздела «Финансы». */
+export type FinancePeriodKind = 'day' | 'week' | 'month' | 'year' | 'custom';
+
+/** Календарные границы периода `YYYY-MM-DD`, включительно с обеих сторон. */
+export interface FinancePeriod {
+  from: DateOnly;
+  to: DateOnly;
+}
+
+/**
+ * Вход нормализации периода.
+ *
+ * Для `day`/`week`/`month`/`year` достаточно `anchor` (день внутри периода);
+ * для `custom` задаются границы `from`/`to`. Отсутствующий `anchor` берётся
+ * равным переданной «сегодня».
+ */
+export interface FinancePeriodInput {
+  kind: FinancePeriodKind;
+  /** Опора для day/week/month/year; по умолчанию — параметр `today`. */
+  anchor?: DateOnly;
+  /** Нижняя граница для `custom`. */
+  from?: DateOnly;
+  /** Верхняя граница для `custom`. */
+  to?: DateOnly;
+}
+
+/**
+ * Приводит выбранный период к календарным границам.
+ *
+ * - `day` — сам день; `week` — с понедельника по воскресенье (русская неделя);
+ *   `month`/`year` — полный календарный диапазон;
+ * - `custom` — заданные границы, при необходимости переставленные так, чтобы
+ *   `from ≤ to` (инвариант модуля);
+ * - некорректная или отсутствующая дата сворачивается к «сегодня», а не
+ *   выбрасывает исключение: экран не должен падать из-за пустого поля.
+ */
+export function normalizePeriod(input: FinancePeriodInput, today: DateOnly): FinancePeriod {
+  const fallback = isDateOnly(today) ? today : toSafeToday();
+  const anchor = isDateOnly(input.anchor) ? (input.anchor as DateOnly) : fallback;
+
+  switch (input.kind) {
+    case 'day':
+      return { from: anchor, to: anchor };
+    case 'week':
+      return weekRangeDateOnly(anchor);
+    case 'month':
+      return { from: startOfMonthDateOnly(anchor), to: endOfMonthDateOnly(anchor) };
+    case 'year':
+      return yearRangeDateOnly(anchor);
+    case 'custom': {
+      const from = isDateOnly(input.from) ? (input.from as DateOnly) : fallback;
+      const to = isDateOnly(input.to) ? (input.to as DateOnly) : from;
+      // Инвариант `from ≤ to`: обратный порядок не должен ломать фильтры.
+      return from <= to ? { from, to } : { from: to, to: from };
+    }
+    default:
+      return { from: anchor, to: anchor };
+  }
+}
+
+/** Календарный год выбранной даты: с 1 января по 31 декабря. */
+function yearRangeDateOnly(value: DateOnly): FinancePeriod {
+  const year = value.slice(0, 4);
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
+/** Последнее средство: если «сегодня» некорректно, берём текущий год. */
+function toSafeToday(): DateOnly {
+  const now = new Date();
+  const year = now.getFullYear();
+  return `${year}-01-01`;
+}
+
+/** Входит ли календарная дата в период (границы включительны). */
+export function isWithinPeriod(date: DateOnly, period: FinancePeriod): boolean {
+  if (!isDateOnly(date)) return false;
+  return date >= period.from && date <= period.to;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Входные сущности
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Позиция заказа в объёме, нужном топикам. */
+export interface FinanceOrderItem {
+  /** Изделие каталога; `null`, если изделие удалено из каталога. */
+  productId: string | null;
+  /** Снимок названия изделия. */
+  name: string;
+  /** Количество: целое для штук, дробное для веса. */
+  qty: number;
+  /** Копейки за единицу. */
+  unitPrice: Kopecks;
+}
+
+/**
+ * Заказ в объёме, нужном финансам.
+ *
+ * Отдельный минимум полей вместо полного `Order`: видно, какие данные
+ * действительно влияют на расчёт, и модуль не зависит от схемы БД.
+ */
+export interface FinanceOrder {
+  id: string;
+  /** Клиент заказа; ключ топа клиентов. */
+  clientId: string;
+  /** Снимок имени клиента: подпись строки топа. */
+  clientName: string;
+  /** Копейки: снимок стоимости изделий без скидки и доставки. */
+  itemsAmount: Kopecks;
+  /** Копейки: скидка. */
+  discount: Kopecks;
+  /** Копейки: стоимость доставки. */
+  deliveryCost: Kopecks;
+  /** Срок выдачи, `YYYY-MM-DD`. */
+  dueDate: DateOnly;
+  /**
+   * Календарная дата последней полученной оплаты; `null` — ещё не оплачен.
+   * Нужна ряду выручки по базе `payment_date`.
+   */
+  paidOn: DateOnly | null;
+  /** Снимок типа клиента: налог считается по состоянию на момент оформления. */
+  customerType: TaxCustomerType;
+  /** Позиции заказа: нужны топам изделий. */
+  items: readonly FinanceOrderItem[];
+}
+
+/** Платёж в объёме, нужном выручке и налогу. */
+export interface RevenuePayment {
+  /** Заказ, к которому относится платёж. */
+  orderId: string;
+  /** Копейки, положительное число. */
+  amount: Kopecks;
+  /** Календарная дата получения денег, `YYYY-MM-DD`. */
+  paidAt: DateOnly;
+}
+
+/** Расход в объёме, нужном сводке. */
+export interface ExpenseLike {
+  category: ExpenseCategory;
+  /** Копейки. */
+  amount: Kopecks;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Выручка
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Итог расчёта выручки периода. Изделия и доставка разделены. */
+export interface RevenueSummary {
+  /** Выручка изделий: сумма `items_amount − discount` (не отрицательная). */
+  itemsRevenue: Kopecks;
+  /** Выручка доставки: сумма `delivery_cost`. */
+  deliveryRevenue: Kopecks;
+  /** Итог: `itemsRevenue + deliveryRevenue`. */
+  total: Kopecks;
+  /** Получено денег за период. */
+  paid: Kopecks;
+  /** Остаток к получению: `total − paid`, не отрицательный. */
+  due: Kopecks;
+  /** Число заказов периода. */
+  ordersCount: number;
+}
+
+/**
+ * Выручка изделий по заказу: `items_amount − discount`, не ниже нуля.
+ * Скидка не может «съесть» больше стоимости изделий — отрицательная выручка
+ * сломала бы средний чек и любые проверки `revenue > 0`.
+ */
+export function orderItemsRevenue(order: Pick<FinanceOrder, 'itemsAmount' | 'discount'>): Kopecks {
+  const items = Math.max(0, Math.trunc(order.itemsAmount));
+  const discount = Math.max(0, Math.trunc(order.discount));
+  return Math.max(0, items - discount);
+}
+
+/** Полная выручка заказа: изделия минус скидка плюс доставка. */
+export function orderRevenueKopecks(
+  order: Pick<FinanceOrder, 'itemsAmount' | 'discount' | 'deliveryCost'>,
+): Kopecks {
+  const delivery = Math.max(0, Math.trunc(order.deliveryCost));
+  return orderItemsRevenue(order) + delivery;
+}
+
+/**
+ * Считает выручку периода по выбранной базе.
+ *
+ * База — существующая настройка `revenue_basis` (§6 [плана](plans/PLAN.md)):
+ *
+ * - `due_date` — заказы со сроком выдачи внутри периода; «получено» — платежи
+ *   этих заказов (их деньги относятся к их сроку);
+ * - `payment_date` — заказы, по которым были платежи в периоде; «получено» —
+ *   платежи с датой в периоде.
+ *
+ * Изделия и доставка считаются РАЗДЕЛЬНЫМИ числами: маржинальность относится
+ * только к изделиям. Пустой период даёт нули без деления на ноль.
+ */
+export function summarizeRevenue(
+  orders: readonly FinanceOrder[],
+  payments: readonly RevenuePayment[],
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): RevenueSummary {
+  const periodOrders = orders.filter((order) => isOrderInPeriod(order, payments, period, basis));
+  const periodOrderIds = new Set(periodOrders.map((order) => order.id));
+
+  const itemsRevenue = sumKopecks(periodOrders.map(orderItemsRevenue));
+  const deliveryRevenue = sumKopecks(
+    periodOrders.map((order) => Math.max(0, Math.trunc(order.deliveryCost))),
+  );
+  const total = itemsRevenue + deliveryRevenue;
+
+  const paid =
+    basis === 'payment_date'
+      ? sumKopecks(
+          payments.filter((payment) => isWithinPeriod(payment.paidAt, period)).map((p) => p.amount),
+        )
+      : sumKopecks(
+          payments
+            .filter((payment) => periodOrderIds.has(payment.orderId))
+            .map((payment) => payment.amount),
+        );
+
+  return {
+    itemsRevenue,
+    deliveryRevenue,
+    total,
+    paid,
+    due: Math.max(0, total - paid),
+    ordersCount: periodOrders.length,
+  };
+}
+
+/** Относится ли заказ к периоду по выбранной базе выручки. */
+function isOrderInPeriod(
+  order: FinanceOrder,
+  payments: readonly RevenuePayment[],
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): boolean {
+  if (basis === 'due_date') return isWithinPeriod(order.dueDate, period);
+
+  return payments.some(
+    (payment) => payment.orderId === order.id && isWithinPeriod(payment.paidAt, period),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Средний чек и расходы
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Средний чек: `count > 0 ? round(total / count) : 0`.
+ *
+ * При нулевом числе заказов деления на ноль не происходит — возвращается ноль.
+ * Округление выполняется один раз в конце расчёта.
+ */
+export function averageTicket(total: Kopecks, count: number): Kopecks {
+  if (!Number.isFinite(count) || count <= 0) return 0;
+  return roundKopecks(total / count);
+}
+
+/**
+ * Суммы расходов по категориям.
+ *
+ * Возвращаются ВСЕ категории `EXPENSE_CATEGORIES`, пустые — нулями: сводке
+ * нужна полная картина «где ноль», а не только ненулевые строки. Сумма
+ * категорий точно равна сумме расходов — каждая сумма попадает ровно в одну
+ * категорию.
+ */
+export function expensesByCategory(
+  expenses: readonly ExpenseLike[],
+): Record<ExpenseCategory, Kopecks> {
+  const result = Object.fromEntries(EXPENSE_CATEGORIES.map((category) => [category, 0])) as Record<
+    ExpenseCategory,
+    Kopecks
+  >;
+
+  for (const expense of expenses) {
+    const category = expense.category as ExpenseCategory;
+    if (category in result && Number.isFinite(expense.amount)) {
+      result[category] += Math.trunc(expense.amount);
+    }
+  }
+
+  return result;
+}
+
+/** Итог расходов периода: общие и заказные одной суммой. */
+export function totalExpenses(expenses: readonly ExpenseLike[]): Kopecks {
+  return sumKopecks(expenses.map((expense) => expense.amount));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Топы
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Строка топа изделий. */
+export interface TopProduct {
+  /** Изделие каталога; `null`, если изделие удалено. */
+  productId: string | null;
+  name: string;
+  /** Выручка изделия за период, копейки. */
+  revenue: Kopecks;
+  /** Проданное количество (может быть дробным для веса). */
+  quantity: number;
+}
+
+/** Строка топа клиентов. */
+export interface TopClient {
+  clientId: string;
+  name: string;
+  /** Выручка клиента за период, копейки. */
+  revenue: Kopecks;
+  /** Число заказов клиента за период. */
+  ordersCount: number;
+}
+
+/**
+ * Топ изделий по выручке.
+ *
+ * Ожидает уже отобранные заказы периода: фильтрация — ответственность
+ * вызывающего кода, чтобы домен не тянул период в топы. Ключ группировки —
+ * `productId`, а для удалённых изделий — имя. При равных суммах порядок
+ * стабилен (по ключу), поэтому результат детерминирован.
+ */
+export function topProducts(
+  orders: readonly FinanceOrder[],
+  limit: number = DEFAULT_TOP_LIMIT,
+): TopProduct[] {
+  const buckets = new Map<string, TopProduct>();
+
+  for (const order of orders) {
+    for (const item of order.items) {
+      const key = item.productId ?? `name:${item.name}`;
+      const revenue = lineTotalKopecks(item.qty, item.unitPrice);
+      const existing = buckets.get(key);
+
+      if (existing === undefined) {
+        buckets.set(key, {
+          productId: item.productId,
+          name: item.name,
+          revenue,
+          quantity: Number.isFinite(item.qty) ? item.qty : 0,
+        });
+        continue;
+      }
+
+      existing.revenue += revenue;
+      existing.quantity += Number.isFinite(item.qty) ? item.qty : 0;
+    }
+  }
+
+  return [...buckets.values()]
+    .sort((left, right) => {
+      if (right.revenue !== left.revenue) return right.revenue - left.revenue;
+      // Стабильный порядок при равных суммах: по ключу изделия.
+      const leftKey = left.productId ?? left.name;
+      const rightKey = right.productId ?? right.name;
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    })
+    .slice(0, normalizeLimit(limit));
+}
+
+/**
+ * Топ клиентов по выручке.
+ *
+ * Ожидает уже отобранные заказы периода. Выручка клиента — полная выручка
+ * его заказов (изделия минус скидка плюс доставка). При равных суммах порядок
+ * стабилен по имени, затем по ID.
+ */
+export function topClients(
+  orders: readonly FinanceOrder[],
+  limit: number = DEFAULT_TOP_LIMIT,
+): TopClient[] {
+  const buckets = new Map<string, TopClient>();
+
+  for (const order of orders) {
+    const revenue = orderRevenueKopecks(order);
+    const existing = buckets.get(order.clientId);
+
+    if (existing === undefined) {
+      buckets.set(order.clientId, {
+        clientId: order.clientId,
+        name: order.clientName,
+        revenue,
+        ordersCount: 1,
+      });
+      continue;
+    }
+
+    existing.revenue += revenue;
+    existing.ordersCount += 1;
+  }
+
+  return [...buckets.values()]
+    .sort((left, right) => {
+      if (right.revenue !== left.revenue) return right.revenue - left.revenue;
+      if (left.name !== right.name) return left.name < right.name ? -1 : 1;
+      return left.clientId < right.clientId ? -1 : left.clientId > right.clientId ? 1 : 0;
+    })
+    .slice(0, normalizeLimit(limit));
+}
+
+/** Приводит лимит к неотрицательному целому; мусорный лимит — значение по умолчанию. */
+function normalizeLimit(limit: number): number {
+  if (!Number.isFinite(limit)) return DEFAULT_TOP_LIMIT;
+  return Math.max(0, Math.trunc(limit));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ряд выручки по месяцам
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Точка ряда выручки: месяц и его выручка. */
+export interface MonthlyRevenuePoint {
+  /** Первое число месяца, `YYYY-MM-01`. */
+  month: DateOnly;
+  /** Выручка месяца, копейки. */
+  revenue: Kopecks;
+}
+
+/**
+ * Ряд выручки по месяцам для графика.
+ *
+ * Месяцы без заказов дают точку с нулём, а не пропуск: разрыв в графике
+ * читается как «данных нет», хотя на самом деле в этот месяц просто не было
+ * выручки. База определяет, по какой дате заказ попадает в месяц: `due_date` —
+ * по сроку выдачи, `payment_date` — по дате оплаты.
+ */
+export function monthlyRevenueSeries(
+  orders: readonly FinanceOrder[],
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): MonthlyRevenuePoint[] {
+  const firstMonth = startOfMonthDateOnly(period.from);
+  const lastMonth = startOfMonthDateOnly(period.to);
+
+  const buckets = new Map<DateOnly, Kopecks>();
+  for (let month = firstMonth; month <= lastMonth; month = addMonthsToDateOnly(month, 1)) {
+    buckets.set(month, 0);
+  }
+
+  for (const order of orders) {
+    const sourceDate = basis === 'payment_date' ? order.paidOn : order.dueDate;
+    if (sourceDate === null || !isWithinPeriod(sourceDate, period)) continue;
+
+    const month = startOfMonthDateOnly(sourceDate);
+    if (!buckets.has(month)) continue;
+    buckets.set(month, (buckets.get(month) ?? 0) + orderRevenueKopecks(order));
+  }
+
+  return [...buckets.entries()].map(([month, revenue]) => ({ month, revenue }));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Итоговая сводка
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Расходы периода в сводке. */
+export interface ExpenseSummary {
+  /** Итог расходов: общие и заказные одной суммой. */
+  total: Kopecks;
+  /** Разбивка по категориям; пустые — нулями. */
+  byCategory: Record<ExpenseCategory, Kopecks>;
+}
+
+/** Вход итоговой сводки финансов. */
+export interface FinanceSummaryInput {
+  /** Заказы (домен сам отбирает период по базе выручки). */
+  orders: readonly FinanceOrder[];
+  payments: readonly RevenuePayment[];
+  expenses: readonly ExpenseLike[];
+  period: FinancePeriod;
+  basis: RevenueBasis;
+  /** Себестоимость изделий выполненных заказов периода, копейки. */
+  cost: Kopecks;
+  /** Настройки налога (`tax_mode`, ставки). */
+  taxSettings: TaxSettings;
+  /** Настройка `tax_in_net_profit`: вычитать ли налог в чистой прибыли. */
+  taxInNetProfit: boolean;
+}
+
+/** Итоговая сводка периода. */
+export interface FinanceSummary {
+  period: FinancePeriod;
+  basis: RevenueBasis;
+  /** Выручка: изделия, доставка, итог, получено, остаток, число заказов. */
+  revenue: RevenueSummary;
+  /** Средний чек периода. */
+  averageTicket: Kopecks;
+  /** Расходы периода: итог и по категориям. */
+  expenses: ExpenseSummary;
+  /** Налог НПД: база, суммы по ставкам, оговорка. */
+  tax: TaxBreakdown;
+  /** Чистая прибыль: получено минус себестоимость, расходы и налог. */
+  profit: ProfitBreakdown;
+}
+
+/**
+ * Считает итоговую сводку периода.
+ *
+ * Чистая прибыль считается ТОЛЬКО через существующий
+ * [`calculateNetProfit()`](tax.ts:238) — вторая формула не создаётся (§3.4).
+ * `ProfitInput.expenses` — сумма расходов периода (общие + заказные) одной
+ * суммой: категории не меняют формулу прибыли.
+ *
+ * При `tax_in_net_profit = false` налог передаётся в прибыль нулём, но база
+ * налога и `tax` возвращаются заполненными справочно (по образцу `mode = 'none'`
+ * в [`calculateTax()`](tax.ts:155)): пользователь видит порядок цифр, даже
+ * когда не хочет вычитать налог из прибыли.
+ */
+export function financeSummary(input: FinanceSummaryInput): FinanceSummary {
+  const revenue = summarizeRevenue(input.orders, input.payments, input.period, input.basis);
+
+  const byCategory = expensesByCategory(input.expenses);
+  const expensesTotal = totalExpenses(input.expenses);
+
+  const tax = calculateTax(taxableIncomeFor(input), input.taxSettings);
+
+  const profit = calculateNetProfit({
+    paid: revenue.paid,
+    cost: input.cost,
+    // Общие и заказные расходы — одной суммой; упаковка вычитается здесь
+    // ровно один раз (см. инвариант в заголовке модуля).
+    expenses: expensesTotal,
+    tax: input.taxInNetProfit ? tax.tax : 0,
+  });
+
+  return {
+    period: input.period,
+    basis: input.basis,
+    revenue,
+    averageTicket: averageTicket(revenue.total, revenue.ordersCount),
+    expenses: { total: expensesTotal, byCategory },
+    tax,
+    profit,
+  };
+}
+
+/**
+ * Налоговая база периода: полученные деньги с типом клиента из снимка заказа.
+ *
+ * Налогом облагается **факт получения денег**, поэтому база строится по
+ * платежам периода (независимо от базы выручки — налог всегда кассовый).
+ * Тип клиента берётся из заказа-владельца платежа: смена признака клиента
+ * задним числом не должна искажать налог. Платёж без найденного заказа
+ * считается доходом от физлица — безопасное значение по умолчанию.
+ */
+function taxableIncomeFor(input: FinanceSummaryInput): TaxableIncome[] {
+  const customerTypeByOrder = new Map<string, TaxCustomerType>();
+  for (const order of input.orders) {
+    customerTypeByOrder.set(order.id, order.customerType);
+  }
+
+  return input.payments
+    .filter((payment) => isWithinPeriod(payment.paidAt, input.period))
+    .map((payment) => ({
+      amount: payment.amount,
+      customerType: customerTypeByOrder.get(payment.orderId) ?? 'individual',
+    }));
+}

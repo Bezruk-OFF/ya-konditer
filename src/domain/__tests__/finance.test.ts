@@ -1,0 +1,643 @@
+/**
+ * Тесты домена финансов (§3, §3.3, §3.4, §3.5 `plans/STAGE-5-FINANCE.md`).
+ *
+ * Проверяем период и его границы, разделение выручки изделий и доставки,
+ * средний чек без деления на ноль, расходы по категориям, детерминированные
+ * топы, ряд по месяцам без пропусков и чистую прибыль.
+ *
+ * Отдельное внимание — инварианту «нет двойного вычета» (решения №21, №29):
+ * упаковка выведена из себестоимости и вычитается ровно один раз, через
+ * расходы. Тест воспроизводит эту ситуацию и фиксирует единственный вычет.
+ */
+
+import {
+  EXPENSE_CATEGORIES as SCHEMA_EXPENSE_CATEGORIES,
+  REVENUE_BASES as SCHEMA_REVENUE_BASES,
+} from '@/data/schema';
+import { DEFAULT_TAX_RATES } from '@/domain/tax';
+import {
+  EXPENSE_CATEGORIES,
+  REVENUE_BASES,
+  averageTicket,
+  expensesByCategory,
+  financeSummary,
+  isWithinPeriod,
+  monthlyRevenueSeries,
+  normalizePeriod,
+  orderRevenueKopecks,
+  summarizeRevenue,
+  topClients,
+  topProducts,
+  totalExpenses,
+} from '@/domain/finance';
+import type {
+  ExpenseLike,
+  FinanceOrder,
+  FinanceOrderItem,
+  FinancePeriod,
+  RevenuePayment,
+} from '@/domain/finance';
+
+/** Настройки НПД с действующими ставками. */
+const NPD = { mode: 'npd', rates: DEFAULT_TAX_RATES } as const;
+
+/** Позиция заказа: изделие, название, цена за единицу, количество. */
+function item(
+  productId: string | null,
+  name: string,
+  unitPrice: number,
+  qty = 1,
+): FinanceOrderItem {
+  return { productId, name, qty, unitPrice };
+}
+
+/** Заказ с разумными значениями по умолчанию. */
+function order(overrides: Partial<FinanceOrder> & { id: string }): FinanceOrder {
+  return {
+    clientId: 'client-1',
+    clientName: 'Клиент',
+    itemsAmount: 0,
+    discount: 0,
+    deliveryCost: 0,
+    dueDate: '2026-12-05',
+    paidOn: null,
+    customerType: 'individual',
+    items: [],
+    ...overrides,
+  };
+}
+
+/** Платёж с заказом, суммой и датой. */
+function payment(orderId: string, amount: number, paidAt: string): RevenuePayment {
+  return { orderId, amount, paidAt };
+}
+
+/** Расход категории с суммой. */
+function expense(category: ExpenseLike['category'], amount: number): ExpenseLike {
+  return { category, amount };
+}
+
+describe('normalizePeriod', () => {
+  const TODAY = '2026-12-05';
+
+  it('день — сам день', () => {
+    expect(normalizePeriod({ kind: 'day', anchor: TODAY }, TODAY)).toEqual({
+      from: '2026-12-05',
+      to: '2026-12-05',
+    });
+  });
+
+  it('неделя — с понедельника по воскресенье', () => {
+    // Русская неделя начинается с понедельника.
+    expect(normalizePeriod({ kind: 'week', anchor: TODAY }, TODAY)).toEqual({
+      from: '2026-11-30',
+      to: '2026-12-06',
+    });
+  });
+
+  it('месяц — полный календарный диапазон', () => {
+    expect(normalizePeriod({ kind: 'month', anchor: TODAY }, TODAY)).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+  });
+
+  it('год — с 1 января по 31 декабря', () => {
+    expect(normalizePeriod({ kind: 'year', anchor: TODAY }, TODAY)).toEqual({
+      from: '2026-01-01',
+      to: '2026-12-31',
+    });
+  });
+
+  it('произвольный период нормализует обратный порядок к from ≤ to', () => {
+    // Обратный порядок не должен ломать фильтры: границы переставляются.
+    expect(
+      normalizePeriod({ kind: 'custom', from: '2026-03-10', to: '2026-03-01' }, TODAY),
+    ).toEqual({ from: '2026-03-01', to: '2026-03-10' });
+  });
+
+  it('произвольный период сохраняет корректные границы', () => {
+    expect(
+      normalizePeriod({ kind: 'custom', from: '2026-03-01', to: '2026-03-31' }, TODAY),
+    ).toEqual({ from: '2026-03-01', to: '2026-03-31' });
+  });
+
+  it('без anchor берёт «сегодня»', () => {
+    expect(normalizePeriod({ kind: 'day' }, TODAY)).toEqual({ from: TODAY, to: TODAY });
+  });
+
+  it('некорректная дата сворачивается к «сегодня», а не выбрасывает исключение', () => {
+    expect(normalizePeriod({ kind: 'day', anchor: 'не-дата' }, TODAY)).toEqual({
+      from: TODAY,
+      to: TODAY,
+    });
+  });
+});
+
+describe('isWithinPeriod', () => {
+  const period: FinancePeriod = { from: '2026-12-01', to: '2026-12-31' };
+
+  it('включает обе границы', () => {
+    expect(isWithinPeriod('2026-12-01', period)).toBe(true);
+    expect(isWithinPeriod('2026-12-31', period)).toBe(true);
+  });
+
+  it('отсекает даты вне периода', () => {
+    expect(isWithinPeriod('2026-11-30', period)).toBe(false);
+    expect(isWithinPeriod('2027-01-01', period)).toBe(false);
+  });
+});
+
+describe('summarizeRevenue', () => {
+  const december: FinancePeriod = { from: '2026-12-01', to: '2026-12-31' };
+
+  // Заказ A — срок в декабре, оплата тоже в декабре, но с одной давней доплатой.
+  const orderA = order({
+    id: 'A',
+    clientId: 'client-a',
+    itemsAmount: 100_000,
+    discount: 10_000,
+    deliveryCost: 20_000,
+    dueDate: '2026-12-05',
+    paidOn: '2026-12-04',
+    customerType: 'individual',
+  });
+  // Заказ B — срок в ноябре, но оплата пришла в декабре.
+  const orderB = order({
+    id: 'B',
+    clientId: 'client-b',
+    itemsAmount: 50_000,
+    dueDate: '2026-11-20',
+    paidOn: '2026-12-10',
+    customerType: 'legal',
+  });
+
+  const payments = [
+    payment('A', 30_000, '2026-12-04'),
+    payment('A', 5_000, '2026-01-05'), // давняя доплата по тому же заказу
+    payment('B', 50_000, '2026-12-10'),
+  ];
+
+  it('по базе due_date отбирает заказы по сроку выдачи', () => {
+    const revenue = summarizeRevenue([orderA, orderB], payments, december, 'due_date');
+
+    // В период попал только заказ A.
+    expect(revenue.ordersCount).toBe(1);
+    expect(revenue.itemsRevenue).toBe(90_000); // 100 000 − 10 000 скидка
+    expect(revenue.deliveryRevenue).toBe(20_000);
+    expect(revenue.total).toBe(110_000);
+  });
+
+  it('по базе due_date «получено» — все платежи заказов периода', () => {
+    const revenue = summarizeRevenue([orderA, orderB], payments, december, 'due_date');
+
+    // Деньги относятся к сроку заказа, поэтому учтены и давние доплаты.
+    expect(revenue.paid).toBe(35_000);
+    expect(revenue.due).toBe(75_000);
+  });
+
+  it('по базе payment_date отбирает заказы по платежам в периоде', () => {
+    const revenue = summarizeRevenue([orderA, orderB], payments, december, 'payment_date');
+
+    // Оба заказа имели оплату в декабре.
+    expect(revenue.ordersCount).toBe(2);
+    expect(revenue.itemsRevenue).toBe(140_000); // 90 000 + 50 000
+    expect(revenue.deliveryRevenue).toBe(20_000);
+    expect(revenue.total).toBe(160_000);
+  });
+
+  it('по базе payment_date «получено» — только платежи периода', () => {
+    const revenue = summarizeRevenue([orderA, orderB], payments, december, 'payment_date');
+
+    expect(revenue.paid).toBe(80_000); // 30 000 + 50 000, январская доплата вне периода
+    expect(revenue.due).toBe(80_000);
+  });
+
+  it('изделия отделены от доставки', () => {
+    const revenue = summarizeRevenue(
+      [orderA],
+      [payment('A', 0, '2026-12-04')],
+      december,
+      'due_date',
+    );
+
+    expect(revenue.itemsRevenue).toBe(90_000);
+    expect(revenue.deliveryRevenue).toBe(20_000);
+    // Итог — ровно сумма двух частей.
+    expect(revenue.total).toBe(revenue.itemsRevenue + revenue.deliveryRevenue);
+  });
+
+  it('пустой период даёт нули без деления на ноль', () => {
+    const revenue = summarizeRevenue([], [], december, 'due_date');
+
+    expect(revenue).toEqual({
+      itemsRevenue: 0,
+      deliveryRevenue: 0,
+      total: 0,
+      paid: 0,
+      due: 0,
+      ordersCount: 0,
+    });
+  });
+
+  it('остаток не уходит в минус при переплате', () => {
+    const revenue = summarizeRevenue(
+      [orderA],
+      [payment('A', 200_000, '2026-12-04')],
+      december,
+      'due_date',
+    );
+
+    expect(revenue.due).toBe(0);
+  });
+
+  it('скидка больше стоимости изделий обнуляет выручку изделий', () => {
+    const discounted = order({
+      id: 'D',
+      itemsAmount: 10_000,
+      discount: 15_000,
+      dueDate: '2026-12-05',
+    });
+    const revenue = summarizeRevenue([discounted], [], december, 'due_date');
+
+    expect(revenue.itemsRevenue).toBe(0);
+    expect(revenue.total).toBe(0);
+  });
+});
+
+describe('orderRevenueKopecks', () => {
+  it('изделия минус скидка плюс доставка', () => {
+    expect(
+      orderRevenueKopecks({ itemsAmount: 100_000, discount: 10_000, deliveryCost: 20_000 }),
+    ).toBe(110_000);
+  });
+
+  it('игнорирует отрицательные входы', () => {
+    expect(orderRevenueKopecks({ itemsAmount: -100, discount: -50, deliveryCost: -10 })).toBe(0);
+  });
+});
+
+describe('averageTicket', () => {
+  it('считается как total / count с одним округлением', () => {
+    // 100 000 / 3 = 33 333,33 → 33 333.
+    expect(averageTicket(100_000, 3)).toBe(33_333);
+  });
+
+  it('ровное деление сохраняет копейку', () => {
+    expect(averageTicket(100_000, 4)).toBe(25_000);
+  });
+
+  it('ноль заказов даёт ноль без деления на ноль', () => {
+    expect(averageTicket(100_000, 0)).toBe(0);
+    expect(averageTicket(0, 0)).toBe(0);
+  });
+
+  it('отрицательное число заказов даёт ноль', () => {
+    expect(averageTicket(100_000, -2)).toBe(0);
+  });
+});
+
+describe('expensesByCategory', () => {
+  it('суммирует расходы по категориям', () => {
+    const result = expensesByCategory([
+      expense('packaging', 10_000),
+      expense('packaging', 5_000),
+      expense('rent', 30_000),
+    ]);
+
+    expect(result.packaging).toBe(15_000);
+    expect(result.rent).toBe(30_000);
+  });
+
+  it('содержит все категории, пустые — нулями', () => {
+    const result = expensesByCategory([expense('ads', 1_000)]);
+
+    expect(Object.keys(result).sort()).toEqual([...EXPENSE_CATEGORIES].sort());
+    expect(result.ads).toBe(1_000);
+    expect(result.ingredients).toBe(0);
+    expect(result.other).toBe(0);
+  });
+
+  it('сумма категорий точно равна сумме расходов', () => {
+    const expenses = [
+      expense('packaging', 10_000),
+      expense('delivery', 3_333),
+      expense('rent', 30_000),
+      expense('other', 777),
+    ];
+    const result = expensesByCategory(expenses);
+    const categorySum = Object.values(result).reduce((sum, value) => sum + value, 0);
+
+    expect(categorySum).toBe(totalExpenses(expenses));
+  });
+
+  it('пустой список даёт все нули', () => {
+    const result = expensesByCategory([]);
+
+    expect(Object.values(result).every((value) => value === 0)).toBe(true);
+  });
+});
+
+describe('topProducts', () => {
+  it('сортирует изделия по выручке и учитывает количество', () => {
+    const orders = [
+      order({
+        id: '1',
+        items: [item('p1', 'Торт', 100_000, 2), item('p2', 'Пирожное', 50_000, 1)],
+      }),
+    ];
+    const top = topProducts(orders);
+
+    expect(top[0]).toEqual({ productId: 'p1', name: 'Торт', revenue: 200_000, quantity: 2 });
+    expect(top[1]).toEqual({ productId: 'p2', name: 'Пирожное', revenue: 50_000, quantity: 1 });
+  });
+
+  it('суммирует одно изделие по нескольким заказам', () => {
+    const orders = [
+      order({ id: '1', items: [item('p1', 'Торт', 100_000, 1)] }),
+      order({ id: '2', items: [item('p1', 'Торт', 100_000, 1)] }),
+    ];
+    const top = topProducts(orders);
+
+    expect(top).toHaveLength(1);
+    expect(top[0]).toMatchObject({ revenue: 200_000, quantity: 2 });
+  });
+
+  it('ограничивает результат лимитом', () => {
+    const orders = [
+      order({
+        id: '1',
+        items: [item('p1', 'A', 100_000), item('p2', 'B', 90_000), item('p3', 'C', 80_000)],
+      }),
+    ];
+
+    expect(topProducts(orders, 2)).toHaveLength(2);
+  });
+
+  it('при равных суммах порядок стабилен (по ключу)', () => {
+    // Равные суммы не должны «дрожать» между вызовами: порядок по ID.
+    const orders = [
+      order({ id: '1', items: [item('p2', 'B', 100_000)] }),
+      order({ id: '2', items: [item('p1', 'A', 100_000)] }),
+    ];
+
+    const first = topProducts(orders).map((row) => row.productId);
+    const second = topProducts(orders).map((row) => row.productId);
+
+    expect(first).toEqual(['p1', 'p2']);
+    expect(second).toEqual(first);
+  });
+
+  it('изделия без productId группируются по имени', () => {
+    const orders = [order({ id: '1', items: [item(null, 'Разовое', 10_000, 1)] })];
+    const top = topProducts(orders);
+
+    expect(top[0]).toMatchObject({ productId: null, name: 'Разовое' });
+  });
+});
+
+describe('topClients', () => {
+  it('сортирует клиентов по выручке и считает заказы', () => {
+    const orders = [
+      order({ id: '1', clientId: 'c1', clientName: 'Аня', itemsAmount: 100_000 }),
+      order({ id: '2', clientId: 'c1', clientName: 'Аня', itemsAmount: 50_000 }),
+      order({ id: '3', clientId: 'c2', clientName: 'Борис', itemsAmount: 120_000 }),
+    ];
+    const top = topClients(orders);
+
+    expect(top[0]).toMatchObject({ clientId: 'c1', name: 'Аня', revenue: 150_000, ordersCount: 2 });
+    expect(top[1]).toMatchObject({
+      clientId: 'c2',
+      name: 'Борис',
+      revenue: 120_000,
+      ordersCount: 1,
+    });
+  });
+
+  it('ограничивает результат лимитом', () => {
+    const orders = [
+      order({ id: '1', clientId: 'c1', clientName: 'A', itemsAmount: 100_000 }),
+      order({ id: '2', clientId: 'c2', clientName: 'B', itemsAmount: 90_000 }),
+      order({ id: '3', clientId: 'c3', clientName: 'C', itemsAmount: 80_000 }),
+    ];
+
+    expect(topClients(orders, 1)).toHaveLength(1);
+  });
+
+  it('при равных суммах порядок стабилен по имени', () => {
+    const orders = [
+      order({ id: '1', clientId: 'c2', clientName: 'Борис', itemsAmount: 100_000 }),
+      order({ id: '2', clientId: 'c1', clientName: 'Аня', itemsAmount: 100_000 }),
+    ];
+
+    expect(topClients(orders).map((row) => row.name)).toEqual(['Аня', 'Борис']);
+  });
+
+  it('учитывает доставку в выручке клиента', () => {
+    const orders = [
+      order({
+        id: '1',
+        clientId: 'c1',
+        clientName: 'Аня',
+        itemsAmount: 100_000,
+        deliveryCost: 20_000,
+      }),
+    ];
+
+    expect(topClients(orders)[0]).toMatchObject({ revenue: 120_000 });
+  });
+});
+
+describe('monthlyRevenueSeries', () => {
+  it('месяцы без заказов дают точку с нулём, а не пропуск', () => {
+    const period = normalizePeriod({ kind: 'year', anchor: '2026-06-15' }, '2026-06-15');
+    const orders = [
+      order({ id: '1', dueDate: '2026-12-05', itemsAmount: 10_000, deliveryCost: 2_000 }),
+      order({ id: '2', dueDate: '2026-11-10', itemsAmount: 5_000 }),
+    ];
+    const series = monthlyRevenueSeries(orders, period, 'due_date');
+
+    // Ровно 12 точек — по одной на каждый месяц года.
+    expect(series).toHaveLength(12);
+    expect(series[0]).toEqual({ month: '2026-01-01', revenue: 0 });
+
+    const november = series.find((point) => point.month === '2026-11-01');
+    const december = series.find((point) => point.month === '2026-12-01');
+    expect(november?.revenue).toBe(5_000);
+    expect(december?.revenue).toBe(12_000); // 10 000 изделия + 2 000 доставка
+  });
+
+  it('по базе payment_date точка попадает в месяц оплаты', () => {
+    const period = normalizePeriod({ kind: 'year', anchor: '2026-06-15' }, '2026-06-15');
+    const orders = [
+      order({
+        id: '1',
+        dueDate: '2026-12-05',
+        paidOn: '2026-11-01',
+        itemsAmount: 10_000,
+      }),
+    ];
+    const series = monthlyRevenueSeries(orders, period, 'payment_date');
+
+    const november = series.find((point) => point.month === '2026-11-01');
+    const december = series.find((point) => point.month === '2026-12-01');
+    expect(november?.revenue).toBe(10_000);
+    expect(december?.revenue).toBe(0);
+  });
+
+  it('пустой год даёт двенадцать нулевых точек', () => {
+    const period = normalizePeriod({ kind: 'year', anchor: '2026-06-15' }, '2026-06-15');
+    const series = monthlyRevenueSeries([], period, 'due_date');
+
+    expect(series).toHaveLength(12);
+    expect(series.every((point) => point.revenue === 0)).toBe(true);
+  });
+});
+
+describe('financeSummary', () => {
+  const december = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+
+  it('сводит выручку, средний чек, расходы, налог и прибыль', () => {
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 100_000, '2026-12-04')],
+      expenses: [expense('packaging', 10_000), expense('rent', 5_000)],
+      period: december,
+      basis: 'due_date',
+      cost: 40_000,
+      taxSettings: NPD,
+      taxInNetProfit: true,
+    });
+
+    expect(summary.revenue.total).toBe(100_000);
+    expect(summary.revenue.paid).toBe(100_000);
+    expect(summary.averageTicket).toBe(100_000);
+    expect(summary.expenses.total).toBe(15_000);
+    // 4 % с дохода физлица: 100 000 → 4 000.
+    expect(summary.tax.tax).toBe(4_000);
+    // 100 000 − 40 000 себестоимость − 15 000 расходы − 4 000 налог = 41 000.
+    expect(summary.profit.netProfit).toBe(41_000);
+  });
+
+  it('при tax_in_net_profit = false налог не вычитается, но показывается справочно', () => {
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 100_000, '2026-12-04')],
+      expenses: [expense('rent', 5_000)],
+      period: december,
+      basis: 'due_date',
+      cost: 40_000,
+      taxSettings: NPD,
+      taxInNetProfit: false,
+    });
+
+    // База и налог всё равно заполнены — пользователь видит порядок цифр.
+    expect(summary.tax.base.total).toBe(100_000);
+    expect(summary.tax.tax).toBe(4_000);
+    // Налог передан в прибыль нулём: 100 000 − 40 000 − 5 000 = 55 000.
+    expect(summary.profit.tax).toBe(0);
+    expect(summary.profit.netProfit).toBe(55_000);
+  });
+
+  it('налог считается по платежам периода, а не по сумме заказов', () => {
+    // Заказ на 100 000 с предоплатой 30 000: налог — с 30 000.
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 30_000, '2026-12-04')],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: NPD,
+      taxInNetProfit: true,
+    });
+
+    expect(summary.tax.base.total).toBe(30_000);
+    expect(summary.tax.tax).toBe(1_200); // 4 % от 30 000
+  });
+});
+
+/**
+ * Ключевой инвариант фазы (§3.5, решения №21, №29): «нет двойного вычета».
+ *
+ * Упаковка выведена из `unit_cost`/`cost_snapshot` (фаза 5.0), поэтому
+ * в чистой прибыли она вычитается РОВНО ОДИН РАЗ — через расходы. Этот тест
+ * воспроизводит ситуацию и фиксирует единственный вычет.
+ */
+describe('инвариант «нет двойного вычета»', () => {
+  const december = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+
+  it('упаковка вычитается один раз — через расходы, а не через себестоимость', () => {
+    const packaging = 15_000;
+    const otherExpense = 5_000;
+    // Себестоимость изделий БЕЗ упаковки: ингредиенты и труд.
+    const itemsCost = 60_000;
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 100_000, '2026-12-04')],
+      expenses: [expense('packaging', packaging), expense('other', otherExpense)],
+      period: december,
+      basis: 'due_date',
+      cost: itemsCost, // себестоимость без упаковки
+      taxSettings: NPD,
+      taxInNetProfit: true,
+    });
+
+    // Прибыль = получено − себестоимость − расходы − налог.
+    // Упаковка присутствует только в расходах.
+    const tax = 4_000; // 4 % от 100 000
+    expect(summary.profit.netProfit).toBe(100_000 - itemsCost - (packaging + otherExpense) - tax);
+    expect(summary.profit.netProfit).toBe(16_000);
+
+    // Упаковка видна ровно в одной статье — в расходах.
+    expect(summary.expenses.byCategory.packaging).toBe(packaging);
+    // Себестоимость в прибыль пришла без упаковки (не «раздутая» повторно).
+    expect(summary.profit.cost).toBe(itemsCost);
+
+    // Если бы упаковка сидела ещё и в себестоимости, прибыль была бы меньше
+    // на её сумму — это и был бы двойной вычет. Проверяем, что его нет.
+    const doubleDeductionProfit =
+      100_000 - (itemsCost + packaging) - (packaging + otherExpense) - tax;
+    expect(summary.profit.netProfit).not.toBe(doubleDeductionProfit);
+    expect(summary.profit.netProfit - doubleDeductionProfit).toBe(packaging);
+  });
+});
+
+describe('согласованность перечислений со схемой', () => {
+  it('категории расходов совпадают со схемой', () => {
+    expect([...EXPENSE_CATEGORIES]).toEqual([...SCHEMA_EXPENSE_CATEGORIES]);
+  });
+
+  it('базы выручки совпадают со схемой', () => {
+    expect([...REVENUE_BASES]).toEqual([...SCHEMA_REVENUE_BASES]);
+  });
+});
