@@ -232,6 +232,7 @@ function orderDetail(overrides: Partial<OrderDetail> = {}): OrderDetail {
     completedAt: null,
     items,
     payments: [],
+    expenses: [],
     ...overrides,
   };
 }

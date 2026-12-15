@@ -235,6 +235,7 @@ function OrderContent() {
               order={detail}
               balance={balance}
               actions={actions}
+              today={today}
               onStatusPress={requestStatus}
               onAddPayment={() => {
                 setPaymentError(null);

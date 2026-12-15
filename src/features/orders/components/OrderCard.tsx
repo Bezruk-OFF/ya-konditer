@@ -2,7 +2,9 @@ import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native'
 
 import type { OrderBalance } from '@/domain/balance';
 import type { OrderStatus } from '@/domain/orderStatus';
+import { OrderExpensesBlock } from '@/features/finance/components/OrderExpensesBlock';
 import { formatDateTime, formatLongDate } from '@/lib/dates';
+import type { DateOnly } from '@/lib/dates';
 import type { Fulfillment, PaymentMethod, Unit } from '@/data/schema';
 import type { OrderDetail } from '@/data/repositories/shared';
 import { Button } from '@/ui/Button';
@@ -82,6 +84,11 @@ export type OrderCardProps = {
   onOpenClient?: (clientId: string) => void;
   /** Сообщение об ошибке открытия контактной ссылки. */
   onLinkError?: (message: string) => void;
+  /**
+   * Локальный «сегодня»: без него блок «Затраты заказа» не показывается.
+   * Карточка — презентационная, поэтому день приходит от экрана.
+   */
+  today?: DateOnly;
   /** Идёт запись: блокирует действия, чтобы не отправить дважды. */
   busy?: boolean;
 };
@@ -94,6 +101,7 @@ export function OrderCard({
   onAddPayment,
   onOpenClient,
   onLinkError,
+  today,
   busy = false,
 }: OrderCardProps) {
   const clientName =
@@ -252,6 +260,25 @@ export function OrderCard({
           ))}
           <Text style={styles.marginNote}>{MARGIN_NOTE}</Text>
         </View>
+
+        {/*
+          Затраты заказа — отдельный блок ниже маржи по изделиям. Блок маржи и
+          его подпись не трогаем: затраты заказа и налог в маржу не входят
+          (решения №21, №29). Итог, оплаты и остаток заказа затратами
+          НЕ меняются — это показывает чистая модель orderExpensesModel.
+        */}
+        {today !== undefined ? (
+          <OrderExpensesBlock
+            orderId={order.id}
+            today={today}
+            source={{
+              costSnapshot: order.costSnapshot,
+              totalAmount: order.totalAmount,
+              dueDate: order.dueDate,
+              payments: order.payments,
+            }}
+          />
+        ) : null}
       </Card>
 
       <Card>
