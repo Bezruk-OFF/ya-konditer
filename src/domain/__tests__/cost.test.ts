@@ -1,9 +1,10 @@
 /**
  * Юнит-тесты себестоимости изделия (§8 `plans/STAGE-4-RECIPES.md`).
  *
- * Проверяются отход, округление один раз на строку, упаковка из рецепта
- * и из настройки, труд и деление на выход рецепта, а также рекомендуемая
- * цена по целевой марже. Тесты без устройства — модуль чистый.
+ * Проверяются отход, округление один раз на строку, труд и деление на выход
+ * рецепта, а также рекомендуемая цена по целевой марже. Упаковка в себестоимость
+ * изделия НЕ входит — это индивидуальная затрата заказа (фаза 5.0).
+ * Тесты без устройства — модуль чистый.
  */
 
 import {
@@ -15,7 +16,7 @@ import {
 } from '@/domain/cost';
 import type { RecipeCostItem } from '@/domain/cost';
 
-const NO_OPTIONS = { laborRatePerHour: 0, packagingCostDefault: 0 };
+const NO_OPTIONS = { laborRatePerHour: 0 };
 
 describe('ingredientLineCost', () => {
   it('без отхода: количество × цена', () => {
@@ -68,39 +69,29 @@ describe('batchIngredientsCost', () => {
 describe('recipeCost', () => {
   const items: RecipeCostItem[] = [{ qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 0 }];
 
-  it('упаковка из рецепта', () => {
-    const cost = recipeCost(
-      { packagingCost: 500, laborMinutes: 0, yieldQty: 1 },
-      items,
-      NO_OPTIONS,
-    );
-    expect(cost.packagingCost).toBe(500);
-    expect(cost.batchCost).toBe(2500);
-  });
-
-  it('упаковка из настройки, если у рецепта своя не задана', () => {
-    const cost = recipeCost({ packagingCost: null, laborMinutes: 0, yieldQty: 1 }, items, {
-      laborRatePerHour: 0,
-      packagingCostDefault: 300,
-    });
-    expect(cost.packagingCost).toBe(300);
+  it('упаковка в себестоимость не входит: батч = ингредиенты + труд', () => {
+    const cost = recipeCost({ laborMinutes: 0, yieldQty: 1 }, items, NO_OPTIONS);
+    expect(cost.ingredientsCost).toBe(2000);
+    expect(cost.laborCost).toBe(0);
+    expect(cost.batchCost).toBe(2000);
+    expect(cost).not.toHaveProperty('packagingCost');
   });
 
   it('труд с нулевой и ненулевой ставкой', () => {
-    const zero = recipeCost({ packagingCost: 0, laborMinutes: 60, yieldQty: 1 }, items, NO_OPTIONS);
+    const zero = recipeCost({ laborMinutes: 60, yieldQty: 1 }, items, NO_OPTIONS);
     expect(zero.laborCost).toBe(0);
 
     // 60000 коп/час × 30 мин / 60 = 30000 коп.
-    const paid = recipeCost({ packagingCost: 0, laborMinutes: 30, yieldQty: 1 }, items, {
+    const paid = recipeCost({ laborMinutes: 30, yieldQty: 1 }, items, {
       laborRatePerHour: 60_000,
-      packagingCostDefault: 0,
     });
     expect(paid.laborCost).toBe(30_000);
+    expect(paid.batchCost).toBe(32_000);
   });
 
   it('делит батч на выход рецепта, в том числе дробный', () => {
     const cost = recipeCost(
-      { packagingCost: 0, laborMinutes: 0, yieldQty: 12 },
+      { laborMinutes: 0, yieldQty: 12 },
       [{ qtyInBaseUnits: 1200, baseUnitPrice: 10, wastePct: 0 }],
       NO_OPTIONS,
     );
@@ -108,32 +99,47 @@ describe('recipeCost', () => {
     expect(cost.unitCost).toBe(1000);
   });
 
-  it('дробный выход делит и ингредиенты, и упаковку, и труд', () => {
+  it('дробный выход делит и ингредиенты, и труд', () => {
     const cost = recipeCost(
-      { packagingCost: 300, laborMinutes: 12, yieldQty: 2.5 },
+      { laborMinutes: 12, yieldQty: 2.5 },
       [{ qtyInBaseUnits: 500, baseUnitPrice: 4, wastePct: 0 }],
-      { laborRatePerHour: 60_000, packagingCostDefault: 0 },
+      { laborRatePerHour: 60_000 },
     );
-    // Ингредиенты 2000 + упаковка 300 + труд (60000 × 12 / 60 = 12000) = 14300.
+    // Ингредиенты 2000 + труд (60000 × 12 / 60 = 12000) = 14000.
     expect(cost.ingredientsCost).toBe(2000);
-    expect(cost.packagingCost).toBe(300);
     expect(cost.laborCost).toBe(12_000);
-    expect(cost.batchCost).toBe(14_300);
-    // 14300 / 2.5 = 5720.
-    expect(cost.unitCost).toBe(5720);
+    expect(cost.batchCost).toBe(14_000);
+    // 14000 / 2.5 = 5600.
+    expect(cost.unitCost).toBe(5600);
   });
 
   it('разложение батча суммируется в batchCost', () => {
     const cost = recipeCost(
-      { packagingCost: 500, laborMinutes: 30, yieldQty: 4 },
+      { laborMinutes: 30, yieldQty: 4 },
       [
         { qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 0 },
         { qtyInBaseUnits: 100, baseUnitPrice: 5, wastePct: 100 },
       ],
-      { laborRatePerHour: 60_000, packagingCostDefault: 0 },
+      { laborRatePerHour: 60_000 },
     );
 
-    expect(cost.batchCost).toBe(cost.ingredientsCost + cost.packagingCost + cost.laborCost);
+    expect(cost.batchCost).toBe(cost.ingredientsCost + cost.laborCost);
+  });
+
+  it('границы yieldQty: ноль и отрицательный дают unitCost 0 без падения', () => {
+    const zeroYield = recipeCost({ laborMinutes: 0, yieldQty: 0 }, items, NO_OPTIONS);
+    expect(zeroYield.unitCost).toBe(0);
+
+    const negativeYield = recipeCost({ laborMinutes: 0, yieldQty: -3 }, items, NO_OPTIONS);
+    expect(negativeYield.unitCost).toBe(0);
+  });
+
+  it('некорректный труд сворачивается к нулю', () => {
+    const cost = recipeCost({ laborMinutes: Number.NaN, yieldQty: 1 }, items, {
+      laborRatePerHour: 60_000,
+    });
+    expect(cost.laborCost).toBe(0);
+    expect(cost.batchCost).toBe(2000);
   });
 });
 

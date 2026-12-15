@@ -273,7 +273,6 @@ export function createIngredientsRepository(
         .select({
           yieldQty: recipes.yieldQty,
           laborMinutes: recipes.laborMinutes,
-          packagingCost: recipes.packagingCost,
         })
         .from(recipes)
         .where(eq(recipes.id, recipeId))
@@ -306,7 +305,6 @@ export function createIngredientsRepository(
       }));
 
       const recipeInput = {
-        packagingCost: header.packagingCost,
         laborMinutes: header.laborMinutes,
         yieldQty: header.yieldQty,
       };

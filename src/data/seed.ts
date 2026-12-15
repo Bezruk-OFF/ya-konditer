@@ -534,7 +534,6 @@ export function buildDemoData(baseDate: DateOnly, now: Date = new Date()): DemoD
     { key: 'tax_rate_legal', value: String(DEFAULT_TAX_RATES.legalPercent), updatedAt: nowIso },
     { key: 'tax_in_net_profit', value: 'true', updatedAt: nowIso },
     { key: 'labor_rate_per_hour', value: '50000', updatedAt: nowIso },
-    { key: 'packaging_cost_default', value: '5000', updatedAt: nowIso },
     { key: 'daily_order_limit', value: '3', updatedAt: nowIso },
     { key: 'revenue_basis', value: 'due_date', updatedAt: nowIso },
     { key: 'prepayment_threshold', value: '50', updatedAt: nowIso },

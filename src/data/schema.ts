@@ -103,7 +103,6 @@ export const SETTINGS_KEYS = [
   'tax_rate_legal',
   'tax_in_net_profit',
   'labor_rate_per_hour',
-  'packaging_cost_default',
   'target_margin_percent',
   'daily_order_limit',
   'daily_order_limit_enabled',
@@ -425,8 +424,8 @@ export const recipes = sqliteTable(
     /** Минуты труда на батч; `≥ 0`. */
     laborMinutes: integer('labor_minutes').notNull().default(0),
     /**
-     * Копейки упаковки на батч; `NULL` — взять `settings.packaging_cost_default`.
-     * Отдельная колонка позволяет разным изделиям иметь разную упаковку (§3.1).
+     * Legacy-архив: не читается и не пишется активным кодом. Упаковка вынесена
+     * в индивидуальные затраты заказа (фаза 5.0, решения №21, №27, №28).
      */
     packagingCost: integer('packaging_cost'),
     note: text('note'),
@@ -642,6 +641,12 @@ export const expenses = sqliteTable(
     note: text('note'),
     orderId: text('order_id').references(() => orders.id, { onDelete: 'set null' }),
     createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    /**
+     * Момент последней правки расхода (этап 5, §4.1 `plans/STAGE-5-FINANCE.md`).
+     * Колонка добавлена аддитивной миграцией `0005`; для задела синхронизации
+     * v2.0 правило «`updated_at` у всех таблиц» действует и здесь.
+     */
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
   },
   (table) => [
     index('idx_expenses_date').on(table.date),

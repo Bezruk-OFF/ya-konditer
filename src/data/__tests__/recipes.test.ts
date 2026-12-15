@@ -490,7 +490,7 @@ describe('costOf: превью себестоимости без записи', 
     ctx.close();
   });
 
-  it('учитывает отход, упаковку и труд', async () => {
+  it('учитывает отход и труд; упаковка в себестоимость не входит', async () => {
     const ctx = createTestContext();
     const flour = await seedIngredient(ctx, {
       name: 'Мука',
@@ -502,16 +502,17 @@ describe('costOf: превью себестоимости без записи', 
     const cost = await ctx.recipes.costOf({
       yieldQty: 1,
       laborMinutes: 30,
-      packagingCost: 500,
       items: [{ ingredientId: flour, qty: 200, unit: 'g', wastePct: 50 }],
     });
 
     // Ингредиенты с отходом 50 %: 200 × 10 × 1.5 = 3000.
     expect(cost.ingredientsCost).toBe(3000);
-    expect(cost.packagingCost).toBe(500);
     // Труд по нулевой ставке (дефолт настройки).
     expect(cost.laborCost).toBe(0);
-    expect(cost.unitCost).toBe(3500);
+    expect(cost.batchCost).toBe(3000);
+    expect(cost.unitCost).toBe(3000);
+    // Упаковка вынесена в затраты заказа (фаза 5.0).
+    expect(cost).not.toHaveProperty('packagingCost');
 
     ctx.close();
   });
@@ -810,7 +811,7 @@ describe('costForProduct', () => {
     ctx.close();
   });
 
-  it('разлагает себестоимость на ингредиенты, упаковку и труд', async () => {
+  it('разлагает себестоимость на ингредиенты и труд без упаковки', async () => {
     const ctx = createTestContext();
     insertProduct(ctx, { id: 'p1', name: 'Торт' });
     const flour = await seedIngredient(ctx, {
@@ -824,16 +825,15 @@ describe('costForProduct', () => {
       productId: 'p1',
       yieldQty: 2,
       laborMinutes: 30,
-      packagingCost: 400,
       items: [{ ingredientId: flour, qty: 200, unit: 'g' }],
     });
 
     const info = await ctx.recipes.costForProduct('p1');
-    // Батч: ингредиенты 2000 + упаковка 400 + труд 30000 = 32400; / 2 = 16200.
+    // Батч: ингредиенты 2000 + труд 30000 = 32000; / 2 = 16000. Упаковки нет.
     expect(info?.ingredientsCost).toBe(2000);
-    expect(info?.packagingCost).toBe(400);
     expect(info?.laborCost).toBe(30_000);
-    expect(info?.unitCost).toBe(16_200);
+    expect(info?.unitCost).toBe(16_000);
+    expect(info).not.toHaveProperty('packagingCost');
 
     ctx.close();
   });
@@ -939,6 +939,106 @@ describe('priceImpact: только чтение', () => {
 
     const impact = await ctx.ingredients.priceImpact(flour, { packPrice: 200_00, packSize: 1000 });
     expect(impact.recipes).toEqual([]);
+
+    ctx.close();
+  });
+});
+
+/**
+ * Фаза 5.0 ([`plans/STAGE-5-FINANCE.md`]) — упаковка вынесена из рецепта
+ * и себестоимости изделия. Колонка `recipes.packaging_cost` остаётся в схеме
+ * legacy-архивом: активный код её не читает и не пишет.
+ */
+describe('фаза 5.0: упаковка не участвует в себестоимости рецепта', () => {
+  it('legacy-значение packaging_cost не влияет на себестоимость и не показывается', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Торт' });
+    const flour = await seedIngredient(ctx, {
+      name: 'Мука',
+      unit: 'g',
+      packPrice: 100_00,
+      packSize: 1000,
+    });
+
+    const recipe = await ctx.recipes.create({
+      productId: 'p1',
+      yieldQty: 1,
+      items: [{ ingredientId: flour, qty: 100, unit: 'g' }],
+    });
+
+    // Прямая запись в legacy-колонку — имитация архивного значения из прошлого.
+    ctx.raw.prepare('UPDATE recipes SET packaging_cost = ? WHERE id = ?').run(9999, recipe.id);
+
+    const view = await ctx.recipes.getByProduct('p1');
+    // Себестоимость по-прежнему только ингредиенты (100 г × 10 коп = 1000).
+    expect(view?.cost.unitCost).toBe(1000);
+    expect(view?.cost.batchCost).toBe(1000);
+    // И в модели чтения полей упаковки нет.
+    expect(view).not.toHaveProperty('packagingCost');
+
+    const info = await ctx.recipes.costForProduct('p1');
+    expect(info?.unitCost).toBe(1000);
+    expect(info).not.toHaveProperty('packagingCost');
+
+    ctx.close();
+  });
+
+  it('репозиторий не пишет packaging_cost при create/update', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Торт' });
+    const flour = await seedIngredient(ctx, {
+      name: 'Мука',
+      unit: 'g',
+      packPrice: 100_00,
+      packSize: 1000,
+    });
+
+    const recipe = await ctx.recipes.create({
+      productId: 'p1',
+      yieldQty: 2,
+      items: [{ ingredientId: flour, qty: 200, unit: 'g' }],
+    });
+
+    // Активный код оставляет legacy-колонку пустой (`NULL`).
+    const created = ctx.raw
+      .prepare('SELECT packaging_cost FROM recipes WHERE id = ?')
+      .get(recipe.id) as { packaging_cost: number | null };
+    expect(created.packaging_cost).toBeNull();
+
+    await ctx.recipes.update(recipe.id, { yieldQty: 4 });
+    const afterUpdate = ctx.raw
+      .prepare('SELECT packaging_cost FROM recipes WHERE id = ?')
+      .get(recipe.id) as { packaging_cost: number | null };
+    expect(afterUpdate.packaging_cost).toBeNull();
+
+    ctx.close();
+  });
+});
+
+/**
+ * Снимок заказа строится из `order_items.unit_cost` (авто-себестоимость
+ * без упаковки) и не зависит от рецепта после оформления.
+ */
+describe('снимок заказа не включает упаковку и неизменен', () => {
+  it('снимок = сумма qty × unitCost по позициям', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+
+    const order = await ctx.orders.create({
+      clientId,
+      items: [
+        { name: 'Торт', qty: 2, unit: 'pcs', unitPrice: 500_00, unitCost: 1000 },
+        { name: 'Эклер', qty: 6, unit: 'pcs', unitPrice: 15_000, unitCost: 500 },
+      ],
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    // 2 × 1000 + 6 × 500 = 5000.
+    expect(order.costSnapshot).toBe(5000);
+    const detail = await ctx.orders.getById(order.id);
+    expect(detail?.costSnapshot).toBe(5000);
+    expect(detail?.items.map((item) => item.unitCost)).toEqual([1000, 500]);
 
     ctx.close();
   });

@@ -551,6 +551,12 @@ describe('настройки', () => {
     expect(value?.columnType).toBe('SQLiteText');
     expect(value?.notNull).toBe(true);
   });
+
+  it('упаковка вынесена из настроек: ключа packaging_cost_default больше нет', () => {
+    // Фаза 5.0 (решения №21, №27, №28): упаковка — индивидуальная затрата заказа,
+    // поэтому ключ убран из реестра без DDL-миграции; его строка в БД игнорируется.
+    expect(SETTINGS_KEYS).not.toContain('packaging_cost_default');
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -683,12 +689,13 @@ describe('схема этапа 4: ингредиенты и рецепты', ()
     );
   });
 
-  it('recipes хранит выход, труд и упаковку с правильными типами', () => {
+  it('recipes хранит выход и труд; колонка упаковки остаётся legacy-архивом', () => {
     const types = columnTypes(recipes);
 
     expect(types.get('yield_qty')).toBe('SQLiteReal');
     expect(types.get('labor_minutes')).toBe('SQLiteInteger');
-    // Упаковка необязательна: `NULL` → настройка по умолчанию.
+    // Фаза 5.0: упаковка вынесена в затраты заказа. Колонка не удаляется
+    // (миграции строго аддитивные) и активным кодом не читается/не пишется.
     expect(types.get('packaging_cost')).toBe('SQLiteInteger');
     expect(getTableConfig(recipes).columns.find((c) => c.name === 'packaging_cost')?.notNull).toBe(
       false,
@@ -708,5 +715,38 @@ describe('схема этапа 4: ингредиенты и рецепты', ()
       const primary = getTableConfig(target).columns.find((column) => column.primary);
       expect(primary?.columnType).toBe('SQLiteText');
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Этап 5: расходы
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('схема этапа 5: расходы', () => {
+  it('expenses получила updated_at аддитивной миграцией 0005', () => {
+    const config = getTableConfig(expenses);
+    const updatedAt = config.columns.find((column) => column.name === 'updated_at');
+
+    expect(updatedAt?.columnType).toBe('SQLiteText');
+    expect(updatedAt?.notNull).toBe(true);
+    // Значение по умолчанию вычисляется в приложении (ISO-8601 UTC), как
+    // у остальных временных меток: SQLite не отдаёт ISO-8601 с поясом.
+    expect(updatedAt?.hasDefault).toBe(true);
+    expect(typeof updatedAt?.defaultFn).toBe('function');
+  });
+
+  it('expenses.amount остаётся целым числом копеек', () => {
+    // Деньги — только `integer`: смена на `real` внесла бы копейки-призраки.
+    expect(columnTypes(expenses).get('amount')).toBe('SQLiteInteger');
+  });
+
+  it('expenses хранит категорию из EXPENSE_CATEGORIES и необязательный заказ', () => {
+    const config = getTableConfig(expenses);
+    const category = config.columns.find((column) => column.name === 'category');
+    const orderId = config.columns.find((column) => column.name === 'order_id');
+
+    expect(category?.enumValues).toEqual([...EXPENSE_CATEGORIES]);
+    // Общий расход периода живёт без заказа: ссылка nullable.
+    expect(orderId?.notNull).toBe(false);
   });
 });

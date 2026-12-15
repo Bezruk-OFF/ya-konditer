@@ -44,16 +44,15 @@ import { RecipeItemRow } from './RecipeItemRow';
 /**
  * Редактор рецепта изделия (§7.2 `plans/STAGE-4-RECIPES.md`).
  *
- * Состав (строки ингредиентов с количеством, единицей и отходом), выход рецепта,
- * время труда и упаковка. Себестоимость единицы и рекомендуемая цена считаются
- * **живьём** тем же доменом, что и репозиторий ([`previewRecipeCost`](../recipePreview.ts)),
- * и показываются с расшифровкой: ингредиенты / упаковка / труд (§7.2). «Себестоимость
+ * Состав (строки ингредиентов с количеством, единицей и отходом), выход рецепта
+ * и время труда. Себестоимость единицы и рекомендуемая цена считаются **живьём**
+ * тем же доменом, что и репозиторий ([`previewRecipeCost`](../recipePreview.ts)),
+ * и показываются с расшифровкой: ингредиенты / труд (§7.2). «Себестоимость
  * 210 ₽» без разложения доверия не вызывает.
  *
  * Единица строки ограничена совместимыми по величине — несовместимость даёт
- * сообщение под строкой, а не молчаливое сохранение (§3). Упаковка, если поле
- * пустое, берётся из настройки `packaging_cost_default`; подсказка показывает
- * подставленное значение.
+ * сообщение под строкой, а не молчаливое сохранение (§3). Упаковка в рецепт не
+ * входит: это индивидуальная затрата конкретного заказа (фаза 5.0).
  */
 
 export type RecipeFormProps = {
@@ -68,7 +67,6 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
   const { submit, busy } = useSaveRecipe();
   const settings = useSettings();
 
-  const packagingDefaultLabel = formatKopecks(settings.values.packaging_cost_default);
   const laborRateLabel = formatKopecks(settings.values.labor_rate_per_hour);
 
   const [edited, setEdited] = useState<RecipeDraft | null>(null);
@@ -173,16 +171,10 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
         draft,
         {
           laborRatePerHour: settings.values.labor_rate_per_hour,
-          packagingCostDefault: settings.values.packaging_cost_default,
         },
         settings.values.target_margin_percent,
       ),
-    [
-      draft,
-      settings.values.labor_rate_per_hour,
-      settings.values.packaging_cost_default,
-      settings.values.target_margin_percent,
-    ],
+    [draft, settings.values.labor_rate_per_hour, settings.values.target_margin_percent],
   );
 
   const save = async () => {
@@ -368,16 +360,6 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
                     ))}
                   </View>
                 </View>
-
-                <Field
-                  label="Упаковка на замес, ₽"
-                  value={draft.packagingCost}
-                  onChangeText={(value) => update({ packagingCost: value })}
-                  keyboardType="decimal-pad"
-                  placeholder="Оставьте пустым для общей настройки"
-                  hint={`Пусто — возьмётся общая упаковка из настроек: ${packagingDefaultLabel}. Её можно изменить в «Профиль» → «Настройки приложения».`}
-                  error={fieldError('packagingCost')}
-                />
               </Card>
 
               <Card muted>
@@ -386,7 +368,6 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
                 {preview.hasItems ? (
                   <View style={styles.breakdown}>
                     <BreakdownRow label="Ингредиенты" value={preview.cost.ingredientsCost} />
-                    <BreakdownRow label="Упаковка" value={preview.cost.packagingCost} />
                     <BreakdownRow label="Стоимость времени" value={preview.cost.laborCost} />
                     <BreakdownRow
                       label="Себестоимость всего замеса"

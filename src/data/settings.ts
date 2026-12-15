@@ -61,8 +61,6 @@ export interface SettingsValues {
   tax_in_net_profit: boolean;
   /** Неотрицательное безопасное целое, копейки в час. */
   labor_rate_per_hour: number;
-  /** Неотрицательное безопасное целое, копейки. */
-  packaging_cost_default: number;
   /**
    * Целевая маржинальность, целые проценты `0..99` (этап 4, §6). Верхняя
    * граница строго меньше 100: при 100 % рекомендуемая цена уходит в
@@ -218,12 +216,6 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     serialize: (value) => (value ? 'true' : 'false'),
   },
   labor_rate_per_hour: {
-    schema: nonNegativeIntegerSchema,
-    defaultValue: 0,
-    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
-    serialize: (value) => String(value),
-  },
-  packaging_cost_default: {
     schema: nonNegativeIntegerSchema,
     defaultValue: 0,
     parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),

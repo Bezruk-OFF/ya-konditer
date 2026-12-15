@@ -8,11 +8,11 @@
  * Отличается лишь источник данных: репозиторий читает снимки строк, редактор —
  * ещё не сохранённый черновик.
  *
- * Формула (§3.1):
+ * Формула (§3.1; упаковка вынесена в затраты заказа — фаза 5.0):
  *
  * ```
  * line_ingredient = round(qty_base × base_unit_price × (1 + waste_pct/100))
- * batch           = Σ строк + упаковка (рецепта или настройки) + труд
+ * batch           = Σ строк + труд
  * unit_cost       = round(batch / yield_qty)
  * ```
  *
@@ -22,7 +22,6 @@
 
 import { ingredientLineCost, recipeCost, recommendedPriceForMargin } from '@/domain/cost';
 import type { RecipeCost, RecipeCostOptions, RecipeCostItem } from '@/domain/cost';
-import { parseAmountToKopecks } from '@/domain/money';
 import type { Kopecks } from '@/domain/money';
 import { areUnitsCompatible, toBaseUnits } from '@/domain/units';
 
@@ -80,29 +79,24 @@ export interface RecipePreview {
   hasItems: boolean;
 }
 
-/** Значения выхода, труда и упаковки, разобранные из черновика. */
+/** Значения выхода и труда, разобранные из черновика. */
 function parseHeader(draft: RecipeDraft): {
   yieldQty: number;
   laborMinutes: number;
-  packagingCost: Kopecks | null;
 } {
   const yieldQty = parseQuantityInput(draft.yieldQty) ?? 0;
   const laborMinutesRaw = draft.laborMinutes.trim();
   const laborMinutes = laborMinutesRaw === '' ? 0 : (parseQuantityInput(laborMinutesRaw) ?? 0);
 
-  const packagingRaw = draft.packagingCost.trim();
-  const packagingCost = packagingRaw === '' ? null : parseAmountToKopecks(packagingRaw);
-
   return {
     yieldQty: yieldQty > 0 ? yieldQty : 1,
     laborMinutes: Number.isInteger(laborMinutes) && laborMinutes >= 0 ? laborMinutes : 0,
-    packagingCost,
   };
 }
 
 /**
  * Считает себестоимость и рекомендуемую цену по черновику.
- * `options` — ставка труда и упаковка по умолчанию из настроек (§6).
+ * `options` — ставка труда из настроек (§6).
  */
 export function previewRecipeCost(
   draft: RecipeDraft,
@@ -114,7 +108,6 @@ export function previewRecipeCost(
 
   const cost = recipeCost(
     {
-      packagingCost: header.packagingCost,
       laborMinutes: header.laborMinutes,
       yieldQty: header.yieldQty,
     },

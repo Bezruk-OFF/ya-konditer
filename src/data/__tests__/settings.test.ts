@@ -39,7 +39,6 @@ describe('реестр настроек: дефолты', () => {
       prepayment_threshold: 50,
       tax_in_net_profit: true,
       labor_rate_per_hour: 0,
-      packaging_cost_default: 0,
       target_margin_percent: 30,
     });
 
@@ -146,12 +145,12 @@ describe('чтение типизированных значений', () => {
 
     ctx.raw
       .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-      .run('packaging_cost_default', '', '2026-12-05T10:00:00.000Z');
+      .run('labor_rate_per_hour', '', '2026-12-05T10:00:00.000Z');
 
-    expect(await ctx.settings.get('packaging_cost_default')).toBe(0);
+    expect(await ctx.settings.get('labor_rate_per_hour')).toBe(0);
     // Но именно дефолт, а не разобранное значение: пустая строка — повреждение.
     const snapshot = await ctx.settings.readSnapshot();
-    expect(snapshot.issues.map((issue) => issue.key)).toContain('packaging_cost_default');
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('labor_rate_per_hour');
 
     ctx.close();
   });
@@ -402,7 +401,6 @@ describe('демо-значения seed — корректные переопр
       ['tax_rate_legal', '6'],
       ['tax_in_net_profit', 'true'],
       ['labor_rate_per_hour', '50000'],
-      ['packaging_cost_default', '5000'],
       ['target_margin_percent', '30'],
       ['daily_order_limit', '3'],
       ['daily_order_limit_enabled', 'true'],
@@ -426,7 +424,6 @@ describe('демо-значения seed — корректные переопр
       tax_rate_legal: 6,
       tax_in_net_profit: true,
       labor_rate_per_hour: 50000,
-      packaging_cost_default: 5000,
       target_margin_percent: 30,
       daily_order_limit: 3,
       daily_order_limit_enabled: true,

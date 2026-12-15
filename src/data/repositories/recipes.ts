@@ -18,7 +18,6 @@
  * - `items` — минимум одна строка; `qty > 0`; единица строки совместима
  *   по измерению с базовой единицей ингредиента (иначе `validation`);
  * - `wastePct` в `0..100`; `yieldQty > 0`; `laborMinutes ≥ 0`;
- *   `packagingCost ≥ 0` или отсутствует;
  * - активный рецепт у изделия один (частичный уникальный индекс; повторное
  *   создание — `conflict`);
  * - `priceSnapshot` строки = текущий `base_unit_price` ингредиента на момент
@@ -87,8 +86,6 @@ export interface RecipeView {
   yieldQty: number;
   yieldUnit: Unit;
   laborMinutes: number;
-  /** Копейки упаковки на батч; `null` — берётся настройка по умолчанию. */
-  packagingCost: number | null;
   note: string | null;
   archived: boolean;
   items: RecipeItemView[];
@@ -103,7 +100,6 @@ export interface CreateRecipeInput {
   yieldQty?: number;
   yieldUnit?: Unit;
   laborMinutes?: number;
-  packagingCost?: number | null;
   note?: string | null;
   items: RecipeItemInput[];
 }
@@ -114,7 +110,6 @@ export interface UpdateRecipeInput {
   yieldQty?: number;
   yieldUnit?: Unit;
   laborMinutes?: number;
-  packagingCost?: number | null;
   note?: string | null;
   items?: RecipeItemInput[];
 }
@@ -123,7 +118,6 @@ export interface UpdateRecipeInput {
 export interface RecipeCostInput {
   yieldQty: number;
   laborMinutes?: number;
-  packagingCost?: number | null;
   items: RecipeItemInput[];
 }
 
@@ -133,7 +127,6 @@ export interface ProductCostInfo {
   /** Себестоимость одной единицы изделия. */
   unitCost: number;
   ingredientsCost: number;
-  packagingCost: number;
   laborCost: number;
   /** Рекомендуемая цена единицы по целевой марже. */
   recommendedPrice: number;
@@ -178,8 +171,8 @@ interface PreparedItem {
  * Создаёт репозиторий рецептов.
  *
  * `deps` (`createId`, `now`) внедряются ради управляемости в тестах. `settings`
- * нужен расчёту себестоимости: ставка труда и упаковка по умолчанию — часть
- * формулы (§3.1), а не подставляемые снаружи константы.
+ * нужен расчёту себестоимости: ставка труда — часть формулы (§3.1), а не
+ * подставляемая снаружи константа.
  */
 export function createRecipesRepository(
   db: SqlExecutor,
@@ -252,7 +245,6 @@ export function createRecipesRepository(
     yieldQty: number;
     yieldUnit: Unit;
     laborMinutes: number;
-    packagingCost: number | null;
     note: string | null;
     archivedAt: string | null;
   }): Promise<RecipeView> {
@@ -303,7 +295,6 @@ export function createRecipesRepository(
 
     const cost = computeRecipeCost(
       {
-        packagingCost: header.packagingCost,
         laborMinutes: header.laborMinutes,
         yieldQty: header.yieldQty,
       },
@@ -319,7 +310,6 @@ export function createRecipesRepository(
       yieldQty: header.yieldQty,
       yieldUnit: header.yieldUnit,
       laborMinutes: header.laborMinutes,
-      packagingCost: header.packagingCost,
       note: header.note,
       archived: header.archivedAt !== null,
       items,
@@ -338,7 +328,6 @@ export function createRecipesRepository(
         yieldQty: recipes.yieldQty,
         yieldUnit: recipes.yieldUnit,
         laborMinutes: recipes.laborMinutes,
-        packagingCost: recipes.packagingCost,
         note: recipes.note,
         archivedAt: recipes.archivedAt,
       })
@@ -366,7 +355,6 @@ export function createRecipesRepository(
           yieldQty: recipes.yieldQty,
           yieldUnit: recipes.yieldUnit,
           laborMinutes: recipes.laborMinutes,
-          packagingCost: recipes.packagingCost,
           note: recipes.note,
           archivedAt: recipes.archivedAt,
         })
@@ -412,7 +400,6 @@ export function createRecipesRepository(
             yieldQty: parsed.yieldQty,
             yieldUnit: parsed.yieldUnit,
             laborMinutes: parsed.laborMinutes,
-            packagingCost: parsed.packagingCost ?? null,
             note: parsed.note ?? null,
             createdAt: timestamp,
             updatedAt: timestamp,
@@ -465,9 +452,6 @@ export function createRecipesRepository(
             ...(input.yieldUnit !== undefined ? { yieldUnit: parsed.yieldUnit as Unit } : {}),
             ...(input.laborMinutes !== undefined
               ? { laborMinutes: parsed.laborMinutes as number }
-              : {}),
-            ...(input.packagingCost !== undefined
-              ? { packagingCost: parsed.packagingCost ?? null }
               : {}),
             ...(input.note !== undefined ? { note: parsed.note ?? null } : {}),
           })
@@ -558,7 +542,6 @@ export function createRecipesRepository(
 
       return computeRecipeCost(
         {
-          packagingCost: parsed.packagingCost ?? null,
           laborMinutes: parsed.laborMinutes,
           yieldQty: parsed.yieldQty,
         },
@@ -573,7 +556,6 @@ export function createRecipesRepository(
           id: recipes.id,
           yieldQty: recipes.yieldQty,
           laborMinutes: recipes.laborMinutes,
-          packagingCost: recipes.packagingCost,
         })
         .from(recipes)
         .where(and(eq(recipes.productId, productId), isNull(recipes.archivedAt)))
@@ -599,7 +581,6 @@ export function createRecipesRepository(
 
       const cost = computeRecipeCost(
         {
-          packagingCost: row.packagingCost,
           laborMinutes: row.laborMinutes,
           yieldQty: row.yieldQty,
         },
@@ -616,7 +597,6 @@ export function createRecipesRepository(
         productId,
         unitCost: cost.unitCost,
         ingredientsCost: cost.ingredientsCost,
-        packagingCost: cost.packagingCost,
         laborCost: cost.laborCost,
         // Целевая маржа — настройка 0..99, поэтому цена всегда определена.
         recommendedPrice:

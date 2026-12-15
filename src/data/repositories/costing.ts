@@ -20,12 +20,10 @@ import type { Unit } from '@/domain/units';
 
 import type { SettingsRepository } from '../settings';
 
-/** Настройки, участвующие в себестоимости (§3.1): ставка труда и упаковка. */
+/** Настройки, участвующие в себестоимости (§3.1): ставка труда. */
 export interface CostOptions {
   /** Копейки за час. */
   laborRatePerHour: number;
-  /** Копейки упаковки по умолчанию, если у рецепта своя не задана. */
-  packagingCostDefault: number;
 }
 
 /** Читает настройки себестоимости одним обращением к реестру настроек. */
@@ -34,7 +32,6 @@ export async function readCostOptions(settings: SettingsRepository): Promise<Cos
 
   return {
     laborRatePerHour: values.labor_rate_per_hour,
-    packagingCostDefault: values.packaging_cost_default,
   };
 }
 
@@ -50,10 +47,8 @@ export interface CostItemInput {
   baseUnitPrice: number;
 }
 
-/** Рецепт в объёме расчёта: выход, труд и упаковка. */
+/** Рецепт в объёме расчёта: выход и труд. */
 export interface CostRecipeInput {
-  /** Копейки упаковки батча; `null` — взять настройку по умолчанию. */
-  packagingCost: number | null;
   /** Минуты труда на батч. */
   laborMinutes: number;
   /** Сколько единиц изделия даёт рецепт. */
@@ -68,7 +63,6 @@ export function computeRecipeCost(
 ): RecipeCost {
   return recipeCost(
     {
-      packagingCost: recipe.packagingCost,
       laborMinutes: recipe.laborMinutes,
       yieldQty: recipe.yieldQty,
     },

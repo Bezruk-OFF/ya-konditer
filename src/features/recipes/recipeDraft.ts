@@ -2,8 +2,8 @@
  * Черновик редактора рецепта изделия (этап 4, §7.2 `plans/STAGE-4-RECIPES.md`).
  *
  * Черновик — обычные данные: строки состава (ингредиент, количество, единица,
- * отход), выход рецепта, время труда, упаковка и заметка. Модель отделена от
- * компонента и умеет:
+ * отход), выход рецепта, время труда и заметка. Модель отделена от компонента
+ * и умеет:
  *
  * - собираться из рецепта (`draftFromRecipe`);
  * - проверяться без React (`evaluateRecipeDraft`) — поля формы, строки состава
@@ -27,7 +27,6 @@ import type {
   RecipeView,
   UpdateRecipeInput,
 } from '@/data/repositories/recipes';
-import { parseAmountToKopecks } from '@/domain/money';
 import { areUnitsCompatible } from '@/domain/units';
 import type { Unit } from '@/domain/units';
 
@@ -72,8 +71,6 @@ export interface RecipeDraft {
   yieldUnit: Unit;
   /** Минуты труда на замес. */
   laborMinutes: string;
-  /** Копейки упаковки на замес строкой; пусто — взять настройку по умолчанию. */
-  packagingCost: string;
   note: string;
   items: RecipeItemDraft[];
 }
@@ -85,7 +82,6 @@ export function emptyRecipeDraft(): RecipeDraft {
     yieldQty: '1',
     yieldUnit: 'pcs',
     laborMinutes: '',
-    packagingCost: '',
     note: '',
     items: [],
   };
@@ -98,12 +94,6 @@ export function draftFromRecipe(recipe: RecipeView): RecipeDraft {
     yieldQty: formatQuantity(recipe.yieldQty),
     yieldUnit: recipe.yieldUnit,
     laborMinutes: recipe.laborMinutes === 0 ? '' : String(recipe.laborMinutes),
-    // `packagingCost === null` означает «взять настройку по умолчанию» —
-    // показываем пустым полем, подсказка раскрывает подставленное значение.
-    packagingCost:
-      recipe.packagingCost === null || recipe.packagingCost === 0
-        ? ''
-        : formatQuantity(recipe.packagingCost / 100).replace('.', ','),
     note: recipe.note ?? '',
     items: recipe.items.map((item) => ({
       key: newRecipeItemKey(),
@@ -143,8 +133,6 @@ export interface RecipeDraftEvaluation {
   yieldQty: number | null;
   /** Минуты труда; `null` — не распознаны. */
   laborMinutes: number | null;
-  /** Копейки упаковки; `null` — пусто (взять настройку по умолчанию). */
-  packagingCost: number | null;
   /** Строки, готовые к записи (совместимые единицы, положительное количество). */
   items: RecipeItemInput[];
   fieldIssues: RecipeDraftIssue[];
@@ -159,7 +147,7 @@ export interface RecipeDraftEvaluation {
  *
  * Инварианты §5.2: минимум одна строка; `qty > 0`; единица строки совместима
  * по величине с базовой единицей ингредиента; `wastePct` в `0..100`;
- * `yieldQty > 0`; `laborMinutes ≥ 0`; `packagingCost ≥ 0` или отсутствует.
+ * `yieldQty > 0`; `laborMinutes ≥ 0`.
  */
 export function evaluateRecipeDraft(draft: RecipeDraft): RecipeDraftEvaluation {
   const fieldIssues: RecipeDraftIssue[] = [];
@@ -201,25 +189,6 @@ export function evaluateRecipeDraft(draft: RecipeDraft): RecipeDraftEvaluation {
       laborMinutes = null;
     } else {
       laborMinutes = parsed;
-    }
-  }
-
-  const packagingRaw = draft.packagingCost.trim();
-  let packagingCost: number | null = null;
-  if (packagingRaw !== '') {
-    const parsed = parseAmountToKopecks(packagingRaw);
-    if (parsed === null) {
-      fieldIssues.push({
-        field: 'packagingCost',
-        message: 'Стоимость упаковки должна быть числом, например 30 или 30,50.',
-      });
-    } else if (parsed < 0) {
-      fieldIssues.push({
-        field: 'packagingCost',
-        message: 'Стоимость не может быть отрицательной.',
-      });
-    } else {
-      packagingCost = parsed;
     }
   }
 
@@ -283,7 +252,6 @@ export function evaluateRecipeDraft(draft: RecipeDraft): RecipeDraftEvaluation {
   return {
     yieldQty,
     laborMinutes,
-    packagingCost,
     items,
     fieldIssues,
     itemIssues,
@@ -305,7 +273,6 @@ export function toCreateRecipeInput(productId: string, draft: RecipeDraft): Crea
     yieldQty: evaluation.yieldQty ?? 1,
     yieldUnit: draft.yieldUnit,
     laborMinutes: evaluation.laborMinutes ?? 0,
-    packagingCost: evaluation.packagingCost,
     note: draft.note.trim() === '' ? null : draft.note.trim(),
     items: toRecipeItems(evaluation),
   };
@@ -319,7 +286,6 @@ export function toUpdateRecipeInput(draft: RecipeDraft): UpdateRecipeInput {
     yieldQty: evaluation.yieldQty ?? 1,
     yieldUnit: draft.yieldUnit,
     laborMinutes: evaluation.laborMinutes ?? 0,
-    packagingCost: evaluation.packagingCost,
     note: draft.note.trim() === '' ? null : draft.note.trim(),
     items: toRecipeItems(evaluation),
   };
@@ -331,7 +297,6 @@ export function toRecipeCostInput(draft: RecipeDraft): RecipeCostInput {
   return {
     yieldQty: evaluation.yieldQty ?? 1,
     laborMinutes: evaluation.laborMinutes ?? 0,
-    packagingCost: evaluation.packagingCost,
     items: toRecipeItems(evaluation),
   };
 }
@@ -349,7 +314,6 @@ export function isSameRecipeDraft(draft: RecipeDraft, recipe: RecipeView): boole
     draft.yieldQty.trim() === base.yieldQty.trim() &&
     draft.yieldUnit === base.yieldUnit &&
     draft.laborMinutes.trim() === base.laborMinutes.trim() &&
-    draft.packagingCost.trim() === base.packagingCost.trim() &&
     draft.note.trim() === base.note.trim();
 
   if (!sameHeader || draft.items.length !== base.items.length) return false;

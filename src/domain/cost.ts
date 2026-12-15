@@ -9,19 +9,20 @@
  * в приложении (риск §9), поэтому округление выполняется один раз на строку
  * ингредиента — тем же приёмом, что `lineTotalKopecks()`/`itemsCostKopecks()`.
  *
- * Формула (§3.1):
+ * Формула (§3.1; упаковка вынесена в затраты конкретного заказа — фаза 5.0
+ * `plans/STAGE-5-FINANCE.md`, решения №21, №27, №28):
  *
  * ```
  * line_ingredient   = round(qty_base × base_unit_price × (1 + waste_pct/100))
  * batch_ingredients = Σ line_ingredient
- * batch_packaging   = recipes.packaging_cost ?? settings.packaging_cost_default
  * batch_labor       = labor_rate_per_hour × labor_minutes / 60
- * batch_cost        = batch_ingredients + batch_packaging + batch_labor
+ * batch_cost        = batch_ingredients + batch_labor
  * unit_cost         = round(batch_cost / yield_qty)
  * ```
  *
- * Доставка, дополнительные расходы и налог в себестоимость изделия НЕ входят
- * (§7 плана); маржа считается только по изделиям.
+ * Доставка, дополнительные расходы, налог и упаковка в себестоимость изделия
+ * НЕ входят (§7 плана, фаза 5.0); упаковка — индивидуальная затрата заказа.
+ * Маржа считается только по изделиям.
  */
 
 import { roundKopecks, sumKopecks, unitPriceKopecks } from './money';
@@ -46,20 +47,16 @@ export interface RecipeCostItem {
 
 /** Рецепт в объёме, нужном себестоимости батча. */
 export interface RecipeCostRecipe {
-  /** Копейки упаковки на батч; `null` — взять настройку по умолчанию. */
-  packagingCost: Kopecks | null;
   /** Минуты труда на батч; `≥ 0`. */
   laborMinutes: number;
   /** Сколько единиц изделия даёт рецепт; `> 0`. */
   yieldQty: number;
 }
 
-/** Настройки, участвующие в себестоимости (ставка труда и упаковка по умолчанию). */
+/** Настройки, участвующие в себестоимости (ставка труда). */
 export interface RecipeCostOptions {
   /** Копейки в час. */
   laborRatePerHour: Kopecks;
-  /** Копейки упаковки, если у рецепта своя не задана. */
-  packagingCostDefault: Kopecks;
 }
 
 /**
@@ -69,8 +66,6 @@ export interface RecipeCostOptions {
 export interface RecipeCost {
   /** Сумма округлённых строк ингредиентов. */
   ingredientsCost: Kopecks;
-  /** Упаковка батча (из рецепта или из настройки). */
-  packagingCost: Kopecks;
   /** Труд на батч. */
   laborCost: Kopecks;
   /** Себестоимость всего батча. */
@@ -109,11 +104,11 @@ export function batchIngredientsCost(items: readonly RecipeCostItem[]): Kopecks 
 }
 
 /**
- * Полная себестоимость рецепта: ингредиенты с отходом + упаковка + труд,
- * приведённые к одной единице изделия.
+ * Полная себестоимость рецепта: ингредиенты с отходом + труд, приведённые
+ * к одной единице изделия. Упаковка в себестоимость изделия НЕ входит —
+ * это индивидуальная затрата конкретного заказа (фаза 5.0).
  *
- * Упаковка берётся из рецепта, если задана, иначе — из настройки по умолчанию.
- * Труд — почасовой ставке и минутам батча. И ингредиенты, и упаковка, и труд
+ * Труд — по почасовой ставке и минутам батча. И ингредиенты, и труд
  * **делятся на `yieldQty`**: кондитер считает стоимость батча и приводит её
  * к одной единице (§3.1).
  */
@@ -123,17 +118,15 @@ export function recipeCost(
   options: RecipeCostOptions,
 ): RecipeCost {
   const ingredientsCost = batchIngredientsCost(items);
-  const packagingCost = recipe.packagingCost ?? options.packagingCostDefault;
 
   const laborMinutes = Number.isFinite(recipe.laborMinutes) ? recipe.laborMinutes : 0;
   const laborRate = Number.isFinite(options.laborRatePerHour) ? options.laborRatePerHour : 0;
   const laborCost = roundKopecks((laborRate * laborMinutes) / 60);
 
-  const batchCost = ingredientsCost + packagingCost + laborCost;
+  const batchCost = ingredientsCost + laborCost;
 
   return {
     ingredientsCost,
-    packagingCost,
     laborCost,
     batchCost,
     unitCost: unitProductCost(batchCost, recipe.yieldQty),
