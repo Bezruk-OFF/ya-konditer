@@ -21,7 +21,7 @@ import type {
   RevenueBasis,
   RevenuePayment,
 } from '@/domain/finance';
-import { isWithinPeriod } from '@/domain/finance';
+import { isFinanceCountedOrder, isWithinPeriod } from '@/domain/finance';
 import type { Kopecks } from '@/domain/money';
 import { sumKopecks } from '@/domain/money';
 import type { TaxSettings } from '@/domain/tax';
@@ -105,6 +105,7 @@ function toFinanceOrder(detail: OrderDetail): {
       dueDate: detail.dueDate,
       paidOn: lastPaidOn,
       customerType: detail.customerType,
+      status: detail.status,
       items: detail.items.map((item) => ({
         productId: item.productId,
         name: item.name,
@@ -125,6 +126,11 @@ function toFinanceOrder(detail: OrderDetail): {
  * по которым есть платёж с датой в периоде. Отбор нужен только для
  * себестоимости и топов (в сводке домен отбирает сам), поэтому вынесен сюда и
  * использует доменный `isWithinPeriod` — второй **арифметики** нет.
+ *
+ * Отменённые заказы отбрасываются доменным предикатом
+ * [`isFinanceCountedOrder()`](../../domain/finance.ts:1): из-за этого
+ * себестоимость периода считается только по неотменённым заказам. Правило
+ * берётся из домена, а не повторяется здесь.
  */
 export function selectPeriodOrders(
   orders: readonly FinanceOrder[],
@@ -132,18 +138,27 @@ export function selectPeriodOrders(
   period: FinancePeriod,
   basis: RevenueBasis,
 ): FinanceOrder[] {
+  const counted = orders.filter(isFinanceCountedOrder);
+
   if (basis === 'due_date') {
-    return orders.filter((order) => isWithinPeriod(order.dueDate, period));
+    return counted.filter((order) => isWithinPeriod(order.dueDate, period));
   }
 
-  return orders.filter((order) =>
+  return counted.filter((order) =>
     payments.some(
       (payment) => payment.orderId === order.id && isWithinPeriod(payment.paidAt, period),
     ),
   );
 }
 
-/** Собирает вход домена из карточек заказов, расходов и настроек. */
+/**
+ * Собирает вход домена из карточек заказов, расходов и настроек.
+ *
+ * Развилка A: расходы, привязанные к отменённому заказу (`expenses.order_id`),
+ * отсеиваются здесь по набору `cancelledOrderIds` — без join и без изменения
+ * контракта репозитория расходов (статусная логика не протаскивается в слой
+ * данных). Расходы без `orderId` (общие расходы периода) остаются.
+ */
 function assembleInputs(
   details: readonly OrderDetail[],
   expenses: readonly ExpenseView[],
@@ -155,12 +170,14 @@ function assembleInputs(
   const orders: FinanceOrder[] = [];
   const payments: RevenuePayment[] = [];
   const costByOrder = new Map<string, Kopecks>();
+  const cancelledOrderIds = new Set<string>();
 
   for (const detail of details) {
     const mapped = toFinanceOrder(detail);
     orders.push(mapped.order);
     payments.push(...mapped.payments);
     costByOrder.set(mapped.order.id, mapped.costSnapshot);
+    if (!isFinanceCountedOrder(mapped.order)) cancelledOrderIds.add(mapped.order.id);
   }
 
   const periodOrders = selectPeriodOrders(orders, payments, period, basis);
@@ -171,7 +188,11 @@ function assembleInputs(
   return {
     orders,
     payments,
-    expenses: expenses.map((expense) => ({ category: expense.category, amount: expense.amount })),
+    expenses: expenses
+      // Отсев расходов отменённых заказов (развилка A): общие расходы периода
+      // (`orderId === null`) сохраняются, затраты отменённого заказа — нет.
+      .filter((expense) => expense.orderId === null || !cancelledOrderIds.has(expense.orderId))
+      .map((expense) => ({ category: expense.category, amount: expense.amount })),
     cost,
     taxSettings,
     taxInNetProfit,

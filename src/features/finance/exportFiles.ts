@@ -95,6 +95,7 @@ function financeOrderFromDetail(detail: OrderDetail): {
     dueDate: detail.dueDate,
     paidOn,
     customerType: detail.customerType,
+    status: detail.status,
     items: detail.items.map((item) => ({
       productId: item.productId,
       name: item.name,

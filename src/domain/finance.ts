@@ -43,6 +43,7 @@ import type {
   TaxSettings,
   TaxableIncome,
 } from './tax';
+import type { OrderStatus } from './orderStatus';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Перечисления домена
@@ -203,6 +204,8 @@ export interface FinanceOrder {
   paidOn: DateOnly | null;
   /** Снимок типа клиента: налог считается по состоянию на момент оформления. */
   customerType: TaxCustomerType;
+  /** Статус заказа: отменённые исключаются из фактических финансов. */
+  status: OrderStatus;
   /** Позиции заказа: нужны топам изделий. */
   items: readonly FinanceOrderItem[];
 }
@@ -222,6 +225,28 @@ export interface ExpenseLike {
   category: ExpenseCategory;
   /** Копейки. */
   amount: Kopecks;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Правило фактических финансов
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Участвует ли заказ в фактических финансовых расчётах.
+ *
+ * Отменённый заказ не приносит выручки, не несёт себестоимости и не образует
+ * налоговой базы — он исключается из ВСЕХ фактических расчётов раздела
+ * «Финансы». Условие строго `status !== 'cancelled'`, а НЕ
+ * [`isActiveStatus()`](orderStatus.ts:138): последний исключил бы ещё и
+ * `delivered`, а выданный заказ в фактических финансах участвует — полученные
+ * деньги и понесённая себестоимость реальны.
+ *
+ * Предикат — единственная точка правила: его применяют и доменные функции,
+ * и сервис ([`selectPeriodOrders()`](../features/finance/service.ts:129)),
+ * поэтому «второй семантики» исключения не возникает.
+ */
+export function isFinanceCountedOrder(order: Pick<FinanceOrder, 'status'>): boolean {
+  return order.status !== 'cancelled';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -282,7 +307,13 @@ export function summarizeRevenue(
   period: FinancePeriod,
   basis: RevenueBasis,
 ): RevenueSummary {
-  const periodOrders = orders.filter((order) => isOrderInPeriod(order, payments, period, basis));
+  const cancelledOrderIds = new Set(
+    orders.filter((order) => !isFinanceCountedOrder(order)).map((order) => order.id),
+  );
+
+  const periodOrders = orders.filter(
+    (order) => isFinanceCountedOrder(order) && isOrderInPeriod(order, payments, period, basis),
+  );
   const periodOrderIds = new Set(periodOrders.map((order) => order.id));
 
   const itemsRevenue = sumKopecks(periodOrders.map(orderItemsRevenue));
@@ -291,14 +322,22 @@ export function summarizeRevenue(
   );
   const total = itemsRevenue + deliveryRevenue;
 
+  // Развилка B: платежи отменённых заказов вне «получено» при ОБЕИХ базах
+  // выручки; строки платежей в базе при этом сохраняются.
   const paid =
     basis === 'payment_date'
       ? sumKopecks(
-          payments.filter((payment) => isWithinPeriod(payment.paidAt, period)).map((p) => p.amount),
+          payments
+            .filter((payment) => !cancelledOrderIds.has(payment.orderId))
+            .filter((payment) => isWithinPeriod(payment.paidAt, period))
+            .map((p) => p.amount),
         )
       : sumKopecks(
           payments
-            .filter((payment) => periodOrderIds.has(payment.orderId))
+            .filter(
+              (payment) =>
+                periodOrderIds.has(payment.orderId) && !cancelledOrderIds.has(payment.orderId),
+            )
             .map((payment) => payment.amount),
         );
 
@@ -412,6 +451,8 @@ export function topProducts(
   const buckets = new Map<string, TopProduct>();
 
   for (const order of orders) {
+    if (!isFinanceCountedOrder(order)) continue;
+
     for (const item of order.items) {
       const key = item.productId ?? `name:${item.name}`;
       const revenue = lineTotalKopecks(item.qty, item.unitPrice);
@@ -457,6 +498,8 @@ export function topClients(
   const buckets = new Map<string, TopClient>();
 
   for (const order of orders) {
+    if (!isFinanceCountedOrder(order)) continue;
+
     const revenue = orderRevenueKopecks(order);
     const existing = buckets.get(order.clientId);
 
@@ -523,6 +566,8 @@ export function monthlyRevenueSeries(
   }
 
   for (const order of orders) {
+    if (!isFinanceCountedOrder(order)) continue;
+
     const sourceDate = basis === 'payment_date' ? order.paidOn : order.dueDate;
     if (sourceDate === null || !isWithinPeriod(sourceDate, period)) continue;
 
@@ -630,11 +675,18 @@ export function financeSummary(input: FinanceSummaryInput): FinanceSummary {
  */
 function taxableIncomeFor(input: FinanceSummaryInput): TaxableIncome[] {
   const customerTypeByOrder = new Map<string, TaxCustomerType>();
+  const cancelledOrderIds = new Set<string>();
   for (const order of input.orders) {
-    customerTypeByOrder.set(order.id, order.customerType);
+    if (isFinanceCountedOrder(order)) {
+      customerTypeByOrder.set(order.id, order.customerType);
+    } else {
+      // Отменённые заказы не образуют налоговой базы (развилка B).
+      cancelledOrderIds.add(order.id);
+    }
   }
 
   return input.payments
+    .filter((payment) => !cancelledOrderIds.has(payment.orderId))
     .filter((payment) => isWithinPeriod(payment.paidAt, input.period))
     .map((payment) => ({
       amount: payment.amount,

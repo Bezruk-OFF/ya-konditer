@@ -21,6 +21,7 @@ import {
   averageTicket,
   expensesByCategory,
   financeSummary,
+  isFinanceCountedOrder,
   isWithinPeriod,
   monthlyRevenueSeries,
   normalizePeriod,
@@ -51,7 +52,7 @@ function item(
   return { productId, name, qty, unitPrice };
 }
 
-/** Заказ с разумными значениями по умолчанию. */
+/** Заказ с разумными значениями по умолчанию. Статус по умолчанию — выдан. */
 function order(overrides: Partial<FinanceOrder> & { id: string }): FinanceOrder {
   return {
     clientId: 'client-1',
@@ -62,6 +63,7 @@ function order(overrides: Partial<FinanceOrder> & { id: string }): FinanceOrder 
     dueDate: '2026-12-05',
     paidOn: null,
     customerType: 'individual',
+    status: 'delivered',
     items: [],
     ...overrides,
   };
@@ -629,6 +631,146 @@ describe('инвариант «нет двойного вычета»', () => {
       100_000 - (itemsCost + packaging) - (packaging + otherExpense) - tax;
     expect(summary.profit.netProfit).not.toBe(doubleDeductionProfit);
     expect(summary.profit.netProfit - doubleDeductionProfit).toBe(packaging);
+  });
+});
+
+/**
+ * Пункт 1 мини-правки 5-1: отменённый заказ исключается из ВСЕХ фактических
+ * финансовых расчётов, а `delivered` в них участвует (это НЕ `isActiveStatus`).
+ */
+describe('отменённые заказы вне фактических финансов', () => {
+  const december: FinancePeriod = { from: '2026-12-01', to: '2026-12-31' };
+
+  const cancelled = order({
+    id: 'X',
+    clientId: 'client-x',
+    clientName: 'Отменённый',
+    itemsAmount: 100_000,
+    deliveryCost: 20_000,
+    dueDate: '2026-12-05',
+    paidOn: '2026-12-04',
+    status: 'cancelled',
+    items: [item('p1', 'Торт', 100_000, 1)],
+  });
+
+  const delivered = order({
+    id: 'D',
+    clientId: 'client-d',
+    clientName: 'Выданный',
+    itemsAmount: 50_000,
+    dueDate: '2026-12-06',
+    paidOn: '2026-12-06',
+    status: 'delivered',
+    items: [item('p2', 'Пирожное', 50_000, 1)],
+  });
+
+  it('предикат: отменённый не считается, выданный считается', () => {
+    expect(isFinanceCountedOrder({ status: 'cancelled' })).toBe(false);
+    expect(isFinanceCountedOrder({ status: 'delivered' })).toBe(true);
+    expect(isFinanceCountedOrder({ status: 'in_progress' })).toBe(true);
+  });
+
+  it('summarizeRevenue по due_date: отменённый даёт нулевую выручку и не в счётчике', () => {
+    const revenue = summarizeRevenue([cancelled], [], december, 'due_date');
+
+    expect(revenue.itemsRevenue).toBe(0);
+    expect(revenue.deliveryRevenue).toBe(0);
+    expect(revenue.total).toBe(0);
+    expect(revenue.ordersCount).toBe(0);
+  });
+
+  it('summarizeRevenue по payment_date: отменённый не даёт выручку и счётчик', () => {
+    const payments = [payment('X', 30_000, '2026-12-04')];
+    const revenue = summarizeRevenue([cancelled], payments, december, 'payment_date');
+
+    expect(revenue.total).toBe(0);
+    expect(revenue.ordersCount).toBe(0);
+  });
+
+  it('summarizeRevenue: платежи отменённого заказа вне «получено» при обеих базах', () => {
+    const payments = [payment('X', 30_000, '2026-12-04')];
+
+    expect(summarizeRevenue([cancelled], payments, december, 'due_date').paid).toBe(0);
+    expect(summarizeRevenue([cancelled], payments, december, 'payment_date').paid).toBe(0);
+  });
+
+  it('summarizeRevenue: delivered продолжает учитываться', () => {
+    const revenue = summarizeRevenue([delivered], [], december, 'due_date');
+
+    expect(revenue.itemsRevenue).toBe(50_000);
+    expect(revenue.ordersCount).toBe(1);
+  });
+
+  it('taxableIncomeFor: предоплата отменённого не образует базу, действующего — образует', () => {
+    const settings = { mode: 'npd', rates: DEFAULT_TAX_RATES } as const;
+
+    const withCancelled = financeSummary({
+      orders: [cancelled],
+      payments: [payment('X', 30_000, '2026-12-04')],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: settings,
+      taxInNetProfit: true,
+    });
+    expect(withCancelled.tax.base.total).toBe(0);
+    expect(withCancelled.tax.tax).toBe(0);
+
+    const withDelivered = financeSummary({
+      orders: [delivered],
+      payments: [payment('D', 50_000, '2026-12-06')],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: settings,
+      taxInNetProfit: true,
+    });
+    expect(withDelivered.tax.base.total).toBe(50_000);
+    expect(withDelivered.tax.tax).toBe(2_000); // 4 % от 50 000
+  });
+
+  it('topProducts не учитывает позиции отменённого заказа', () => {
+    const top = topProducts([cancelled, delivered]);
+
+    expect(top).toHaveLength(1);
+    expect(top[0]).toMatchObject({ productId: 'p2', revenue: 50_000 });
+  });
+
+  it('topClients не формирует топ по отменённому заказу', () => {
+    const top = topClients([cancelled, delivered]);
+
+    expect(top).toHaveLength(1);
+    expect(top[0]).toMatchObject({ clientId: 'client-d', revenue: 50_000, ordersCount: 1 });
+  });
+
+  it('monthlyRevenueSeries не создаёт точку по отменённому заказу', () => {
+    const period = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+    const series = monthlyRevenueSeries([cancelled, delivered], period, 'due_date');
+
+    const decemberPoint = series.find((point) => point.month === '2026-12-01');
+    // Учитывается только выданный заказ.
+    expect(decemberPoint?.revenue).toBe(50_000);
+  });
+
+  it('себестоимость отменённого заказа не влияет на прибыль сводки', () => {
+    // Сводка не принимает себестоимость по отменённым: проверяем, что выручка
+    // и налог нулевые, а прибыль не «уходит в минус» за счёт себестоимости.
+    const settings = { mode: 'npd', rates: DEFAULT_TAX_RATES } as const;
+    const summary = financeSummary({
+      orders: [cancelled],
+      payments: [],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 0, // себестоимость отменённого заказа в input не попадает (сервис)
+      taxSettings: settings,
+      taxInNetProfit: true,
+    });
+
+    expect(summary.revenue.total).toBe(0);
+    expect(summary.profit.netProfit).toBe(0);
   });
 });
 
