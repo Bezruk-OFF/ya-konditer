@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
@@ -8,6 +8,7 @@ import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import { RepositoryError } from '@/data/repositories/types';
 import type { AcknowledgedBalance } from '@/data/repositories/shared';
 import type { OrderStatus } from '@/domain/orderStatus';
+import type { TaxSettings } from '@/domain/tax';
 import { OrderCard } from '@/features/orders/components/OrderCard';
 import { currentIsoDateTime, PaymentSheet } from '@/features/orders/components/PaymentSheet';
 import { useOrdersStore } from '@/features/orders/CompositionProvider';
@@ -16,6 +17,7 @@ import {
   useChangeOrderStatus,
   useOrder,
   useOrderBalance,
+  useSettings,
   useToday,
 } from '@/features/orders/hooks';
 import {
@@ -79,6 +81,19 @@ function OrderContent() {
   const balance = useOrderBalance(id);
   const changeStatus = useChangeOrderStatus();
   const addPayment = useAddPayment();
+  // Настройки налога для предварительной чистой прибыли по заказу (мини-правка
+  // 5-3, пункт 4). Тип клиента берётся из снимка заказа внутри карточки.
+  const settings = useSettings();
+  const taxSettings = useMemo<TaxSettings>(
+    () => ({
+      mode: settings.values.tax_mode,
+      rates: {
+        individualPercent: settings.values.tax_rate_individual,
+        legalPercent: settings.values.tax_rate_legal,
+      },
+    }),
+    [settings.values.tax_mode, settings.values.tax_rate_individual, settings.values.tax_rate_legal],
+  );
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -236,6 +251,8 @@ function OrderContent() {
               balance={balance}
               actions={actions}
               today={today}
+              taxSettings={taxSettings}
+              taxInNetProfit={settings.values.tax_in_net_profit}
               onStatusPress={requestStatus}
               onAddPayment={() => {
                 setPaymentError(null);

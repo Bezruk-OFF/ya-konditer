@@ -29,7 +29,12 @@ import type { ExpenseView } from '@/data/repositories/expenses';
 import { useOrderExpenses, useSaveExpense } from '../hooks';
 import type { OrderExpensesSource } from '../hooks';
 import { parseExpenseDraft, type ExpenseDraft } from '../expenseDraft';
-import { expenseCategoryLabel, ORDER_EXPENSES_NOTE, orderExpenseLines } from '../financeView';
+import {
+  expenseCategoryLabel,
+  ORDER_EXPENSES_NOTE,
+  ORDER_PROFIT_NOTE,
+  orderExpenseLines,
+} from '../financeView';
 import { ExpenseFormSheet } from './ExpenseFormSheet';
 import { MoneyLineRow } from './MoneyLineRow';
 
@@ -165,6 +170,8 @@ export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBloc
         {orderExpenseLines(model).map((line) => (
           <MoneyLineRow key={line.key} line={line} />
         ))}
+        {/* Промежуточный расчёт налога и предварительной прибыли — справка, не факт. */}
+        <Text style={styles.profitNote}>{ORDER_PROFIT_NOTE}</Text>
       </View>
 
       <Button
@@ -223,6 +230,12 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: palette.border,
+  },
+  profitNote: {
+    marginTop: spacing.xs,
+    fontSize: fontSize.caption,
+    color: palette.textMuted,
+    lineHeight: 16,
   },
   add: { marginTop: spacing.md },
 });

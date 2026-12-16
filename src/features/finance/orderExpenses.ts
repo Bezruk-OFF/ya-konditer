@@ -23,6 +23,8 @@ import type { ExpenseCategory } from '@/domain/finance';
 import { totalExpenses } from '@/domain/finance';
 import { sumKopecks } from '@/domain/money';
 import type { Kopecks } from '@/domain/money';
+import { orderProfitPreview } from '@/domain/orderProfit';
+import type { TaxCustomerType, TaxSettings } from '@/domain/tax';
 import type { DateOnly } from '@/lib/dates';
 
 /** Строка расхода в объёме блока «Затраты заказа». */
@@ -55,6 +57,15 @@ export interface OrderExpensesInput {
   payments: readonly { amount: Kopecks }[];
   /** Строки расхода с `order_id = заказ`. */
   expenses: readonly OrderExpenseLike[];
+  /**
+   * Тип клиента из **снимка** заказа (`orders.customer_type`): ставка налога
+   * предварительного расчёта фиксируется на момент оформления.
+   */
+  customerType: TaxCustomerType;
+  /** Настройки налога: режим и ставки (`useSettings()` из ЛК). */
+  taxSettings: TaxSettings;
+  /** Настройка `tax_in_net_profit`: вычитать ли налог из предварительной прибыли. */
+  taxInNetProfit: boolean;
 }
 
 /** Результат модели: строки, итог затрат, полная себестоимость и неизменный баланс. */
@@ -73,6 +84,17 @@ export interface OrderExpensesModel {
   paid: Kopecks;
   /** Остаток к оплате — НЕ меняется затратами. */
   due: Kopecks;
+  /**
+   * Справочный предварительный налог со всей выручки заказа; `0` при
+   * `tax_mode = none`. НЕ влияет на итог, оплаты и остаток заказа.
+   */
+  tax: Kopecks;
+  /**
+   * Предварительная чистая прибыль по заказу (`total_amount − полная
+   * себестоимость − налог`); может быть отрицательной. Считается доменным
+   * [`orderProfitPreview()`](../../domain/orderProfit.ts:79) — второй формулы нет.
+   */
+  netProfit: Kopecks;
 }
 
 /** Строки расхода: по дате, затем по ID — стабильный порядок, как в карточке. */
@@ -107,6 +129,19 @@ export function orderExpensesModel(input: OrderExpensesInput, today: DateOnly): 
     today,
   );
 
+  // Предварительный налог и прибыль — доменной функцией `orderProfitPreview()`,
+  // которая только композирует `calculateTax()`/`calculateNetProfit()`. «Выручка»
+  // расчёта — полная оплата заказа (`balance.total`), а не фактические платежи:
+  // это справка «сколько кондитер заработает при полной оплате» (§3.4).
+  const { tax, netProfit } = orderProfitPreview({
+    totalAmount: balance.total,
+    itemsCost,
+    expensesTotal,
+    customerType: input.customerType,
+    taxSettings: input.taxSettings,
+    taxInNetProfit: input.taxInNetProfit,
+  });
+
   return {
     rows,
     expensesTotal,
@@ -117,5 +152,7 @@ export function orderExpensesModel(input: OrderExpensesInput, today: DateOnly): 
     orderTotal: balance.total,
     paid: balance.paid,
     due: balance.due,
+    tax,
+    netProfit,
   };
 }

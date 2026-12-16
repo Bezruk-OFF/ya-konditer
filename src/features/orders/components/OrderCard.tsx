@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native'
 
 import type { OrderBalance } from '@/domain/balance';
 import type { OrderStatus } from '@/domain/orderStatus';
+import type { TaxSettings } from '@/domain/tax';
 import { OrderExpensesBlock } from '@/features/finance/components/OrderExpensesBlock';
 import { formatDateTime, formatLongDate } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
@@ -89,6 +90,14 @@ export type OrderCardProps = {
    * Карточка — презентационная, поэтому день приходит от экрана.
    */
   today?: DateOnly;
+  /**
+   * Настройки налога из ЛК (`tax_mode`, ставки) для предварительной чистой
+   * прибыли по заказу (мини-правка 5-3, пункт 4). Тип клиента берётся из
+   * снимка заказа, а не из этого входа.
+   */
+  taxSettings?: TaxSettings;
+  /** Настройка `tax_in_net_profit`: вычитать ли налог из предварительной прибыли. */
+  taxInNetProfit?: boolean;
   /** Идёт запись: блокирует действия, чтобы не отправить дважды. */
   busy?: boolean;
 };
@@ -102,6 +111,8 @@ export function OrderCard({
   onOpenClient,
   onLinkError,
   today,
+  taxSettings,
+  taxInNetProfit = true,
   busy = false,
 }: OrderCardProps) {
   const clientName =
@@ -267,7 +278,7 @@ export function OrderCard({
           (решения №21, №29). Итог, оплаты и остаток заказа затратами
           НЕ меняются — это показывает чистая модель orderExpensesModel.
         */}
-        {today !== undefined ? (
+        {today !== undefined && taxSettings !== undefined ? (
           <OrderExpensesBlock
             orderId={order.id}
             today={today}
@@ -276,6 +287,11 @@ export function OrderCard({
               totalAmount: order.totalAmount,
               dueDate: order.dueDate,
               payments: order.payments,
+              // Тип клиента — из снимка заказа: ставка налога фиксируется при
+              // оформлении, а не по текущему признаку клиента (§3.4).
+              customerType: order.customerType,
+              taxSettings,
+              taxInNetProfit,
             }}
           />
         ) : null}

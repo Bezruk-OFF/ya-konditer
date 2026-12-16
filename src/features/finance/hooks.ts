@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import type { FinancePeriod, RevenueBasis } from '@/domain/finance';
+import type { TaxCustomerType, TaxSettings } from '@/domain/tax';
 
 import type {
   CreateExpenseInput,
@@ -169,6 +170,15 @@ export interface OrderExpensesSource {
   totalAmount: number;
   dueDate: DateOnly;
   payments: readonly { amount: number }[];
+  /**
+   * Тип клиента из **снимка** заказа: ставка предварительного налога берётся
+   * по состоянию на момент оформления, а не по текущему признаку клиента.
+   */
+  customerType: TaxCustomerType;
+  /** Настройки налога из ЛК: режим и ставки (мини-правка 5-3, пункт 4). */
+  taxSettings: TaxSettings;
+  /** Настройка `tax_in_net_profit`: вычитать ли налог из предварительной прибыли. */
+  taxInNetProfit: boolean;
 }
 
 /**
@@ -214,6 +224,9 @@ export function useOrderExpenses(
       dueDate: source.dueDate,
       payments: source.payments,
       expenses: expenses ?? [],
+      customerType: source.customerType,
+      taxSettings: source.taxSettings,
+      taxInNetProfit: source.taxInNetProfit,
     },
     today,
   );

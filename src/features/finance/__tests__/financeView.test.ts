@@ -10,10 +10,12 @@
 
 import { financeSummary } from '@/domain/finance';
 import type { FinanceOrder, RevenuePayment } from '@/domain/finance';
+import type { TaxSettings } from '@/domain/tax';
 import type { OrderExpenseLike } from '../orderExpenses';
 import { orderExpensesModel } from '../orderExpenses';
 
 import {
+  ORDER_PROFIT_NOTE,
   basisLabel,
   chartMaxValue,
   expenseCategoryRows,
@@ -48,6 +50,7 @@ function order(overrides: Partial<FinanceOrder> = {}): FinanceOrder {
     dueDate: '2026-12-10',
     paidOn: '2026-12-05',
     customerType: 'individual',
+    status: 'delivered',
     items: [{ productId: 'p1', name: 'Торт', qty: 1, unitPrice: 100_000 }],
     ...overrides,
   };
@@ -314,13 +317,28 @@ describe('блок «Затраты заказа»', () => {
     };
   }
 
+  /** Настройки налога по умолчанию для блока: НПД со ставками 4/6 %. */
+  const NPD: TaxSettings = { mode: 'npd', rates: { individualPercent: 4, legalPercent: 6 } };
+  const NO_TAX: TaxSettings = {
+    mode: 'none',
+    rates: { individualPercent: 4, legalPercent: 6 },
+  };
+
+  /** Поля заказа для модели с дефолтами настроек налога. */
+  const orderBase = {
+    dueDate: '2026-12-20',
+    payments: [{ amount: 30_000 }],
+    customerType: 'individual' as const,
+    taxSettings: NPD,
+    taxInNetProfit: true,
+  };
+
   it('показывает итог затрат и полную себестоимость', () => {
     const model = orderExpensesModel(
       {
+        ...orderBase,
         costSnapshot: 40_000,
         totalAmount: 100_000,
-        dueDate: '2026-12-20',
-        payments: [{ amount: 30_000 }],
         expenses: [expense({ id: 'e1', amount: 5_000, category: 'other' }), expense({ id: 'e2' })],
       },
       '2026-12-05',
@@ -334,10 +352,9 @@ describe('блок «Затраты заказа»', () => {
 
   it('затраты НЕ меняют итог, оплаты и остаток заказа', () => {
     const base = {
+      ...orderBase,
       costSnapshot: 40_000,
       totalAmount: 100_000,
-      dueDate: '2026-12-20',
-      payments: [{ amount: 30_000 }],
     };
     const without = orderExpensesModel({ ...base, expenses: [] }, '2026-12-05');
     const withExpenses = orderExpensesModel(
@@ -348,5 +365,66 @@ describe('блок «Затраты заказа»', () => {
     expect(withExpenses.orderTotal).toBe(without.orderTotal);
     expect(withExpenses.paid).toBe(without.paid);
     expect(withExpenses.due).toBe(without.due);
+  });
+
+  it('добавляет строки налога и чистой прибыли в правильном порядке', () => {
+    const model = orderExpensesModel(
+      { ...orderBase, costSnapshot: 40_000, totalAmount: 100_000, expenses: [] },
+      '2026-12-05',
+    );
+
+    const lines = orderExpenseLines(model);
+    const keys = lines.map((line) => line.key);
+    expect(keys).toEqual(['items-cost', 'expenses', 'full-cost', 'tax', 'net-profit']);
+    expect(lines.find((line) => line.key === 'net-profit')?.isTotal).toBe(true);
+  });
+
+  it('скрывает строку налога при tax_mode = none', () => {
+    const model = orderExpensesModel(
+      {
+        ...orderBase,
+        costSnapshot: 40_000,
+        totalAmount: 100_000,
+        expenses: [],
+        taxSettings: NO_TAX,
+      },
+      '2026-12-05',
+    );
+
+    const keys = orderExpenseLines(model).map((line) => line.key);
+    expect(keys).not.toContain('tax');
+    expect(keys).toContain('net-profit');
+  });
+
+  it('убыток даёт тон danger у итоговой строки', () => {
+    const model = orderExpensesModel(
+      {
+        ...orderBase,
+        costSnapshot: 120_000,
+        totalAmount: 100_000,
+        expenses: [],
+        taxSettings: NO_TAX,
+      },
+      '2026-12-05',
+    );
+
+    const net = orderExpenseLines(model).find((line) => line.key === 'net-profit');
+    expect(net?.value).toBe(-20_000);
+    expect(net?.tone).toBe('danger');
+  });
+
+  it('прибыль без убытка помечена тоном success', () => {
+    const model = orderExpensesModel(
+      { ...orderBase, costSnapshot: 40_000, totalAmount: 100_000, expenses: [] },
+      '2026-12-05',
+    );
+
+    const net = orderExpenseLines(model).find((line) => line.key === 'net-profit');
+    expect(net?.tone).toBe('success');
+  });
+
+  it('оговорка о предварительном расчёте присутствует', () => {
+    expect(ORDER_PROFIT_NOTE).toContain('Предварительный расчёт');
+    expect(ORDER_PROFIT_NOTE).toContain('«Итого»');
   });
 });
