@@ -36,7 +36,9 @@ import type { ClientDraft } from '../clientDraft';
 import {
   clearClientDraft,
   clientDraftKey,
-  loadClientDraft,
+  clientDraftPolicy,
+  keepClientDraftOnLeave,
+  openClientDraft,
   saveClientDraft,
 } from '../clientDraftStorage';
 import {
@@ -57,14 +59,17 @@ import { SocialEditor } from './form/SocialEditor';
  * Форма создания и редактирования клиента (§3 `plans/STAGE-3-CLIENTS.md`).
  *
  * Один компонент обслуживает оба сценария: `clientId === null` — создание,
- * иначе — редактирование. Ключевое требование спецификации — **черновик**:
- * незавершённый ввод сохраняется локально и переживает уход с экрана и
- * перезапуск приложения. Сделано так:
+ * иначе — редактирование. Ключевое требование спецификации — **черновик
+ * нового клиента**: незавершённый ввод сохраняется локально и переживает уход
+ * с экрана и перезапуск приложения. Сделано так:
  *
  * - каждое изменение записывается в хранилище ([`clientDraftStorage`](../clientDraftStorage.ts))
  *   с небольшой задержкой, чтобы не дёргать диск на каждую букву;
- * - при монтировании форма сначала поднимает сохранённый черновик, и только
- *   если его нет — берёт карточку клиента;
+ * - при монтировании форма поднимает сохранённый черновик **только при
+ *   создании** ([`clientDraftPolicy`](../clientDraftStorage.ts)); при
+ *   редактировании показывается последнее явно сохранённое значение карточки,
+ *   а сохранённый прежней версией приложения черновик очищается — иначе
+ *   брошенные правки «восставали» при повторном входе в карточку;
  * - после успешного сохранения черновик очищается, чтобы форма не «восстала».
  *
  * Показ черновика — производное значение, а не копия в состоянии: это держит
@@ -133,18 +138,21 @@ export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
     [detail],
   );
 
-  // Подъём черновика: сохранённый ввод важнее карточки, иначе пользователь
-  // потерял бы правки при повторном открытии формы. `setLoaded` вызывается
-  // из асинхронного продолжения, а не синхронно в теле эффекта.
+  // Открытие черновика. Для нового клиента поднимаем сохранённый ввод: он
+  // переживает уход с экрана и перезапуск. Для редактирования черновик не
+  // нужен — там показывается карточка, а legacy-черновик прежней версии
+  // очищается, чтобы не «восстать» после обновления приложения.
+  // `setLoaded` вызывается из асинхронного продолжения, а не синхронно в теле
+  // эффекта.
   useEffect(() => {
     let cancelled = false;
-    void loadClientDraft(key).then((value) => {
+    void openClientDraft(key, clientId).then((value) => {
       if (!cancelled) setLoaded({ key, draft: value });
     });
     return () => {
       cancelled = true;
     };
-  }, [key]);
+  }, [clientId, key]);
 
   const hydrated = loaded?.key === key;
   const stored = hydrated ? loaded.draft : null;
@@ -152,19 +160,25 @@ export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
   // Черновик — производное значение: правки, сохранённый ввод или карточка.
   const draft = useMemo<ClientDraft>(() => {
     if (edited !== null) return edited;
-    if (stored !== null) return stored;
+    // Несохранённый черновик поднимаем только для НОВОГО клиента: при
+    // редактировании показываем последнее явно сохранённое значение карточки,
+    // иначе брошенные правки «восставали» при повторном входе (дефект этапа 5).
+    if (clientDraftPolicy.liftStoredDraft(clientId) && stored !== null) return stored;
     if (clientId !== null && detail !== undefined) return draftFromDetail(detail);
     return emptyClientDraft();
   }, [clientId, detail, edited, stored]);
 
   // Автосохранение черновика с задержкой: диск не дёргается на каждую букву.
+  // Ведётся только черновик НОВОГО клиента: незавершённый ввод при создании
+  // переживает уход с экрана и перезапуск, а брошенные правки существующего
+  // клиента хранить не нужно — при повторном входе показывается карточка.
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !clientDraftPolicy.autoSaveDraft(clientId)) return;
     const timer = setTimeout(() => {
       void saveClientDraft(key, draft);
     }, AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [draft, hydrated, key]);
+  }, [clientId, draft, hydrated, key]);
 
   // Первая правка ложится поверх показанного черновика (`draft`), а не поверх
   // пустого: иначе патч стёр бы имя, телефоны и даты из карточки (дефект E).
@@ -604,14 +618,19 @@ export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
                 variant="danger"
                 onPress={() => {
                   setExitRequested(false);
-                  void saveClientDraft(key, draft).then(leave);
+                  // Для нового клиента ввод досохраняется как черновик (он
+                  // переживает уход и перезапуск); для редактирования черновик
+                  // не пишется — правки без сохранения не должны «восставать».
+                  void keepClientDraftOnLeave(key, draft, clientId).then(leave);
                 }}
               />
             </>
           }
         >
           <Text style={styles.text}>
-            Черновик сохранится автоматически: при следующем открытии формы ввод останется на месте.
+            {clientId === null
+              ? 'Черновик сохранится автоматически: при следующем открытии формы ввод останется на месте.'
+              : 'Правки без сохранения не применятся: при следующем открытии покажем последние сохранённые данные.'}
           </Text>
         </Sheet>
       </SheetTriggerContext.Provider>
