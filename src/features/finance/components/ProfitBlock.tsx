@@ -33,8 +33,8 @@ export function ProfitBlock({ tax, profit }: ProfitBlockProps) {
       <Card>
         <Text style={styles.title}>Налог НПД</Text>
         <Text style={styles.hint}>
-          Ставки задаются в профиле. Считается по фактически полученным деньгам, тип клиента берётся
-          из заказа.
+          Ставки задаются в профиле, раздел «Налог (НПД)». Считается по фактически полученным
+          деньгам, тип клиента берётся из заказа.
         </Text>
 
         <View style={styles.lines}>

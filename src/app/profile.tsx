@@ -6,10 +6,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import { RepositoryError } from '@/data/repositories/types';
+import type { TaxMode } from '@/data/schema';
+import { formatKopecks } from '@/domain/money';
 import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
 import { useSettings } from '@/features/orders/hooks';
+import {
+  parseLaborRateToKopecks,
+  parsePercentInput,
+  validationMessage,
+} from '@/features/orders/profileSettings';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
+import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
 import { Field } from '@/ui/Field';
 import { Sheet } from '@/ui/Sheet';
@@ -21,7 +29,7 @@ import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
  * Маршрут `/profile` живёт ВНЕ таб-бара: настройки нужны редко и не должны
  * отнимать место у ежедневных действий. Вход — из шапки «Сегодня».
  *
- * Три раздела:
+ * Пять разделов:
  *
  * 1. **Настройки приложения** — дневной лимит: числовое поле и переключатель.
  *    Правка идёт через [`settings.set()`](../../src/data/settings.ts:80) внутри
@@ -29,9 +37,19 @@ import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
  *    обновляется общий снимок, и календарь переоценивается **без перечитывания
  *    заказов** (§4). Флаг `daily_order_limit_enabled` — отдельный ключ: при
  *    выключении значение `daily_order_limit` сохраняется.
- * 2. **Данные кондитера** — форма профиля через `profile.get()`/`profile.save()`.
+ * 2. **Налог (НПД)** — режим `tax_mode`, ставки с физлиц и юрлиц, вычет налога
+ *    в чистой прибыли (пункт 2 мини-правки 5-2, §3.2 `plans/STAGE-5-FIXES.md`).
+ *    Режим и переключатель применяются сразу, ставки — по кнопке; невалидная
+ *    ставка отклоняется схемой `percentSchema`, а её сообщение показывается
+ *    рядом с полем.
+ * 3. **Себестоимость** — ставка трудозатрат `labor_rate_per_hour` (пункт 5,
+ *    фаза 5-2): ввод в рублях через
+ *    [`parseAmountToKopecks()`](../../src/domain/money.ts:62), хранение целыми
+ *    копейками/час, показ через [`formatKopecks()`](../../src/domain/money.ts:85).
+ *    Ставка влияет только на новые расчёты: снимки прошлых заказов неприкосновенны.
+ * 4. **Данные кондитера** — форма профиля через `profile.get()`/`profile.save()`.
  *    Черновик живёт в локальном состоянии и **не теряется** при ошибке записи.
- * 3. **Информация о приложении** — версия из `expo-constants`, краткая справка
+ * 5. **Информация о приложении** — версия из `expo-constants`, краткая справка
  *    и дисклеймер о налоговом расчёте.
  *
  * Деньги, баланс заказа и статусы здесь не считаются: это слои соседних
@@ -140,6 +158,8 @@ function ProfileContent() {
         <Text style={styles.subtitle}>Настройки мастерской и данные о вас</Text>
 
         <SettingsSection settings={settings} api={api} />
+        <TaxSettingsSection settings={settings} api={api} />
+        <CostingSettingsSection settings={settings} api={api} />
         <ProfileSection service={service} />
         <ReferenceSection />
         <InfoSection onOpenHelp={() => setHelpOpen(true)} />
@@ -311,6 +331,362 @@ function SettingsSection({
           ) : null}
         </Card>
       )}
+    </Section>
+  );
+}
+
+/** Общая обёртка настроек: ошибка чтения, загрузка или содержимое секции. */
+function SettingsLoader({
+  settings,
+  children,
+}: {
+  settings: ReturnType<typeof useSettings>;
+  children: ReactNode;
+}) {
+  if (settings.isError) {
+    return (
+      <Card muted>
+        <Text accessibilityRole="alert" style={styles.errorTitle}>
+          Не удалось загрузить настройки
+        </Text>
+        <Text style={styles.body}>
+          Локальная база не ответила. Проверьте устройство и повторите чтение.
+        </Text>
+        <Button
+          title="Повторить загрузку"
+          variant="secondary"
+          onPress={() => void settings.reload()}
+          style={styles.inlineAction}
+        />
+      </Card>
+    );
+  }
+
+  if (!settings.loaded) {
+    return (
+      <Card muted>
+        <Text style={styles.body}>Загружаем настройки…</Text>
+      </Card>
+    );
+  }
+
+  return <>{children}</>;
+}
+
+/**
+ * Раздел «Налог (НПД)»: режим, ставки и учёт налога в чистой прибыли.
+ *
+ * Режим и переключатель применяются сразу (как флаг дневного лимита), ставки —
+ * по кнопке: их удобно ввести обе и сохранить одним действием. Невалидная ставка
+ * отклоняется `percentSchema`, а не «сохраняется на глазок»: сообщение берём из
+ * причины Zod, чтобы подсказка говорила, что именно не так.
+ */
+function TaxSettingsSection({
+  settings,
+  api,
+}: {
+  settings: ReturnType<typeof useSettings>;
+  api: ReturnType<typeof useOrdersStore>;
+}) {
+  const [editedIndividual, setEditedIndividual] = useState<string | null>(null);
+  const [editedLegal, setEditedLegal] = useState<string | null>(null);
+  const [individualError, setIndividualError] = useState<string | null>(null);
+  const [legalError, setLegalError] = useState<string | null>(null);
+  const [message, setMessage] = useState<SettingsMessage | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const mode = settings.values.tax_mode;
+  const inNetProfit = settings.values.tax_in_net_profit;
+  // Производное значение вместо синхронизации эффектом: `null` — «не правил».
+  const individualDraft = editedIndividual ?? String(settings.values.tax_rate_individual);
+  const legalDraft = editedLegal ?? String(settings.values.tax_rate_legal);
+
+  const ratesHint =
+    mode === 'npd'
+      ? undefined
+      : 'Включите режим НПД, чтобы налог считался. Ставка сохранится и без включения.';
+
+  const changeMode = async (next: TaxMode) => {
+    if (busy || next === mode) return;
+    setBusy(true);
+    try {
+      await api.setSetting('tax_mode', next);
+      setMessage({
+        text:
+          next === 'npd'
+            ? 'Режим НПД включён: налог считается в «Финансах».'
+            : 'Режим НПД выключен: налог не начисляется, ставки сохранены.',
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить режим налога. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveRates = async () => {
+    if (busy) return;
+
+    const individual = parsePercentInput(individualDraft);
+    const legal = parsePercentInput(legalDraft);
+
+    setIndividualError(individual === null ? 'Введите ставку числом — например, 4 или 4,5.' : null);
+    setLegalError(legal === null ? 'Введите ставку числом — например, 6 или 6,5.' : null);
+
+    if (individual === null || legal === null) {
+      setMessage(null);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await api.setSetting('tax_rate_individual', individual);
+      // Черновик сбрасываем только после успеха: при ошибке ввод не теряется.
+      setEditedIndividual(null);
+      await api.setSetting('tax_rate_legal', legal);
+      setEditedLegal(null);
+      setMessage({ text: 'Ставки налога сохранены.', tone: 'success' });
+    } catch (caught) {
+      setMessage({
+        text:
+          validationMessage(caught) ??
+          writeErrorMessage(
+            caught,
+            'Не удалось сохранить ставки. Ввод сохранён — попробуйте ещё раз.',
+          ),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleInNetProfit = async (next: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.setSetting('tax_in_net_profit', next);
+      setMessage({
+        text: next
+          ? 'Налог вычитается в чистой прибыли.'
+          : 'Налог показан справочно и не вычитается из чистой прибыли.',
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить переключатель. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Налог (НПД)">
+      <SettingsLoader settings={settings}>
+        <Card>
+          <Text style={styles.groupLabel}>Режим налогообложения</Text>
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Режим налогообложения"
+            style={styles.chips}
+          >
+            <Chip
+              label="Выключено"
+              selected={mode === 'none'}
+              accessibilityHint="Налог не считается, ставки сохраняются"
+              onPress={() => void changeMode('none')}
+            />
+            <Chip
+              label="НПД"
+              selected={mode === 'npd'}
+              accessibilityHint="Налог на профессиональный доход: считается в «Финансах»"
+              onPress={() => void changeMode('npd')}
+            />
+          </View>
+
+          <View style={styles.stackedFields}>
+            <Field
+              label="Ставка с физлиц, %"
+              value={individualDraft}
+              onChangeText={(text) => {
+                setEditedIndividual(text);
+                if (individualError !== null) setIndividualError(null);
+              }}
+              keyboardType="decimal-pad"
+              error={individualError ?? undefined}
+              hint={ratesHint ?? 'НПД с доходов от физических лиц.'}
+              disabled={busy}
+              placeholder="Например, 4"
+            />
+            <Field
+              label="Ставка с юрлиц и ИП, %"
+              value={legalDraft}
+              onChangeText={(text) => {
+                setEditedLegal(text);
+                if (legalError !== null) setLegalError(null);
+              }}
+              keyboardType="decimal-pad"
+              error={legalError ?? undefined}
+              hint={
+                ratesHint ?? 'НПД с доходов от юридических лиц и индивидуальных предпринимателей.'
+              }
+              disabled={busy}
+              placeholder="Например, 6"
+            />
+          </View>
+
+          <Button
+            title="Сохранить ставки"
+            onPress={() => void saveRates()}
+            loading={busy}
+            fullWidth
+            style={styles.inlineAction}
+          />
+
+          <View style={styles.switchRow}>
+            <View style={styles.switchTextBlock}>
+              <Text style={styles.switchLabel}>Вычитать налог в чистой прибыли</Text>
+              <Text style={styles.switchHint}>
+                {inNetProfit
+                  ? 'Включено: налог уменьшает чистую прибыль в «Финансах».'
+                  : 'Выключено: налог показан справочно, но из прибыли не вычитается.'}
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel="Вычитать налог в чистой прибыли"
+              accessibilityHint="Влияет на расчёт чистой прибыли в разделе «Финансы»"
+              accessibilityRole="switch"
+              accessibilityState={{ checked: inNetProfit, busy }}
+              disabled={busy}
+              value={inNetProfit}
+              onValueChange={(next) => void toggleInNetProfit(next)}
+              trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
+              thumbColor={inNetProfit ? palette.caramel : palette.surface}
+            />
+          </View>
+
+          <Text style={styles.sectionHint}>
+            Изменение ставок пересчитывает налог и чистую прибыль в «Финансах». Это ваши ставки:
+            ошибка в них ведёт к неверному платежу в ФНС — сверяйте суммы в приложении «Мой налог».
+          </Text>
+
+          {message !== null ? (
+            <Text
+              accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
+              accessibilityLiveRegion="polite"
+              style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
+            >
+              {message.text}
+            </Text>
+          ) : null}
+        </Card>
+      </SettingsLoader>
+    </Section>
+  );
+}
+
+/**
+ * Раздел «Себестоимость»: ставка трудозатрат в час.
+ *
+ * Значение хранится целым числом копеек/час. Ввод — в рублях, потому что
+ * кондитер думает рублями; разбор делает [`parseAmountToKopecks()`](../../src/domain/money.ts:62).
+ * Ставка влияет только на новые расчёты: снимки себестоимости прошлых заказов
+ * (`orders.cost_snapshot`, `order_items.unit_cost`) не пересчитываются.
+ */
+function CostingSettingsSection({
+  settings,
+  api,
+}: {
+  settings: ReturnType<typeof useSettings>;
+  api: ReturnType<typeof useOrdersStore>;
+}) {
+  const [editedLabor, setEditedLabor] = useState<string | null>(null);
+  const [laborError, setLaborError] = useState<string | null>(null);
+  const [message, setMessage] = useState<SettingsMessage | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const labor = settings.values.labor_rate_per_hour;
+  const laborDraft = editedLabor ?? formatKopecks(labor, { withSymbol: false });
+
+  const saveLabor = async () => {
+    if (busy) return;
+
+    const parsed = parseLaborRateToKopecks(laborDraft);
+    if (parsed === null) {
+      setLaborError('Введите сумму в рублях — например, 350 или 350,50.');
+      setMessage(null);
+      return;
+    }
+
+    setLaborError(null);
+    setBusy(true);
+    try {
+      await api.setSetting('labor_rate_per_hour', parsed);
+      setEditedLabor(null);
+      setMessage({ text: `Ставка сохранена: ${formatKopecks(parsed)} в час.`, tone: 'success' });
+    } catch (caught) {
+      setMessage({
+        text:
+          validationMessage(caught) ??
+          writeErrorMessage(
+            caught,
+            'Не удалось сохранить ставку. Ввод сохранён — попробуйте ещё раз.',
+          ),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Себестоимость">
+      <SettingsLoader settings={settings}>
+        <Card>
+          <Field
+            label="Ставка трудозатрат, ₽/час"
+            value={laborDraft}
+            onChangeText={(text) => {
+              setEditedLabor(text);
+              if (laborError !== null) setLaborError(null);
+            }}
+            keyboardType="decimal-pad"
+            error={laborError ?? undefined}
+            hint={`Сколько стоит ваш час работы. Сейчас: ${formatKopecks(labor)} в час.`}
+            disabled={busy}
+            placeholder="Например, 350"
+          />
+
+          <Button
+            title="Сохранить ставку"
+            onPress={() => void saveLabor()}
+            loading={busy}
+            fullWidth
+            style={styles.inlineAction}
+          />
+
+          <Text style={styles.sectionHint}>
+            Ставка влияет на новые расчёты себестоимости. Прошлые заказы хранят свои суммы и не
+            пересчитываются.
+          </Text>
+
+          {message !== null ? (
+            <Text
+              accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
+              accessibilityLiveRegion="polite"
+              style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
+            >
+              {message.text}
+            </Text>
+          ) : null}
+        </Card>
+      </SettingsLoader>
     </Section>
   );
 }
@@ -605,6 +981,27 @@ const styles = StyleSheet.create({
   switchHint: {
     marginTop: spacing.xs,
     fontSize: fontSize.small,
+    color: palette.textMuted,
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  groupLabel: {
+    fontSize: fontSize.small,
+    fontWeight: '600',
+    color: palette.cocoa900,
+  },
+  stackedFields: {
+    marginTop: spacing.lg,
+    gap: spacing.lg,
+  },
+  sectionHint: {
+    marginTop: spacing.md,
+    fontSize: fontSize.small,
+    lineHeight: 20,
     color: palette.textMuted,
   },
   body: {

@@ -17,12 +17,14 @@
  *   календаря на одном и том же составе заказов.
  */
 
+import { RepositoryError } from '@/data/repositories/types';
 import type { OrderSummary } from '@/data/repositories/shared';
 import { createTestContext, insertClient } from '@/data/__tests__/support/node-sqlite';
 import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
 import { groupCalendarOrders } from '../calendar';
 import { calendarQueryKey, ordersQueryKey, todayQueryKey } from '../keys';
+import { parseLaborRateToKopecks, parsePercentInput, validationMessage } from '../profileSettings';
 import { createOrdersStore } from '../store';
 import type { OrdersService } from '../service';
 
@@ -166,5 +168,107 @@ describe('ЛК: смена флага лимита переоценивает к
         freePlaces: sample.freePlaces,
       });
     }
+  });
+});
+
+describe('ЛК: разбор ввода ставок (чистая логика)', () => {
+  it('принимает ставку налога числом с точкой и запятой', () => {
+    expect(parsePercentInput('4')).toBe(4);
+    expect(parsePercentInput('4,5')).toBe(4.5);
+    expect(parsePercentInput('4.5')).toBe(4.5);
+    expect(parsePercentInput(' 6 ')).toBe(6);
+    expect(parsePercentInput('0')).toBe(0);
+  });
+
+  it('отклоняет мусор, знак и пустое значение ставки', () => {
+    expect(parsePercentInput('')).toBeNull();
+    expect(parsePercentInput('много')).toBeNull();
+    expect(parsePercentInput('-1')).toBeNull();
+    expect(parsePercentInput('4%')).toBeNull();
+  });
+
+  it('диапазон ставки проверяет схема реестра, а не разбор', () => {
+    // «150» синтаксически корректно: отклонит именно `percentSchema` при записи.
+    expect(parsePercentInput('150')).toBe(150);
+  });
+
+  it('переводит ставку труда из рублей в целые копейки', () => {
+    expect(parseLaborRateToKopecks('350')).toBe(35_000);
+    expect(parseLaborRateToKopecks('350,50')).toBe(35_050);
+    expect(parseLaborRateToKopecks('350 ₽')).toBe(35_000);
+    expect(parseLaborRateToKopecks('0')).toBe(0);
+  });
+
+  it('отклоняет пустую и отрицательную ставку труда', () => {
+    expect(parseLaborRateToKopecks('')).toBeNull();
+    expect(parseLaborRateToKopecks('-1')).toBeNull();
+    expect(parseLaborRateToKopecks('ставка')).toBeNull();
+  });
+
+  it('достаёт сообщение из issues ошибки валидации', () => {
+    const error = new RepositoryError('validation', 'Некорректное значение', {
+      issues: [{ message: 'Ставка не может превышать 100 %' }],
+    });
+    expect(validationMessage(error)).toBe('Ставка не может превышать 100 %');
+
+    // Ошибка без причин или иного кода — сообщения нет, экран покажет общий текст.
+    expect(validationMessage(new RepositoryError('validation', 'без причин'))).toBeNull();
+    expect(validationMessage(new RepositoryError('storage', 'сбой'))).toBeNull();
+    expect(validationMessage(new Error('просто ошибка'))).toBeNull();
+  });
+});
+
+describe('ЛК: сохранение настроек НПД и ставки труда', () => {
+  it('сохраняет ставки, режим и вычет налога в общий снимок', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    await api.setSetting('tax_mode', 'npd');
+    await api.setSetting('tax_rate_individual', 4.5);
+    await api.setSetting('tax_rate_legal', 6);
+    await api.setSetting('tax_in_net_profit', false);
+    await api.setSetting('labor_rate_per_hour', parseLaborRateToKopecks('350,50') ?? 0);
+
+    const values = api.getState().settings;
+    expect(values.tax_mode).toBe('npd');
+    expect(values.tax_rate_individual).toBe(4.5);
+    expect(values.tax_rate_legal).toBe(6);
+    expect(values.tax_in_net_profit).toBe(false);
+    // 350,50 ₽/час → 35 050 копеек: целое число копеек, без дробного хвоста.
+    expect(values.labor_rate_per_hour).toBe(35_050);
+  });
+
+  it('отклоняет ставку вне 0..100 из percentSchema', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    await expect(api.setSetting('tax_rate_individual', 150)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    // Ставка не записалась: снимок остался на дефолте.
+    expect(api.getState().settings.tax_rate_individual).toBe(4);
+  });
+
+  it('запись настроек налога и труда не перечитывает заказы', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+    await api.loadOrders({});
+    const revisionBefore = api.getState().dataRevision;
+
+    await api.setSetting('tax_rate_legal', 6.5);
+    await api.setSetting('labor_rate_per_hour', 42_000);
+
+    const state = api.getState();
+    expect(state.settings.tax_rate_legal).toBe(6.5);
+    expect(state.settings.labor_rate_per_hour).toBe(42_000);
+    expect(state.dataRevision).toBe(revisionBefore);
+    expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
   });
 });

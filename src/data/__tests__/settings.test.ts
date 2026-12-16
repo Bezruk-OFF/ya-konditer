@@ -17,6 +17,10 @@
  * в том виде, в каком её увидит приложение.
  */
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { SETTINGS_KEYS } from '@/data/schema';
 import { DEFAULT_TAX_SETTINGS } from '@/domain/tax';
 
@@ -387,6 +391,39 @@ describe('запись настроек', () => {
     ).rejects.toMatchObject({ code: 'validation' });
 
     ctx.close();
+  });
+});
+
+describe('настройки налога и труда переживают перезапуск', () => {
+  it('читает сохранённые ставки после закрытия и повторного открытия соединения', async () => {
+    // Настройки лежат в базе, а не в памяти: сохранность проверяется на файле.
+    const dir = mkdtempSync(join(tmpdir(), 'ya-konditer-settings-'));
+    const filename = join(dir, 'settings.sqlite');
+
+    try {
+      const first = createTestContext({ filename });
+      await first.settings.set('tax_mode', 'npd');
+      await first.settings.set('tax_rate_individual', 4.5);
+      await first.settings.set('tax_rate_legal', 6);
+      await first.settings.set('tax_in_net_profit', false);
+      // 350,50 ₽/час → 35 050 копеек: целое число копеек.
+      await first.settings.set('labor_rate_per_hour', 35_050);
+      first.close();
+
+      // Соединение пересоздано: миграции уже применены, не прогоняем их снова.
+      const second = createTestContext({ filename, skipMigrations: true });
+      const values = await second.settings.getAll();
+
+      expect(values.tax_mode).toBe('npd');
+      expect(values.tax_rate_individual).toBe(4.5);
+      expect(values.tax_rate_legal).toBe(6);
+      expect(values.tax_in_net_profit).toBe(false);
+      expect(values.labor_rate_per_hour).toBe(35_050);
+
+      second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

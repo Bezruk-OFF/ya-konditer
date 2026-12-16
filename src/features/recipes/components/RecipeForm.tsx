@@ -336,7 +336,7 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
                       onChangeText={(value) => update({ laborMinutes: value })}
                       keyboardType="number-pad"
                       placeholder="Например, 45"
-                      hint={`Ставка ${laborRateLabel} в час — из «Профиль» → «Настройки приложения». Время умножается на ставку.`}
+                      hint={`Ставка ${laborRateLabel} в час — из «Профиль» → «Себестоимость». Время умножается на ставку.`}
                       error={fieldError('laborMinutes')}
                     />
                   </View>
