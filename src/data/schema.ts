@@ -109,6 +109,10 @@ export const SETTINGS_KEYS = [
   'calendar_significant_dates_enabled',
   'revenue_basis',
   'prepayment_threshold',
+  // Этап 6: напоминания о заказах и онбординг.
+  'order_reminders_enabled',
+  'order_reminders_prompted',
+  'onboarding_completed',
 ] as const;
 
 // ─────────────────────────────────────────────────────────────────────────────

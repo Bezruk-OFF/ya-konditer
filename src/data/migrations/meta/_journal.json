@@ -43,6 +43,13 @@
       "when": 1797265333256,
       "tag": "0005_public_whizzer",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797351133256,
+      "tag": "0006_order_reminder_settings",
+      "breakpoints": true
     }
   ]
 }

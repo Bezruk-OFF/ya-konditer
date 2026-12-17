@@ -294,6 +294,16 @@ export const updateClientSocialSchema = z
     }
   });
 
+/**
+ * Идентификаторы запланированных уведомлений (`notification_ids`).
+ *
+ * Общий массив для служебных колонок, хранящих UUID уведомлений ОС:
+ * `client_significant_dates.notification_ids` (этап 3) и
+ * `orders.notification_ids` (этап 6, §8.1). Пустой массив — валидное
+ * значение: у заказа (даты) просто нет запланированных напоминаний.
+ */
+export const notificationIdsSchema = z.array(z.string().min(1)).default([]);
+
 /** Значимая дата клиента на входе создания. */
 export const clientSignificantDateSchema = z.object({
   title: z.string().trim().min(1, { message: 'Название даты обязательно' }),

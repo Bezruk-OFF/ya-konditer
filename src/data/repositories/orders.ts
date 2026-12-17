@@ -27,6 +27,7 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { ZodError } from 'zod';
 
 import { calculateOrderBalance } from '@/domain/balance';
+import { sumKopecks } from '@/domain/money';
 import {
   assertSimpleTransitionAllowed,
   checkSimpleTransition,
@@ -48,11 +49,12 @@ import type {
   OrderDetail,
   OrderFilters,
   OrderPage,
+  OrderReminderRow,
   OrderSummary,
 } from './shared';
 import { acknowledgementError, conflictError, notFoundError, validationError } from './types';
 import type { RepositoryDeps, SqlExecutor } from './types';
-import { changeStatusSchema, createOrderSchema } from './validation';
+import { changeStatusSchema, createOrderSchema, notificationIdsSchema } from './validation';
 
 /** Размер страницы списка «Заказов». */
 export const ORDERS_PAGE_SIZE = 50;
@@ -63,6 +65,13 @@ export interface OrdersRepository {
   list(filters?: OrderFilters): Promise<OrderPage>;
   create(input: CreateOrderInput): Promise<OrderDetail>;
   changeStatus(id: string, input: ChangeStatusInput): Promise<OrderDetail>;
+  /**
+   * Записывает идентификаторы напоминаний заказа (этап 6, §8.1). Служебная
+   * колонка `notification_ids`; снимки и текущие поля заказа не трогает.
+   */
+  setNotificationIds(id: string, notificationIds: string[]): Promise<void>;
+  /** Все заказы в объёме сверки напоминаний, включая терминальные (§8.1). */
+  listForReminders(): Promise<OrderReminderRow[]>;
 }
 
 /** Преобразует ошибку Zod в ошибку репозитория с кодом `validation`. */
@@ -421,6 +430,58 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
       const updated = readOrderDetail(db, id);
       if (updated === null) throw notFoundError('Заказ не найден после смены статуса');
       return updated;
+    },
+
+    async setNotificationIds(id, notificationIds) {
+      const parsed = parseOrThrow(
+        () => notificationIdsSchema.parse(notificationIds),
+        'Некорректные идентификаторы уведомлений',
+      );
+
+      // Существование заказа проверяется явно: обновление «в никуда» иначе
+      // молча завершилось бы успешно, и осиротевшее уведомление осталось бы.
+      const existing = db.select({ id: orders.id }).from(orders).where(eq(orders.id, id)).get();
+
+      if (existing === undefined) throw notFoundError('Заказ не найден');
+
+      db.update(orders)
+        .set({ notificationIds: parsed, updatedAt: deps.now() })
+        .where(eq(orders.id, id))
+        .run();
+    },
+
+    async listForReminders() {
+      // Читаем все заказы, включая выданные и отменённые: сверка сама решает,
+      // кому напоминания положены, — выборка не должна скрывать терминальные.
+      const rows = db
+        .select({
+          id: orders.id,
+          status: orders.status,
+          dueDate: orders.dueDate,
+          dueTime: orders.dueTime,
+          clientName: clients.name,
+          notificationIds: orders.notificationIds,
+        })
+        .from(orders)
+        .innerJoin(clients, eq(orders.clientId, clients.id))
+        .orderBy(asc(orders.dueDate), asc(orders.id))
+        .all();
+
+      // Суммы платежей читаются пачкой по всем заказам — без N+1.
+      const amounts = readPaymentAmountsByOrder(
+        db,
+        rows.map((row) => row.id),
+      );
+
+      return rows.map((row) => ({
+        id: row.id,
+        status: row.status,
+        dueDate: row.dueDate,
+        dueTime: row.dueTime,
+        clientName: row.clientName,
+        paid: sumKopecks((amounts.get(row.id) ?? []).map((payment) => payment.amount)),
+        notificationIds: row.notificationIds ?? [],
+      }));
     },
   };
 }

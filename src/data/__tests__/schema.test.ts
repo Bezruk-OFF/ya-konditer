@@ -557,6 +557,26 @@ describe('настройки', () => {
     // поэтому ключ убран из реестра без DDL-миграции; его строка в БД игнорируется.
     expect(SETTINGS_KEYS).not.toContain('packaging_cost_default');
   });
+
+  it('ключи этапа 6 присутствуют в SETTINGS_KEYS', () => {
+    // Напоминания о заказах и онбординг — новые ключи без DDL (§4.2).
+    expect(SETTINGS_KEYS).toEqual(
+      expect.arrayContaining([
+        'order_reminders_enabled',
+        'order_reminders_prompted',
+        'onboarding_completed',
+      ]),
+    );
+  });
+
+  it('orders.notification_ids остаётся JSON-массивом и обязательным', () => {
+    const config = getTableConfig(orders);
+    const types = new Map(config.columns.map((column) => [column.name, column.columnType]));
+    const notificationIds = config.columns.find((column) => column.name === 'notification_ids');
+
+    expect(types.get('notification_ids')).toBe('SQLiteTextJson');
+    expect(notificationIds?.notNull).toBe(true);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -44,6 +44,9 @@ describe('реестр настроек: дефолты', () => {
       tax_in_net_profit: true,
       labor_rate_per_hour: 0,
       target_margin_percent: 30,
+      order_reminders_enabled: true,
+      order_reminders_prompted: false,
+      onboarding_completed: false,
     });
 
     // Дефолты не засеваются: база осталась пустой.
@@ -321,6 +324,87 @@ describe('подсветка значимых дат: состояние пер�
   });
 });
 
+describe('этап 6: напоминания о заказах и онбординг', () => {
+  it('читает дефолты true/false/false без записи в базу', async () => {
+    const ctx = createTestContext();
+
+    expect(await ctx.settings.get('order_reminders_enabled')).toBe(true);
+    expect(await ctx.settings.get('order_reminders_prompted')).toBe(false);
+    expect(await ctx.settings.get('onboarding_completed')).toBe(false);
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+
+    ctx.close();
+  });
+
+  it('битое значение даёт дефолт и диагностику, не перезаписывая строку', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('order_reminders_enabled', '1', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.order_reminders_enabled).toBe(true);
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('order_reminders_enabled');
+
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('order_reminders_enabled') as { value: string };
+    expect(stored.value).toBe('1');
+
+    ctx.close();
+  });
+
+  it('сериализует булевы как строки «true»/«false»', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('order_reminders_enabled', false);
+    await ctx.settings.set('order_reminders_prompted', true);
+    await ctx.settings.set('onboarding_completed', true);
+
+    const rows = ctx.raw
+      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?, ?) ORDER BY key')
+      .all('onboarding_completed', 'order_reminders_enabled', 'order_reminders_prompted') as {
+      key: string;
+      value: string;
+    }[];
+
+    expect(rows).toEqual([
+      { key: 'onboarding_completed', value: 'true' },
+      { key: 'order_reminders_enabled', value: 'false' },
+      { key: 'order_reminders_prompted', value: 'true' },
+    ]);
+
+    ctx.close();
+  });
+
+  it('сохраняет значения после перезапуска (пересоздание соединения)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ya-konditer-reminders-'));
+    const filename = join(dir, 'settings.sqlite');
+
+    try {
+      const first = createTestContext({ filename });
+      await first.settings.set('order_reminders_enabled', false);
+      await first.settings.set('order_reminders_prompted', true);
+      await first.settings.set('onboarding_completed', true);
+      first.close();
+
+      const second = createTestContext({ filename, skipMigrations: true });
+      const values = await second.settings.getAll();
+
+      expect(values.order_reminders_enabled).toBe(false);
+      expect(values.order_reminders_prompted).toBe(true);
+      expect(values.onboarding_completed).toBe(true);
+
+      second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('запись настроек', () => {
   it('пишет значение и обновляет время', async () => {
     const ctx = createTestContext();
@@ -444,6 +528,9 @@ describe('демо-значения seed — корректные переопр
       ['calendar_significant_dates_enabled', 'false'],
       ['revenue_basis', 'due_date'],
       ['prepayment_threshold', '50'],
+      ['order_reminders_enabled', 'true'],
+      ['order_reminders_prompted', 'false'],
+      ['onboarding_completed', 'false'],
     ];
 
     for (const [key, value] of seedValues) {
@@ -467,6 +554,9 @@ describe('демо-значения seed — корректные переопр
       calendar_significant_dates_enabled: false,
       revenue_basis: 'due_date',
       prepayment_threshold: 50,
+      order_reminders_enabled: true,
+      order_reminders_prompted: false,
+      onboarding_completed: false,
     });
 
     ctx.close();

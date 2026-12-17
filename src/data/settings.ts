@@ -68,6 +68,20 @@ export interface SettingsValues {
    * для подсказки рекомендуемой цены в редакторе рецепта (§3.2).
    */
   target_margin_percent: number;
+  /**
+   * Включены ли напоминания о сроках заказов (этап 6, §4.2). По умолчанию
+   * включены: напоминание о сроке — ядро ценности приложения, выключение —
+   * осознанное действие в ЛК. Выключение снимает созданные уведомления.
+   */
+  order_reminders_enabled: boolean;
+  /**
+   * Запрашивалось ли у ОС разрешение на уведомления (этап 6, §4.2).
+   * Отличает «пользователь отклонил ранее» от «ещё не спрашивали», чтобы
+   * не показывать объяснение повторно. Отказ не блокирует сохранение заказа.
+   */
+  order_reminders_prompted: boolean;
+  /** Показывался ли онбординг из трёх экранов (этап 6, §4.2, §10.2). */
+  onboarding_completed: boolean;
 }
 
 /** Диагностика повреждённого значения: ключ, сырая строка и причина. */
@@ -233,6 +247,30 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     defaultValue: 30,
     parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 99),
     serialize: (value) => String(value),
+  },
+  order_reminders_enabled: {
+    schema: z.boolean(),
+    // Напоминания включены по умолчанию: ядро ценности приложения (этап 6, §4.2).
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  order_reminders_prompted: {
+    schema: z.boolean(),
+    // Флаг «разрешение ОС уже запрашивалось»: по умолчанию не спрашивали.
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: false,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  onboarding_completed: {
+    schema: z.boolean(),
+    // Онбординг ещё не показан: флаг ставится при завершении/пропуске (§10.2).
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: false,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
   },
 };
 

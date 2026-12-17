@@ -253,7 +253,7 @@ describe('состав демо-данных', () => {
     expect(data.orders.length).toBeGreaterThan(0);
     expect(data.orderItems.length).toBeGreaterThan(0);
     expect(data.expenses.length).toBeGreaterThan(0);
-    expect(data.settings.length).toBe(9);
+    expect(data.settings.length).toBe(12);
   });
 
   it('покрывает все шесть статусов заказа', () => {

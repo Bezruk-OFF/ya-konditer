@@ -149,6 +149,25 @@ export interface OrderDetail {
   expenses: ExpenseView[];
 }
 
+/**
+ * Заказ в объёме сверки напоминаний (этап 6, §8.1).
+ *
+ * Отличие от `OrderSummary` — `paid` (Σ платежей) и `notificationIds`.
+ * Служит входом сверки: читает все заказы, включая терминальные, одним
+ * запросом; расчёт напоминаний ведёт домен [`orderReminders.ts`](../../domain/orderReminders.ts:1).
+ */
+export interface OrderReminderRow {
+  id: string;
+  status: OrderStatus;
+  dueDate: DateOnly;
+  dueTime: string | null;
+  clientName: string;
+  /** Σ платежей заказа, копейки: вход правила «нет предоплаты». */
+  paid: Kopecks;
+  /** Текущие идентификаторы уведомлений заказа (`orders.notification_ids`). */
+  notificationIds: string[];
+}
+
 /** Сводка заказа для списков: имя клиента и суммы платежей отдельно друг от друга. */
 export interface OrderSummary {
   id: string;
