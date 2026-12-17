@@ -19,6 +19,7 @@ import type { AddPaymentInput, CreateOrderInput, OrderFilters } from '@/data/rep
 import { createTestContext, insertClient } from '@/data/__tests__/support/node-sqlite';
 import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
+import { createOrderReminderService } from '../notificationService';
 import { createOrdersStore } from '../store';
 import type { OrdersService } from '../service';
 import {
@@ -36,7 +37,7 @@ const TODAY = '2026-12-05';
 
 /** Собирает сервис над репозиториями тестового стенда и стор над ним. */
 function makeStore(ctx: TestContext) {
-  const service: OrdersService = {
+  const service = {
     db: ctx.db,
     deps: ctx.deps,
     orders: ctx.orders,
@@ -48,7 +49,8 @@ function makeStore(ctx: TestContext) {
     recipes: ctx.recipes,
     settings: ctx.settings,
     profile: ctx.profile,
-  };
+  } as OrdersService;
+  service.reminders = createOrderReminderService(service);
 
   const api = createOrdersStore(service);
   api.setToday(TODAY);

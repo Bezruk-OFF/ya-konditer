@@ -18,6 +18,7 @@
 import { addDaysToDateOnly, formatLongDate, isDateOnly, parseDateOnly } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { nextAnnualOccurrence, occurrenceReminderDate } from '@/domain/significantDates';
+import { SIGNIFICANT_DATES_CHANNEL_ID } from '@/features/notifications/channels';
 
 /** Час местного времени, когда показывается напоминание. */
 export const DEFAULT_REMINDER_HOUR = 9;
@@ -39,7 +40,13 @@ export interface ReminderSource {
   reminderDaysBefore: number;
 }
 
-/** Готовое описание уведомления, независимое от платформы. */
+/**
+ * Готовое описание уведомления, независимое от платформы.
+ *
+ * Структурно удовлетворяет общему [`NotificationPlan`](../notifications/plan.ts)
+ * (заголовок, тело, момент, канал, `data`) и добавляет адресацию значимой даты.
+ * `channelId` введён этапом 6: адаптер берёт канал из плана, а не жёстко.
+ */
 export interface ReminderPlan {
   dateId: string;
   clientId: string;
@@ -47,6 +54,8 @@ export interface ReminderPlan {
   body: string;
   /** Момент запуска в местном времени устройства. */
   moment: Date;
+  /** Канал показа: значимые даты (этап 3). */
+  channelId: string;
   /** Полезная нагрузка для будущего перехода по нажатию. */
   data: Record<string, unknown>;
 }
@@ -148,6 +157,7 @@ export function buildReminderPlan(source: ReminderSource, today: DateOnly): Remi
     title: source.title,
     body: `${bodyPrefix}${formatLongDate(eventDate)}`,
     moment,
+    channelId: SIGNIFICANT_DATES_CHANNEL_ID,
     data: { kind: 'significantDate', clientId: source.clientId, dateId: source.id },
   };
 }

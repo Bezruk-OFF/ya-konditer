@@ -37,6 +37,9 @@ import type { RepositoryDeps } from '@/data/repositories/types';
 import { createSettingsRepository } from '@/data/settings';
 import type { SettingsRepository } from '@/data/settings';
 
+import { createOrderReminderService } from './notificationService';
+import type { OrderReminderService } from './notificationService';
+
 /** Набор репозиториев и зависимостей, с которым работают стор и хуки. */
 export interface OrdersService {
   db: AppDatabase;
@@ -53,6 +56,8 @@ export interface OrdersService {
   recipes: RecipesRepository;
   settings: SettingsRepository;
   profile: ProfileRepository;
+  /** Сервис напоминаний о сроках заказов (этап 6, §8.2). */
+  reminders: OrderReminderService;
 }
 
 /** Зависимости, переопределяемые в тестах (детерминированные ID и время). */
@@ -81,7 +86,10 @@ export function createOrdersService(
   // а не второй экземпляр репозитория настроек.
   const settings = createSettingsRepository(db, { now: deps.now });
 
-  return {
+  // Собираем базовый сервис, затем достраиваем подсистему напоминаний: она
+  // зависит от `orders` и `settings`, уже присутствующих в объекте. Это не
+  // создаёт второй кэш и не трогает существующие репозитории (§8.2).
+  const service = {
     db,
     deps,
     orders: createOrdersRepository(db, deps),
@@ -95,5 +103,11 @@ export function createOrdersService(
     // Профиль делит те же часы, что и остальные репозитории: временные
     // метки управляемы в тестах. Кэша заказов он не заводит.
     profile: createProfileRepository(db, { now: deps.now }),
-  };
+  } as OrdersService;
+
+  // Напоминания собираются после репозиториев: их источник — сам сервис
+  // (репозиторий заказов и настройки), поэтому поле дописывается здесь.
+  service.reminders = createOrderReminderService(service);
+
+  return service;
 }

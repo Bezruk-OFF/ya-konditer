@@ -16,13 +16,14 @@
  * напрямую с сервисом над `node:sqlite`, поэтому проверяются без React.
  */
 
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import { useDatabase } from '@/data/DatabaseProvider';
 
 import { createOrdersService } from './service';
 import type { OrdersService } from './service';
+import { reconcileOrderRemindersOnStartup } from './startupReconciliation';
 import { createOrdersStore } from './store';
 import type { OrdersStoreApi } from './store';
 
@@ -34,6 +35,16 @@ export function OrdersServiceProvider({ children }: { children: ReactNode }) {
   const db = useDatabase();
   const service = useMemo(() => createOrdersService(db), [db]);
   const store = useMemo(() => createOrdersStore(service), [service]);
+
+  // Этап 6, §7.3: сверка сохранённых `notification_ids` заказов с системным
+  // расписанием после перезапуска. Провайдер монтируется уже над готовой базой,
+  // поэтому момент подходящий. Запуск идемпотентен на экземпляр сервиса, поэтому
+  // повторные рендеры и StrictMode не создают лишних проходов. На web/Node
+  // адаптер равен `null`: сверка лишь очищает неактуальные id.
+  const reminders = service.reminders;
+  useEffect(() => {
+    void reconcileOrderRemindersOnStartup(reminders);
+  }, [reminders]);
 
   return (
     <OrdersServiceContext.Provider value={service}>

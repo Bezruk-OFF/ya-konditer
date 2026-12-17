@@ -13,7 +13,7 @@ import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
 import { createSignificantDateReminderService } from '../notificationService';
 import type { SystemNotificationsAdapter } from '../notificationAdapter';
-import type { ReminderPlan } from '../reminders';
+import type { NotificationPlan } from '@/features/notifications/plan';
 
 const TODAY = '2026-06-15';
 
@@ -22,7 +22,7 @@ function createFakeAdapter(options: { granted?: boolean; scheduledIds?: string[]
   const granted = options.granted ?? true;
   const scheduled = new Set<string>(options.scheduledIds ?? []);
   const cancelled: string[] = [];
-  const plans: ReminderPlan[] = [];
+  const plans: NotificationPlan[] = [];
   let counter = 0;
 
   const adapter: SystemNotificationsAdapter = {
