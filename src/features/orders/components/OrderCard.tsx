@@ -21,6 +21,7 @@ import {
   orderBalanceLines,
   orderMarginLines,
   type MarginLine,
+  type OrderReminderView,
 } from '../orderCard';
 import { OrderContacts } from './OrderContacts';
 
@@ -98,6 +99,14 @@ export type OrderCardProps = {
   taxSettings?: TaxSettings;
   /** Настройка `tax_in_net_profit`: вычитать ли налог из предварительной прибыли. */
   taxInNetProfit?: boolean;
+  /**
+   * Готовая модель блока «Напоминания» (§9.1). Состояние считает чистая функция
+   * [`orderReminderView()`](../orderCard.ts:1) по домену; карточка лишь рисует
+   * его текстом. Без модели блок не показывается.
+   */
+  reminder?: OrderReminderView;
+  /** Ручная пересборка напоминаний заказа (`service.reminders.syncOrder`). */
+  onRefreshReminders?: () => void;
   /** Идёт запись: блокирует действия, чтобы не отправить дважды. */
   busy?: boolean;
 };
@@ -113,6 +122,8 @@ export function OrderCard({
   today,
   taxSettings,
   taxInNetProfit = true,
+  reminder,
+  onRefreshReminders,
   busy = false,
 }: OrderCardProps) {
   const clientName =
@@ -155,6 +166,29 @@ export function OrderCard({
           </View>
           <StatusBadge status={order.status} />
         </View>
+
+        {/*
+          Блок «Напоминания» (§9.1): состояние читается текстом, а не только
+          цветом. Кнопка пересборки показывается, когда напоминания положены и
+          включены; она вызывает `service.reminders.syncOrder` из экрана.
+        */}
+        {reminder !== undefined ? (
+          <View style={styles.block}>
+            <Text style={styles.blockTitle}>Напоминания</Text>
+            <Text style={styles.text}>{reminder.title}</Text>
+            <Text style={styles.meta}>{reminder.detail}</Text>
+            {reminder.canRefresh && onRefreshReminders !== undefined ? (
+              <Button
+                title="Обновить напоминания"
+                variant="secondary"
+                onPress={onRefreshReminders}
+                disabled={busy}
+                fullWidth
+                style={styles.reminderAction}
+              />
+            ) : null}
+          </View>
+        ) : null}
 
         {order.client !== null ? (
           <View style={styles.block}>
@@ -405,6 +439,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
+  },
+  reminderAction: {
+    marginTop: spacing.sm,
   },
   actions: {
     gap: spacing.sm,

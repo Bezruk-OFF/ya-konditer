@@ -24,7 +24,13 @@ import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
 import { groupCalendarOrders } from '../calendar';
 import { calendarQueryKey, ordersQueryKey, todayQueryKey } from '../keys';
-import { parseLaborRateToKopecks, parsePercentInput, validationMessage } from '../profileSettings';
+import { createOrderReminderService } from '../notificationService';
+import {
+  parseLaborRateToKopecks,
+  parsePercentInput,
+  parseWholePercentInput,
+  validationMessage,
+} from '../profileSettings';
 import { createOrdersStore } from '../store';
 import type { OrdersService } from '../service';
 
@@ -32,7 +38,7 @@ const TODAY = '2026-12-05';
 
 /** Собирает сервис над репозиториями стенда и стор над ним. */
 function makeStore(ctx: TestContext) {
-  const service: OrdersService = {
+  const service = {
     db: ctx.db,
     deps: ctx.deps,
     orders: ctx.orders,
@@ -44,7 +50,8 @@ function makeStore(ctx: TestContext) {
     recipes: ctx.recipes,
     settings: ctx.settings,
     profile: ctx.profile,
-  };
+  } as OrdersService;
+  service.reminders = createOrderReminderService(service);
 
   const api = createOrdersStore(service);
   api.setToday(TODAY);
@@ -205,6 +212,20 @@ describe('ЛК: разбор ввода ставок (чистая логика)
     expect(parseLaborRateToKopecks('ставка')).toBeNull();
   });
 
+  it('принимает целые проценты и отсекает дробные, отрицательные и мусор', () => {
+    expect(parseWholePercentInput('30')).toBe(30);
+    expect(parseWholePercentInput('0')).toBe(0);
+    expect(parseWholePercentInput('99')).toBe(99);
+    expect(parseWholePercentInput('100')).toBe(100);
+    // Дробные (маржу и порог предоплаты вводим целыми) и мусор — не подходят.
+    expect(parseWholePercentInput('30,5')).toBeNull();
+    expect(parseWholePercentInput('30.5')).toBeNull();
+    expect(parseWholePercentInput('-1')).toBeNull();
+    expect(parseWholePercentInput('101')).toBeNull();
+    expect(parseWholePercentInput('')).toBeNull();
+    expect(parseWholePercentInput('много')).toBeNull();
+  });
+
   it('достаёт сообщение из issues ошибки валидации', () => {
     const error = new RepositoryError('validation', 'Некорректное значение', {
       issues: [{ message: 'Ставка не может превышать 100 %' }],
@@ -251,6 +272,41 @@ describe('ЛК: сохранение настроек НПД и ставки т�
     });
     // Ставка не записалась: снимок остался на дефолте.
     expect(api.getState().settings.tax_rate_individual).toBe(4);
+  });
+
+  it('сохраняет целевую маржу, базу выручки и порог предоплаты в снимок', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    await api.setSetting('target_margin_percent', 35);
+    await api.setSetting('revenue_basis', 'payment_date');
+    await api.setSetting('prepayment_threshold', 0);
+
+    const values = api.getState().settings;
+    expect(values.target_margin_percent).toBe(35);
+    expect(values.revenue_basis).toBe('payment_date');
+    // 0 — не подсказывать: граница включительна и сохраняется как есть.
+    expect(values.prepayment_threshold).toBe(0);
+  });
+
+  it('отклоняет целевую маржу 100 и вне диапазона порога', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    // 100 % означало бы деление на ноль в рекомендуемой цене — схема отклоняет.
+    await expect(api.setSetting('target_margin_percent', 100)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    expect(api.getState().settings.target_margin_percent).toBe(30);
+
+    await expect(api.setSetting('prepayment_threshold', 101)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    expect(api.getState().settings.prepayment_threshold).toBe(50);
   });
 
   it('запись настроек налога и труда не перечитывает заказы', async () => {

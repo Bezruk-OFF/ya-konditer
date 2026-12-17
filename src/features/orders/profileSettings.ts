@@ -46,6 +46,23 @@ export function parseLaborRateToKopecks(raw: string): Kopecks | null {
 }
 
 /**
+ * Разбирает ввод целого процента (0..100) для настроек ЛК.
+ *
+ * Используется редакторами `target_margin_percent` (целевая маржа) и
+ * `prepayment_threshold` (порог предоплаты) — обоим нужны целые проценты,
+ * а не дробные ставки налога. «30» — да; «30,5», «−1», пустое и мусор — нет.
+ * Верхняя граница 99 у целевой маржи проверяется схемой реестра настроек:
+ * вторая граница здесь «разошлась» бы с первой, поэтому 100 отклоняет
+ * репозиторий с понятным сообщением.
+ */
+export function parseWholePercentInput(raw: string): number | null {
+  const cleaned = raw.trim().replace(',', '.');
+  if (!/^\d+$/.test(cleaned)) return null;
+  const value = Number(cleaned);
+  return Number.isSafeInteger(value) && value >= 0 && value <= 100 ? value : null;
+}
+
+/**
  * Достаёт «человеческое» сообщение из ошибки валидации настройки.
  *
  * Репозиторий настроек кладёт в `details.issues` причины Zod-схемы — это и есть

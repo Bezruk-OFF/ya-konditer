@@ -9,10 +9,11 @@ import { RepositoryError } from '@/data/repositories/types';
 import type { TaxMode } from '@/data/schema';
 import { formatKopecks } from '@/domain/money';
 import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
-import { useSettings } from '@/features/orders/hooks';
+import { useOrderReminders, useSettings } from '@/features/orders/hooks';
 import {
   parseLaborRateToKopecks,
   parsePercentInput,
+  parseWholePercentInput,
   validationMessage,
 } from '@/features/orders/profileSettings';
 import { Button } from '@/ui/Button';
@@ -158,6 +159,8 @@ function ProfileContent() {
         <Text style={styles.subtitle}>Настройки мастерской и данные о вас</Text>
 
         <SettingsSection settings={settings} api={api} />
+        <RemindersSection />
+        <FinanceSettingsSection settings={settings} api={api} />
         <TaxSettingsSection settings={settings} api={api} />
         <CostingSettingsSection settings={settings} api={api} />
         <ProfileSection service={service} />
@@ -331,6 +334,233 @@ function SettingsSection({
           ) : null}
         </Card>
       )}
+    </Section>
+  );
+}
+
+/**
+ * Раздел «Напоминания»: главный переключатель напоминаний о сроках заказов.
+ *
+ * Состояние и действия — из хука [`useOrderReminders()`](../../src/features/orders/hooks.ts:329):
+ * включение запрашивает разрешение ОС с объяснением (§6.2), выключение снимает
+ * уже созданные уведомления сверкой (§8.3). Разрешение запрашивается **в
+ * контексте** первого включения, а не «вслепую»; отказ не мешает сохранять
+ * заказы — просто уведомления не создаются. Состояние разрешения читается
+ * текстом, а не только цветом (§9.4).
+ */
+function RemindersSection() {
+  const reminders = useOrderReminders();
+  const [message, setMessage] = useState<SettingsMessage | null>(null);
+
+  const toggle = async (next: boolean) => {
+    if (reminders.busy) return;
+    setMessage(null);
+    try {
+      await reminders.setEnabled(next);
+      setMessage({
+        text: next
+          ? reminders.permissionGranted === false
+            ? 'Напоминания включены, но разрешение на уведомления не выдано. Разрешите их в настройках системы.'
+            : 'Напоминания включены: приложение напомнит о сроках выдачи.'
+          : 'Напоминания выключены: созданные уведомления сняты.',
+        tone: next && reminders.permissionGranted === false ? 'danger' : 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить напоминания. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    }
+  };
+
+  const permissionHint =
+    reminders.permissionGranted === false
+      ? 'Разрешение на уведомления не выдано. Их можно включить в настройках системы.'
+      : 'Приложение напомнит о сроках выдачи — за день, в день выдачи и если нет предоплаты. Уведомления работают без интернета.';
+
+  return (
+    <Section title="Напоминания">
+      <Card>
+        <View style={styles.switchRow}>
+          <View style={styles.switchTextBlock}>
+            <Text style={styles.switchLabel}>Напоминания о заказах</Text>
+            <Text style={styles.switchHint}>
+              {reminders.enabled
+                ? 'Включены: напомним о сроках выдачи заказов.'
+                : 'Выключены: напоминания о сроках не приходят.'}
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Напоминания о заказах"
+            accessibilityHint="Включение запросит разрешение на уведомления"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: reminders.enabled, busy: reminders.busy }}
+            disabled={reminders.busy}
+            value={reminders.enabled}
+            onValueChange={(next) => void toggle(next)}
+            trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
+            thumbColor={reminders.enabled ? palette.caramel : palette.surface}
+          />
+        </View>
+
+        <Text style={styles.sectionHint}>{permissionHint}</Text>
+
+        {message !== null ? (
+          <Text
+            accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
+            accessibilityLiveRegion="polite"
+            style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
+          >
+            {message.text}
+          </Text>
+        ) : null}
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * Раздел «Финансы»: база выручки и порог предоплаты.
+ *
+ * Оба ключа меняют представления немедленно: `revenue_basis` — базу выручки в
+ * разделе «Финансы» (§10.4), `prepayment_threshold` — подсказку предоплаты в
+ * мастере заказа. Правка идёт через [`setSetting()`](../../src/features/orders/store.ts:553),
+ * поэтому снимок настроек обновляется без перечитывания заказов. Схема и
+ * миграции не меняются (§3.5 `plans/STAGE-5-FIXES.md`).
+ */
+function FinanceSettingsSection({
+  settings,
+  api,
+}: {
+  settings: ReturnType<typeof useSettings>;
+  api: ReturnType<typeof useOrdersStore>;
+}) {
+  const [editedThreshold, setEditedThreshold] = useState<string | null>(null);
+  const [thresholdError, setThresholdError] = useState<string | null>(null);
+  const [message, setMessage] = useState<SettingsMessage | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const basis = settings.values.revenue_basis;
+  const thresholdDraft = editedThreshold ?? String(settings.values.prepayment_threshold);
+
+  const changeBasis = async (next: typeof basis) => {
+    if (busy || next === basis) return;
+    setBusy(true);
+    try {
+      await api.setSetting('revenue_basis', next);
+      setMessage({
+        text:
+          next === 'due_date'
+            ? 'Выручка считается по сроку заказа.'
+            : 'Выручка считается по дате оплаты.',
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить базу выручки. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveThreshold = async () => {
+    if (busy) return;
+    const parsed = parseWholePercentInput(thresholdDraft);
+    if (parsed === null) {
+      setThresholdError('Введите целое число от 0 до 100 — например, 50.');
+      setMessage(null);
+      return;
+    }
+    setThresholdError(null);
+    setBusy(true);
+    try {
+      await api.setSetting('prepayment_threshold', parsed);
+      setEditedThreshold(null);
+      setMessage({
+        text:
+          parsed === 0
+            ? 'Порог предоплаты отключён: мастер не будет подсказывать сумму.'
+            : `Порог предоплаты сохранён: ${parsed} % от суммы заказа.`,
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text:
+          validationMessage(caught) ??
+          writeErrorMessage(
+            caught,
+            'Не удалось сохранить порог. Ввод сохранён — попробуйте ещё раз.',
+          ),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Финансы">
+      <SettingsLoader settings={settings}>
+        <Card>
+          <Text style={styles.groupLabel}>Считать выручку</Text>
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel="База выручки"
+            style={styles.chips}
+          >
+            <Chip
+              label="По сроку"
+              selected={basis === 'due_date'}
+              accessibilityHint="Выручка попадает в период по дате срока заказа"
+              onPress={() => void changeBasis('due_date')}
+            />
+            <Chip
+              label="По дате оплаты"
+              selected={basis === 'payment_date'}
+              accessibilityHint="Выручка попадает в период по дате фактической оплаты"
+              onPress={() => void changeBasis('payment_date')}
+            />
+          </View>
+          <Text style={styles.sectionHint}>
+            Выбор сразу меняет базу выручки в разделе «Финансы»: «По сроку» связывает выручку с
+            датой выдачи заказа, «По дате оплаты» — с днём, когда пришли деньги.
+          </Text>
+
+          <Field
+            label="Порог предоплаты, %"
+            value={thresholdDraft}
+            onChangeText={(text) => {
+              setEditedThreshold(text);
+              if (thresholdError !== null) setThresholdError(null);
+            }}
+            keyboardType="number-pad"
+            error={thresholdError ?? undefined}
+            hint="Порог предоплаты, % от суммы заказа; 0 — не подсказывать. Мастер предложит внести эту долю."
+            disabled={busy}
+            placeholder="Например, 50"
+          />
+
+          <Button
+            title="Сохранить порог"
+            onPress={() => void saveThreshold()}
+            loading={busy}
+            fullWidth
+            style={styles.inlineAction}
+          />
+
+          {message !== null ? (
+            <Text
+              accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
+              accessibilityLiveRegion="polite"
+              style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
+            >
+              {message.text}
+            </Text>
+          ) : null}
+        </Card>
+      </SettingsLoader>
     </Section>
   );
 }
@@ -608,11 +838,15 @@ function CostingSettingsSection({
 }) {
   const [editedLabor, setEditedLabor] = useState<string | null>(null);
   const [laborError, setLaborError] = useState<string | null>(null);
+  const [editedMargin, setEditedMargin] = useState<string | null>(null);
+  const [marginError, setMarginError] = useState<string | null>(null);
   const [message, setMessage] = useState<SettingsMessage | null>(null);
   const [busy, setBusy] = useState(false);
 
   const labor = settings.values.labor_rate_per_hour;
   const laborDraft = editedLabor ?? formatKopecks(labor, { withSymbol: false });
+  const targetMargin = settings.values.target_margin_percent;
+  const marginDraft = editedMargin ?? String(targetMargin);
 
   const saveLabor = async () => {
     if (busy) return;
@@ -637,6 +871,44 @@ function CostingSettingsSection({
           writeErrorMessage(
             caught,
             'Не удалось сохранить ставку. Ввод сохранён — попробуйте ещё раз.',
+          ),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Сохраняет целевую маржу (целые проценты 0..99).
+   *
+   * Верхнюю границу 99 проверяет схема реестра настроек: при 100 %
+   * рекомендуемая цена уходит в бесконечность. Здесь отклоняем только
+   * нечисловой и выходящий за общий диапазон ввод, чтобы поле подсветилось.
+   */
+  const saveMargin = async () => {
+    if (busy) return;
+
+    const parsed = parseWholePercentInput(marginDraft);
+    if (parsed === null || parsed > 99) {
+      setMarginError('Введите целое число от 0 до 99 — например, 30.');
+      setMessage(null);
+      return;
+    }
+
+    setMarginError(null);
+    setBusy(true);
+    try {
+      await api.setSetting('target_margin_percent', parsed);
+      setEditedMargin(null);
+      setMessage({ text: `Целевая маржа сохранена: ${parsed} %.`, tone: 'success' });
+    } catch (caught) {
+      setMessage({
+        text:
+          validationMessage(caught) ??
+          writeErrorMessage(
+            caught,
+            'Не удалось сохранить маржу. Ввод сохранён — попробуйте ещё раз.',
           ),
         tone: 'danger',
       });
@@ -671,8 +943,30 @@ function CostingSettingsSection({
             style={styles.inlineAction}
           />
 
+          <Field
+            label="Целевая маржа, %"
+            value={marginDraft}
+            onChangeText={(text) => {
+              setEditedMargin(text);
+              if (marginError !== null) setMarginError(null);
+            }}
+            keyboardType="number-pad"
+            error={marginError ?? undefined}
+            hint="Используется для рекомендуемой цены в рецепте. Сейчас: маржа подсказывает цену с этой наценкой."
+            disabled={busy}
+            placeholder="Например, 30"
+          />
+
+          <Button
+            title="Сохранить маржу"
+            onPress={() => void saveMargin()}
+            loading={busy}
+            fullWidth
+            style={styles.inlineAction}
+          />
+
           <Text style={styles.sectionHint}>
-            Ставка влияет на новые расчёты себестоимости. Прошлые заказы хранят свои суммы и не
+            Ставка и целевая маржа влияют на новые расчёты. Прошлые заказы хранят свои суммы и не
             пересчитываются.
           </Text>
 

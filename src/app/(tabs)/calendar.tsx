@@ -336,9 +336,11 @@ function CalendarContent() {
                     title="На этот день заказов нет"
                     description={
                       canCreate
-                        ? 'Можно создать заказ на выбранную дату.'
+                        ? 'Можно создать заказ на выбранную дату — он появится здесь.'
                         : 'Можно выбрать другой день, чтобы посмотреть его заказы.'
                     }
+                    actionTitle={canCreate ? 'Новый заказ' : undefined}
+                    onAction={canCreate ? createOrder : undefined}
                   />
                 ) : null}
                 <View style={styles.state}>

@@ -10,6 +10,7 @@ import { DATABASE_NAME } from '@/data/db';
 import { CatalogServiceProvider } from '@/features/catalog/CompositionProvider';
 import { ClientsServiceProvider } from '@/features/clients/CompositionProvider';
 import { FinanceServiceProvider } from '@/features/finance/CompositionProvider';
+import { OnboardingGate } from '@/features/onboarding/components/OnboardingGate';
 import { OrdersServiceProvider } from '@/features/orders/CompositionProvider';
 import { RecipesServiceProvider } from '@/features/recipes/CompositionProvider';
 import { palette } from '@/ui/theme';
@@ -55,6 +56,13 @@ export default function RootLayout() {
           }}
         >
           <Stack.Screen name="(tabs)" />
+          {/*
+            Онбординг — первый запуск (§10.2): три статических экрана живут
+            вне таб-бара, показ запускает `OnboardingGate` по настройке
+            `onboarding_completed`. Маршрут регистрируется, чтобы редирект
+            не вёл в 404.
+          */}
+          <Stack.Screen name="onboarding" />
           <Stack.Screen name="client" />
           <Stack.Screen name="catalog" />
           {/*
@@ -98,7 +106,13 @@ export default function RootLayout() {
                     базу, и НЕ пересоздаёт кэш заказов. Мутация расхода
                     инвалидирует сводку, ряд, топы и затраты заказа; снимки
                     заказов неприкосновенны (§7.1). */}
-                <FinanceServiceProvider>{screens}</FinanceServiceProvider>
+                <FinanceServiceProvider>
+                  {screens}
+                  {/* Гейт онбординга живёт внутри провайдеров: ему нужен снимок
+                      настроек, чтобы решить «показывать ли» (§10.2). Сам он
+                      ничего не рисует — только уводит на `/onboarding` один раз. */}
+                  <OnboardingGate />
+                </FinanceServiceProvider>
               </RecipesServiceProvider>
             </CatalogServiceProvider>
           </ClientsServiceProvider>

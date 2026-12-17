@@ -11,7 +11,7 @@ import type { OrderStatus } from '@/domain/orderStatus';
 import type { TaxSettings } from '@/domain/tax';
 import { OrderCard } from '@/features/orders/components/OrderCard';
 import { currentIsoDateTime, PaymentSheet } from '@/features/orders/components/PaymentSheet';
-import { useOrdersStore } from '@/features/orders/CompositionProvider';
+import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
 import {
   useAddPayment,
   useChangeOrderStatus,
@@ -23,6 +23,8 @@ import {
 import {
   orderCardActions,
   orderMutationErrorMessage,
+  orderReminderView,
+  paidKopecks,
   readAcknowledgement,
 } from '@/features/orders/orderCard';
 import { EmptyState } from '@/ui/EmptyState';
@@ -95,10 +97,12 @@ function OrderContent() {
     [settings.values.tax_mode, settings.values.tax_rate_individual, settings.values.tax_rate_legal],
   );
 
+  const service = useOrdersService();
   const [actionError, setActionError] = useState<string | null>(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
 
   // Статус ключа отличает «ещё не читали» от «прочитали и нет заказа»:
   // без этого первый кадр до начала чтения показал бы ложное «не найден».
@@ -117,6 +121,20 @@ function OrderContent() {
     else router.replace('/orders');
   };
 
+  /**
+   * Синхронизирует напоминания заказа после мутации (§8.3). Сбой уведомлений
+   * не должен влиять на уже выполненное действие: сервис проглатывает отказы
+   * ОС, а запись `notification_ids` идёт вне транзакции заказа.
+   */
+  const syncReminders = async () => {
+    if (id === undefined) return;
+    try {
+      await service.reminders.syncOrder(id);
+    } catch {
+      // Досоздаст сверка при следующем старте приложения.
+    }
+  };
+
   /** Отправляет переход; при предупреждении — подтверждает повторно. */
   const runStatus = async (to: OrderStatus, acknowledged?: AcknowledgedBalance) => {
     if (detail === undefined) return;
@@ -128,6 +146,9 @@ function OrderContent() {
         expectedStatus: detail.status,
         ...(acknowledged === undefined ? {} : { acknowledgedBalance: acknowledged }),
       });
+      // Смена статуса пересобирает напоминания: выдача/отмена снимают их,
+      // возврат в работу — планирует заново.
+      await syncReminders();
     } catch (caught) {
       const ack = readAcknowledgement(caught);
       if (ack !== null) {
@@ -179,6 +200,9 @@ function OrderContent() {
         note: input.note,
       });
       setPaymentOpen(false);
+      // Доплата меняет `paid`: вид «нет предоплаты» снимается при пересборке
+      // (допущение A5 §16). Ошибка уведомлений платёж не отменяет.
+      await syncReminders();
     } catch (caught) {
       setPaymentError(orderMutationErrorMessage(caught));
       if (caught instanceof RepositoryError && caught.code === 'conflict') void reload();
@@ -192,6 +216,27 @@ function OrderContent() {
   const actions =
     detail === undefined ? null : orderCardActions(detail.status, balance !== undefined);
   const busy = changeStatus.busy || addPayment.busy;
+
+  // Модель блока «Напоминания» (§9.1): считает чистая функция по домену, а не
+  // экран. Разрешение известно только после первого обращения (`null`).
+  const reminder =
+    detail === undefined
+      ? undefined
+      : orderReminderView(
+          {
+            id: detail.id,
+            status: detail.status,
+            dueDate: detail.dueDate,
+            dueTime: detail.dueTime,
+            paid: paidKopecks(detail.payments),
+            clientName: detail.client?.name ?? '',
+          },
+          {
+            today,
+            enabled: settings.values.order_reminders_enabled,
+            permissionGranted: null,
+          },
+        );
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -246,6 +291,14 @@ function OrderContent() {
               </View>
             ) : null}
 
+            {reminderNotice !== null ? (
+              <View style={styles.noticeCard}>
+                <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
+                  {reminderNotice}
+                </Text>
+              </View>
+            ) : null}
+
             <OrderCard
               order={detail}
               balance={balance}
@@ -253,6 +306,13 @@ function OrderContent() {
               today={today}
               taxSettings={taxSettings}
               taxInNetProfit={settings.values.tax_in_net_profit}
+              reminder={reminder}
+              onRefreshReminders={() => {
+                setReminderNotice(null);
+                void syncReminders().then(() =>
+                  setReminderNotice('Напоминания обновлены по текущему сроку и оплате.'),
+                );
+              }}
               onStatusPress={requestStatus}
               onAddPayment={() => {
                 setPaymentError(null);
@@ -316,4 +376,10 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   errorText: { fontSize: fontSize.body, color: palette.danger },
+  noticeCard: {
+    backgroundColor: palette.successSoft,
+    borderRadius: 12,
+    padding: spacing.md,
+  },
+  noticeText: { fontSize: fontSize.body, color: palette.success },
 });

@@ -28,9 +28,11 @@ import {
   toSimpleStatus,
 } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
-import { lineTotalKopecks, parseAmountToKopecks } from '@/domain/money';
+import { lineTotalKopecks, parseAmountToKopecks, sumKopecks } from '@/domain/money';
 import type { Kopecks } from '@/domain/money';
 import { orderMargin } from '@/domain/margin';
+import { isOrderReminderCounted, orderReminders } from '@/domain/orderReminders';
+import type { OrderReminderKind } from '@/domain/orderReminders';
 import type { OrderMargin } from '@/domain/margin';
 import type { DateOnly } from '@/lib/dates';
 
@@ -300,4 +302,141 @@ export function orderMutationErrorMessage(error: unknown): string {
  */
 export function orderStatusLabel(status: OrderStatus): string {
   return ORDER_STATUS_LABELS[toSimpleStatus(status)];
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Блок «Напоминания» карточки заказа (этап 6, §9.1)
+ *
+ * Состояния и подписи — правило карточки; «какие виды и когда» считает домен
+ * [`orderReminders`](../../domain/orderReminders.ts:203), второй формулы нет.
+ * Состояние читается текстом, а не только цветом (§9.4): у каждого состояния
+ * есть заголовок и поясняющая подпись.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Состояние блока напоминаний в карточке. */
+export type OrderReminderState = 'active' | 'disabled' | 'needs_permission' | 'finished' | 'past';
+
+/** Готовая модель блока напоминаний: состояние, тексты и доступность действия. */
+export interface OrderReminderView {
+  state: OrderReminderState;
+  /** Заголовок состояния. */
+  title: string;
+  /** Поясняющая подпись «человеческим» языком. */
+  detail: string;
+  /** Доступно ли ручное действие «Обновить напоминания». */
+  canRefresh: boolean;
+}
+
+/** Заказ в объёме, нужном блоку напоминаний карточки. */
+export interface OrderReminderInput {
+  /** ID заказа: домен кладёт его в план и тексты не дублируются. */
+  id: string;
+  status: OrderStatus;
+  dueDate: DateOnly;
+  dueTime: string | null;
+  /** Σ платежей заказа (оплачено), копейки. */
+  paid: Kopecks;
+  clientName: string;
+}
+
+/** Что передаёт карточка для расчёта блока напоминаний. */
+export interface OrderReminderViewOptions {
+  /** Местный «сегодня»: по нему отсекаются прошедшие напоминания. */
+  today: DateOnly;
+  /** `settings.order_reminders_enabled`. */
+  enabled: boolean;
+  /**
+   * Состояние разрешения ОС: `null` — ещё не проверяли, `true`/`false` —
+   * разрешено/запрещено. Отказ честно показывается как «Нужно разрешение».
+   */
+  permissionGranted?: boolean | null;
+}
+
+/** Фраза одного вида напоминания для подписи блока. */
+const KIND_PHRASES: Record<OrderReminderKind, string> = {
+  no_prepayment: 'за 2 дня, если нет предоплаты',
+  day_before: 'за день до срока',
+  due_day: 'в день выдачи',
+};
+
+/** Склеивает фразы по-русски: «а», «а и б», «а, б и в». */
+function joinPhrases(phrases: readonly string[]): string {
+  if (phrases.length <= 1) return phrases[0] ?? '';
+  return `${phrases.slice(0, -1).join(', ')} и ${phrases[phrases.length - 1]}`;
+}
+
+/**
+ * Модель блока «Напоминания» карточки.
+ *
+ * Порядок состояний отражает приоритет сообщения:
+ * 1. выключенный переключатель (`disabled`) — понятно и без расчёта;
+ * 2. завершённый заказ (`finished`) — напоминаний нет и не будет;
+ * 3. нет разрешения ОС (`needs_permission`) — напоминания не придут;
+ * 4. прошедший срок (`past`) — планировать нечего;
+ * 5. иначе — `active` с перечнем видов, которые придут.
+ *
+ * Действие «Обновить напоминания» доступно, когда заказ ещё в работе и
+ * напоминания включены: это ручная пересборка на случай правки статуса или сбоя
+ * (§9.1). При выключенных напоминаниях и завершённом заказе действия нет.
+ */
+export function orderReminderView(
+  order: OrderReminderInput,
+  options: OrderReminderViewOptions,
+): OrderReminderView {
+  const counted = isOrderReminderCounted(order);
+
+  if (!options.enabled) {
+    return {
+      state: 'disabled',
+      title: 'Напоминания выключены',
+      detail: 'Включить можно в профиле, в разделе «Напоминания».',
+      canRefresh: false,
+    };
+  }
+
+  if (!counted) {
+    return {
+      state: 'finished',
+      title: 'Напоминания не нужны',
+      detail:
+        order.status === 'delivered'
+          ? 'Заказ выдан — напоминания о сроке сняты.'
+          : 'Заказ отменён — напоминания о сроке сняты.',
+      canRefresh: false,
+    };
+  }
+
+  if (options.permissionGranted === false) {
+    return {
+      state: 'needs_permission',
+      title: 'Нужно разрешение на уведомления',
+      detail: 'Разрешите уведомления в профиле, чтобы получать напоминания о сроке.',
+      canRefresh: false,
+    };
+  }
+
+  const descriptors = orderReminders({ ...order }, { today: options.today });
+
+  if (descriptors.length === 0) {
+    return {
+      state: 'past',
+      title: 'Напоминания не запланированы',
+      detail: 'Срок заказа уже прошёл — напоминать не о чем.',
+      canRefresh: false,
+    };
+  }
+
+  const phrases = descriptors.map((descriptor) => KIND_PHRASES[descriptor.kind]);
+
+  return {
+    state: 'active',
+    title: 'Напоминания о сроке',
+    detail: `Напомним ${joinPhrases(phrases)}.`,
+    canRefresh: true,
+  };
+}
+
+/** Σ платежей заказа: единый вход «оплачено» для блока напоминаний. */
+export function paidKopecks(payments: readonly { amount: Kopecks }[]): Kopecks {
+  return sumKopecks(payments.map((payment) => payment.amount));
 }

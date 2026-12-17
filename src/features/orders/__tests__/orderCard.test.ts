@@ -21,11 +21,14 @@ import {
   orderMarginLines,
   orderMarginOf,
   orderMutationErrorMessage,
+  orderReminderView,
   orderStatusLabel,
+  paidKopecks,
   parsePaymentAmount,
   previewPaymentBalance,
   readAcknowledgement,
 } from '../orderCard';
+import type { OrderReminderInput, OrderReminderViewOptions } from '../orderCard';
 
 const TODAY = '2026-12-05';
 
@@ -337,5 +340,72 @@ describe('маржа карточки заказа', () => {
 
   it('подпись маржи фиксирует исключение доставки, расходов и налога', () => {
     expect(MARGIN_NOTE).toBe('Маржа по изделиям; доставка, расходы и налог не входят');
+  });
+});
+
+describe('блок «Напоминания» карточки (этап 6, §9.1)', () => {
+  /** Вход блока напоминаний: срок заказа плюс оплата. */
+  function reminderOrder(overrides: Partial<OrderReminderInput> = {}): OrderReminderInput {
+    return {
+      id: 'o1',
+      status: 'in_progress',
+      dueDate: '2026-12-20',
+      dueTime: null,
+      paid: 0,
+      clientName: 'Мария',
+      ...overrides,
+    };
+  }
+
+  /** Параметры блока по умолчанию: напоминания включены, разрешение неизвестно. */
+  function options(overrides: Partial<OrderReminderViewOptions> = {}): OrderReminderViewOptions {
+    return { today: TODAY, enabled: true, permissionGranted: null, ...overrides };
+  }
+
+  it('для заказа в работе без предоплаты перечисляет три вида', () => {
+    const view = orderReminderView(reminderOrder(), options());
+    expect(view.state).toBe('active');
+    expect(view.canRefresh).toBe(true);
+    expect(view.detail).toBe(
+      'Напомним за 2 дня, если нет предоплаты, за день до срока и в день выдачи.',
+    );
+  });
+
+  it('при внесённой предоплате вид «нет предоплаты» исчезает из подписи', () => {
+    const view = orderReminderView(reminderOrder({ paid: 100_000 }), options());
+    expect(view.state).toBe('active');
+    expect(view.detail).toBe('Напомним за день до срока и в день выдачи.');
+  });
+
+  it('выключенный переключатель перекрывает расчёт', () => {
+    const view = orderReminderView(reminderOrder(), options({ enabled: false }));
+    expect(view.state).toBe('disabled');
+    expect(view.canRefresh).toBe(false);
+  });
+
+  it('отказ в разрешении читается как «нужно разрешение», а не как сбой', () => {
+    const view = orderReminderView(reminderOrder(), options({ permissionGranted: false }));
+    expect(view.state).toBe('needs_permission');
+    expect(view.canRefresh).toBe(false);
+  });
+
+  it('выданный и отменённый заказы сообщают, что напоминания не нужны', () => {
+    expect(orderReminderView(reminderOrder({ status: 'delivered' }), options()).state).toBe(
+      'finished',
+    );
+    expect(orderReminderView(reminderOrder({ status: 'cancelled' }), options()).state).toBe(
+      'finished',
+    );
+  });
+
+  it('прошедший срок не планирует напоминаний', () => {
+    const view = orderReminderView(reminderOrder({ dueDate: '2026-12-01' }), options());
+    expect(view.state).toBe('past');
+    expect(view.canRefresh).toBe(false);
+  });
+
+  it('paidKopecks суммирует платежи заказа как вход «оплачено»', () => {
+    expect(paidKopecks([])).toBe(0);
+    expect(paidKopecks([{ amount: 50_000 }, { amount: 25_000 }])).toBe(75_000);
   });
 });

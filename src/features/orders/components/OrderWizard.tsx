@@ -27,6 +27,7 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
 import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { useOrdersService } from '../CompositionProvider';
 import { useCreateOrder, useSettings, useToday } from '../hooks';
 import {
   changeDraftClient,
@@ -76,6 +77,7 @@ export function OrderWizard({
   const backTrigger = useRef<ComponentRef<typeof Pressable>>(null);
   const settings = useSettings();
   const today = useToday();
+  const service = useOrdersService();
   const { submit, busy } = useCreateOrder();
   // Адресная книга выбранного клиента и подсказки повода — из клиентского
   // кэша: те же ключи, что в карточке клиента, поэтому данные не расходятся.
@@ -220,6 +222,14 @@ export function OrderWizard({
         } catch {
           // Подсказка не сохранилась — заказ всё равно уже записан.
         }
+      }
+      // Напоминания о сроке планируются после создания заказа (§8.3). Сбой
+      // уведомлений не отменяет сохранённый заказ: сервис сам проглатывает
+      // отказы ОС, а запись `notification_ids` идёт вне транзакции заказа.
+      try {
+        await service.reminders.syncOrder(order.id);
+      } catch {
+        // Заказ уже сохранён — напоминания досоздаст сверка при следующем старте.
       }
       // Preserve the originating tab beneath the new card. A direct link has
       // no prior tab, so the card's existing fallback returns to /orders.
