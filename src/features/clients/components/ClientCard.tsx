@@ -11,6 +11,7 @@ import { Card } from '@/ui/Card';
 import { fontSize, palette, spacing } from '@/ui/theme';
 
 import { ADDRESS_LABEL_TITLES } from '../addressLabels';
+import { isClientBadgeVisible } from '../clientBadge';
 import { statusOrdersOf } from '../clientsList';
 import { ClientStatusBadge } from './ClientStatusBadge';
 import { ContactLinks } from './ContactLinks';
@@ -70,9 +71,11 @@ export function ClientCard({
     <View style={styles.container}>
       <Card>
         <Text style={styles.name}>{detail.name.trim() === '' ? 'Без имени' : detail.name}</Text>
-        <View style={styles.badgeRow}>
-          <ClientStatusBadge status={status} archived={detail.archived} />
-        </View>
+        {isClientBadgeVisible(status, detail.archived) ? (
+          <View style={styles.badgeRow}>
+            <ClientStatusBadge status={status} archived={detail.archived} />
+          </View>
+        ) : null}
         <Text style={styles.meta}>
           {detail.customerType === 'legal' ? 'Юрлицо' : 'Физлицо'}
           {reference !== null ? ` · Последний заказ: ${formatShortDate(reference)}` : ''}

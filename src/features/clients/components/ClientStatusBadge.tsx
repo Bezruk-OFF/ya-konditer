@@ -4,16 +4,22 @@ import { CLIENT_STATUS_LABELS } from '@/domain/clientStatus';
 import type { ClientStatus } from '@/domain/clientStatus';
 import { fontSize, palette, radius, spacing } from '@/ui/theme';
 
+import { clientBadgeKinds } from '../clientBadge';
+
 /**
- * Значок производного статуса клиента (§3 `plans/STAGE-3-CLIENTS.md`).
+ * Значок клиента: показывает **только** «Без заказов более 12 месяцев» и
+ * «В архиве» (правка №3 `plans/EDIT-3-CLIENT-STATUS.md`).
  *
- * Текст берётся из [`CLIENT_STATUS_LABELS`](../../../domain/clientStatus.ts:55) —
- * единственного места, где статус превращается в подпись. Цвет здесь только
- * визуально различает состояния и не является правилом: сам статус считает
- * домен по истории заказов (решение №11), а не этот компонент.
+ * Текст статуса берётся из [`CLIENT_STATUS_LABELS`](../../../domain/clientStatus.ts:55) —
+ * единственного места, где статус превращается в подпись. Полный статус
+ * («Новый», «Текущий») домен продолжает считать: он нужен сортировке и будущим
+ * фильтрам, но визуально не рисуется — решение №36 (§13 `plans/PLAN.md`).
  *
  * Архивность — отдельный признак, со статусом не смешивается: архивный клиент
- * показывается и в списке архивных, и в истории заказов (§2).
+ * показывается и в списке архивных, и в истории заказов (§2). «Новый» и
+ * «Текущий» не показываются ничем: правило видимости живёт в
+ * [`clientBadge.ts`](../clientBadge.ts:1), чтобы карточка и список не
+ * дублировали условие.
  */
 
 export type ClientStatusBadgeProps = {
@@ -22,22 +28,23 @@ export type ClientStatusBadgeProps = {
   archived?: boolean;
 };
 
-/** Цвет фона и текста для каждого статуса: различие, а не правило. */
-const TONES: Record<ClientStatus, { background: string; text: string }> = {
-  new: { background: palette.infoSoft, text: palette.info },
-  current: { background: palette.successSoft, text: palette.success },
-  stale: { background: palette.warningSoft, text: palette.warning },
-};
+/** Единственный используемый тон: «Новый» и «Текущий» больше не рисуются. */
+const STALE_TONE = { background: palette.warningSoft, text: palette.warning };
 
 export function ClientStatusBadge({ status, archived = false }: ClientStatusBadgeProps) {
-  const tone = TONES[status];
+  const kinds = clientBadgeKinds(status, archived);
+  if (kinds.length === 0) return null;
 
   return (
     <View style={styles.row}>
-      <View style={[styles.badge, { backgroundColor: tone.background }]}>
-        <Text style={[styles.label, { color: tone.text }]}>{CLIENT_STATUS_LABELS[status]}</Text>
-      </View>
-      {archived ? (
+      {kinds.includes('stale') ? (
+        <View style={[styles.badge, { backgroundColor: STALE_TONE.background }]}>
+          <Text style={[styles.label, { color: STALE_TONE.text }]}>
+            {CLIENT_STATUS_LABELS.stale}
+          </Text>
+        </View>
+      ) : null}
+      {kinds.includes('archived') ? (
         <View style={[styles.badge, styles.archived]}>
           <Text style={[styles.label, styles.archivedLabel]}>В архиве</Text>
         </View>
