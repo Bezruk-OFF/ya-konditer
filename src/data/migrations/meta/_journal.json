@@ -50,6 +50,20 @@
       "when": 1797351133256,
       "tag": "0006_order_reminder_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797437533256,
+      "tag": "0007_prepayment_threshold_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797567099312,
+      "tag": "0008_order_reminder_per_order",
+      "breakpoints": true
     }
   ]
 }

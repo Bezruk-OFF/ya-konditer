@@ -41,6 +41,8 @@ describe('реестр настроек: дефолты', () => {
       calendar_significant_dates_enabled: false,
       revenue_basis: 'due_date',
       prepayment_threshold: 50,
+      prepayment_threshold_mode: 'percent',
+      prepayment_threshold_amount: 0,
       tax_in_net_profit: true,
       labor_rate_per_hour: 0,
       target_margin_percent: 30,
@@ -528,7 +530,8 @@ describe('демо-значения seed — корректные переопр
       ['calendar_significant_dates_enabled', 'false'],
       ['revenue_basis', 'due_date'],
       ['prepayment_threshold', '50'],
-      ['order_reminders_enabled', 'true'],
+      ['prepayment_threshold_mode', 'percent'],
+      ['prepayment_threshold_amount', '0'],
       ['order_reminders_prompted', 'false'],
       ['onboarding_completed', 'false'],
     ];
@@ -554,10 +557,98 @@ describe('демо-значения seed — корректные переопр
       calendar_significant_dates_enabled: false,
       revenue_basis: 'due_date',
       prepayment_threshold: 50,
-      order_reminders_enabled: true,
+      prepayment_threshold_mode: 'percent',
+      prepayment_threshold_amount: 0,
       order_reminders_prompted: false,
       onboarding_completed: false,
     });
+
+    ctx.close();
+  });
+});
+
+describe('правка №5: режим порога предоплаты', () => {
+  it('читает дефолты percent/0 без записи в базу', async () => {
+    const ctx = createTestContext();
+
+    expect(await ctx.settings.get('prepayment_threshold_mode')).toBe('percent');
+    expect(await ctx.settings.get('prepayment_threshold_amount')).toBe(0);
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+
+    ctx.close();
+  });
+
+  it('разбирает enum режима и целые копейки суммы', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('prepayment_threshold_mode', 'amount', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('prepayment_threshold_amount', '200000', '2026-12-05T10:00:00.000Z');
+
+    expect(await ctx.settings.get('prepayment_threshold_mode')).toBe('amount');
+    expect(await ctx.settings.get('prepayment_threshold_amount')).toBe(200_000);
+
+    ctx.close();
+  });
+
+  it('повреждённый режим даёт дефолт percent и диагностику, не перезаписывая строку', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('prepayment_threshold_mode', 'sum', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.prepayment_threshold_mode).toBe('percent');
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('prepayment_threshold_mode');
+
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('prepayment_threshold_mode') as { value: string };
+    expect(stored.value).toBe('sum');
+
+    ctx.close();
+  });
+
+  it('при записи суммы отклоняет отрицательные и дробные значения', async () => {
+    const ctx = createTestContext();
+
+    await expect(ctx.settings.set('prepayment_threshold_amount', -1)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    await expect(ctx.settings.set('prepayment_threshold_amount', 1.5)).rejects.toMatchObject({
+      code: 'validation',
+    });
+
+    // Граница включительна: 0 сохраняется как значение.
+    await ctx.settings.set('prepayment_threshold_amount', 0);
+    expect(await ctx.settings.get('prepayment_threshold_amount')).toBe(0);
+
+    ctx.close();
+  });
+
+  it('сериализует режим строкой и сумму — целым числом', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('prepayment_threshold_mode', 'amount');
+    await ctx.settings.set('prepayment_threshold_amount', 250_000);
+
+    const rows = ctx.raw
+      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?) ORDER BY key')
+      .all('prepayment_threshold_amount', 'prepayment_threshold_mode') as {
+      key: string;
+      value: string;
+    }[];
+
+    expect(rows).toEqual([
+      { key: 'prepayment_threshold_amount', value: '250000' },
+      { key: 'prepayment_threshold_mode', value: 'amount' },
+    ]);
 
     ctx.close();
   });

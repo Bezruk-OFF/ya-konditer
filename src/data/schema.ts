@@ -92,6 +92,14 @@ export const TAX_MODES = ['none', 'npd'] as const;
 export const REVENUE_BASES = ['due_date', 'payment_date'] as const;
 
 /**
+ * Единица измерения порога предоплаты (правка №5). Порог задаётся либо
+ * процентом от суммы заказа, либо фиксированной суммой в рублях. Режим
+ * описывает единицу, а не включённость: выключение — значение `0` активного
+ * режима, отдельного `off` нет.
+ */
+export const PREPAYMENT_THRESHOLD_MODES = ['percent', 'amount'] as const;
+
+/**
  * Ключи настроек. Значения хранятся строками, реестр и разбор значений
  * живут в `src/data/settings.ts`. Схема ограничивает набор ключей, чтобы
  * опечатка в имени настройки не создавала «молча неработающий» параметр.
@@ -109,8 +117,14 @@ export const SETTINGS_KEYS = [
   'calendar_significant_dates_enabled',
   'revenue_basis',
   'prepayment_threshold',
-  // Этап 6: напоминания о заказах и онбординг.
-  'order_reminders_enabled',
+  // Правка №5: режим порога предоплаты (процент или фиксированная сумма)
+  // и сумма режима в копейках.
+  'prepayment_threshold_mode',
+  'prepayment_threshold_amount',
+  // Этап 6: онбординг и флаг запроса разрешения ОС. Глобальный ключ
+  // `order_reminders_enabled` удалён правкой №6: роль мастер-выключателя
+  // перешла к флагу заказа (`orders.reminder_enabled`). Его существующая
+  // строка в БД — legacy-архив (прецедент `packaging_cost_default`).
   'order_reminders_prompted',
   'onboarding_completed',
 ] as const;
@@ -126,6 +140,7 @@ export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 export type AddressLabel = (typeof ADDRESS_LABELS)[number];
 export type TaxMode = (typeof TAX_MODES)[number];
 export type RevenueBasis = (typeof REVENUE_BASES)[number];
+export type PrepaymentThresholdMode = (typeof PREPAYMENT_THRESHOLD_MODES)[number];
 export type SettingsKey = (typeof SETTINGS_KEYS)[number];
 
 // ─────────────────────────────────────────────────────────────────────────────

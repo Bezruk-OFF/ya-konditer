@@ -13,6 +13,7 @@ import { useOrderReminders, useSettings } from '@/features/orders/hooks';
 import {
   parseLaborRateToKopecks,
   parsePercentInput,
+  parsePrepaymentAmountInput,
   parseWholePercentInput,
   validationMessage,
 } from '@/features/orders/profileSettings';
@@ -435,13 +436,20 @@ function FinanceSettingsSection({
   settings: ReturnType<typeof useSettings>;
   api: ReturnType<typeof useOrdersStore>;
 }) {
-  const [editedThreshold, setEditedThreshold] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
   const [thresholdError, setThresholdError] = useState<string | null>(null);
   const [message, setMessage] = useState<SettingsMessage | null>(null);
   const [busy, setBusy] = useState(false);
 
   const basis = settings.values.revenue_basis;
-  const thresholdDraft = editedThreshold ?? String(settings.values.prepayment_threshold);
+  const mode = settings.values.prepayment_threshold_mode;
+  const isAmountMode = mode === 'amount';
+  // Производное значение вместо синхронизации эффектом: `null` — «не правил»,
+  // а поле показывает сохранённое значение активного режима.
+  const savedValue = isAmountMode
+    ? formatKopecks(settings.values.prepayment_threshold_amount, { withSymbol: false })
+    : String(settings.values.prepayment_threshold);
+  const thresholdDraft = draft ?? savedValue;
 
   const changeBasis = async (next: typeof basis) => {
     if (busy || next === basis) return;
@@ -450,8 +458,70 @@ function FinanceSettingsSection({
       await api.setSetting('revenue_basis', next);
       setMessage({
         text:
+  const changeMode = async (next: typeof mode) => {
+    if (busy || next === mode) return;
+    setBusy(true);
+    try {
+      await api.setSetting('prepayment_threshold_mode', next);
+      // Смена режима сбрасывает черновик: форма показывает сохранённое
+      // значение нового режима, а не ввод прежнего.
+      setDraft(null);
+      setThresholdError(null);
+      setMessage({
+        text:
+          next === 'amount'
+            ? 'Порог предоплаты задаётся фиксированной суммой.'
+            : 'Порог предоплаты задаётся процентом от суммы заказа.',
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить режим порога. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
           next === 'due_date'
             ? 'Выручка считается по сроку заказа.'
+
+    if (isAmountMode) {
+      const parsed = parsePrepaymentAmountInput(thresholdDraft);
+      if (parsed === null) {
+        setThresholdError('Введите сумму в рублях — например, 2 000.');
+        setMessage(null);
+        return;
+      }
+      setThresholdError(null);
+      setBusy(true);
+      try {
+        await api.setSetting('prepayment_threshold_amount', parsed);
+        setDraft(null);
+        setMessage({
+          text:
+            parsed === 0
+              ? 'Порог предоплаты отключён: мастер не будет подсказывать сумму.'
+              : `Порог предоплаты сохранён: ${formatKopecks(parsed)}.`,
+          tone: 'success',
+        });
+      } catch (caught) {
+        setMessage({
+          text:
+            validationMessage(caught) ??
+            writeErrorMessage(
+              caught,
+              'Не удалось сохранить порог. Ввод сохранён — попробуйте ещё раз.',
+            ),
+          tone: 'danger',
+        });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
             : 'Выручка считается по дате оплаты.',
         tone: 'success',
       });
@@ -477,7 +547,7 @@ function FinanceSettingsSection({
     setBusy(true);
     try {
       await api.setSetting('prepayment_threshold', parsed);
-      setEditedThreshold(null);
+      setDraft(null);
       setMessage({
         text:
           parsed === 0
@@ -513,6 +583,26 @@ function FinanceSettingsSection({
             <Chip
               label="По сроку"
               selected={basis === 'due_date'}
+          <Text style={styles.groupLabel}>Порог предоплаты</Text>
+          <View
+            accessibilityRole="radiogroup"
+            accessibilityLabel="Единица измерения порога предоплаты"
+            style={styles.chips}
+          >
+            <Chip
+              label="Процент"
+              selected={mode === 'percent'}
+              accessibilityHint="Порог задаётся процентом от суммы заказа"
+              onPress={() => void changeMode('percent')}
+            />
+            <Chip
+              label="Сумма, ₽"
+              selected={mode === 'amount'}
+              accessibilityHint="Порог задаётся фиксированной суммой"
+              onPress={() => void changeMode('amount')}
+            />
+          </View>
+
               accessibilityHint="Выручка попадает в период по дате срока заказа"
               onPress={() => void changeBasis('due_date')}
             />
@@ -529,17 +619,21 @@ function FinanceSettingsSection({
           </Text>
 
           <Field
-            label="Порог предоплаты, %"
+            label={isAmountMode ? 'Порог предоплаты, ₽' : 'Порог предоплаты, %'}
             value={thresholdDraft}
             onChangeText={(text) => {
-              setEditedThreshold(text);
+              setDraft(text);
               if (thresholdError !== null) setThresholdError(null);
             }}
-            keyboardType="number-pad"
+            keyboardType={isAmountMode ? 'decimal-pad' : 'number-pad'}
             error={thresholdError ?? undefined}
-            hint="Порог предоплаты, % от суммы заказа; 0 — не подсказывать. Мастер предложит внести эту долю."
+            hint={
+              isAmountMode
+                ? 'Фиксированная предоплата, ₽; 0 — не подсказывать. Мастер предложит эту сумму.'
+                : 'Порог предоплаты, % от суммы заказа; 0 — не подсказывать. Мастер предложит внести эту долю.'
+            }
             disabled={busy}
-            placeholder="Например, 50"
+            placeholder={isAmountMode ? 'Например, 2 000' : 'Например, 50'}
           />
 
           <Button

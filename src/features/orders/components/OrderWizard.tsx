@@ -84,7 +84,14 @@ export function OrderWizard({
   const { addresses, isLoading: addressesLoading } = useClientAddresses(draft.client?.id);
   const reasonSuggestions = useReasonSuggestions();
   const saveReasonPreset = useSaveReasonPreset();
-  const amounts = evaluateOrderDraft(draft, today, settings.values.prepayment_threshold);
+  // Агрегат порога собирается из снимка настроек: три вызова ниже используют
+  // один и тот же режим (процент или фиксированная сумма) без новых ключей кэша.
+  const prepaymentThreshold = {
+    mode: settings.values.prepayment_threshold_mode,
+    percent: settings.values.prepayment_threshold,
+    amount: settings.values.prepayment_threshold_amount,
+  };
+  const amounts = evaluateOrderDraft(draft, today, prepaymentThreshold);
   const isDirty = form.formState.isDirty;
   const saving = busy || quickBusy;
 
@@ -187,21 +194,13 @@ export function OrderWizard({
     amounts.issues.find((issue) => issue.field === field && attempted.includes(issue.step))
       ?.message;
   const advance = () => {
-    const issues = evaluateOrderDraft(
-      form.getValues(),
-      today,
-      settings.values.prepayment_threshold,
-    ).issues;
+    const issues = evaluateOrderDraft(form.getValues(), today, prepaymentThreshold).issues;
     setAttempted((prior) => (prior.includes(step) ? prior : [...prior, step]));
     moveTo(nextWizardStep(step, issues));
   };
   const save = async () => {
     if (submitInFlight.current || saving) return;
-    const evaluation = evaluateOrderDraft(
-      form.getValues(),
-      today,
-      settings.values.prepayment_threshold,
-    );
+    const evaluation = evaluateOrderDraft(form.getValues(), today, prepaymentThreshold);
     setAttempted([0, 1, 2]);
     if (!evaluation.input) {
       moveTo(evaluation.issues[0]?.step ?? 2);

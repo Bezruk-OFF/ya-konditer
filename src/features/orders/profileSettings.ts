@@ -46,6 +46,21 @@ export function parseLaborRateToKopecks(raw: string): Kopecks | null {
 }
 
 /**
+ * Разбирает ввод фиксированной суммы порога предоплаты в рублях.
+ *
+ * Хранение — целое число копеек (`nonNegativeIntegerSchema`), поэтому разбор
+ * делает доменный [`parseAmountToKopecks()`](../../domain/money.ts:62): терпимый
+ * к «2000», «2 000», «2000,50», «2 000 ₽». Отрицательная сумма не имеет смысла
+ * и отбрасывается здесь же — обёртка над тем же приёмом, что
+ * [`parseLaborRateToKopecks()`](#parseLaborRateToKopecks).
+ */
+export function parsePrepaymentAmountInput(raw: string): Kopecks | null {
+  const kopecks = parseAmountToKopecks(raw);
+  if (kopecks === null || kopecks < 0) return null;
+  return kopecks;
+}
+
+/**
  * Разбирает ввод целого процента (0..100) для настроек ЛК.
  *
  * Используется редакторами `target_margin_percent` (целевая маржа) и

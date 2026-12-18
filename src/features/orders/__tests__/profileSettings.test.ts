@@ -28,6 +28,7 @@ import { createOrderReminderService } from '../notificationService';
 import {
   parseLaborRateToKopecks,
   parsePercentInput,
+  parsePrepaymentAmountInput,
   parseWholePercentInput,
   validationMessage,
 } from '../profileSettings';
@@ -212,6 +213,19 @@ describe('ЛК: разбор ввода ставок (чистая логика)
     expect(parseLaborRateToKopecks('ставка')).toBeNull();
   });
 
+  it('переводит сумму порога предоплаты из рублей в целые копейки', () => {
+    expect(parsePrepaymentAmountInput('2000')).toBe(200_000);
+    expect(parsePrepaymentAmountInput('2000,50')).toBe(200_050);
+    expect(parsePrepaymentAmountInput('2 000 ₽')).toBe(200_000);
+    expect(parsePrepaymentAmountInput('0')).toBe(0);
+  });
+
+  it('отклоняет отрицательную и мусорную сумму порога', () => {
+    expect(parsePrepaymentAmountInput('')).toBeNull();
+    expect(parsePrepaymentAmountInput('-1')).toBeNull();
+    expect(parsePrepaymentAmountInput('сумма')).toBeNull();
+  });
+
   it('принимает целые проценты и отсекает дробные, отрицательные и мусор', () => {
     expect(parseWholePercentInput('30')).toBe(30);
     expect(parseWholePercentInput('0')).toBe(0);
@@ -289,6 +303,55 @@ describe('ЛК: сохранение настроек НПД и ставки т�
     expect(values.revenue_basis).toBe('payment_date');
     // 0 — не подсказывать: граница включительна и сохраняется как есть.
     expect(values.prepayment_threshold).toBe(0);
+  });
+
+  it('сохраняет режим и сумму порога предоплаты, не перечитывая заказы', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+    await api.loadOrders({});
+    const revisionBefore = api.getState().dataRevision;
+
+    // Режим пишется немедленно чипами, значение — кнопкой в активном ключе.
+    await api.setSetting('prepayment_threshold_mode', 'amount');
+    await api.setSetting('prepayment_threshold_amount', parsePrepaymentAmountInput('2 000') ?? 0);
+
+    const state = api.getState();
+    expect(state.settings.prepayment_threshold_mode).toBe('amount');
+    expect(state.settings.prepayment_threshold_amount).toBe(200_000);
+    // Прежний процент сохранён как значение процентного режима (обратная совместимость).
+    expect(state.settings.prepayment_threshold).toBe(50);
+    expect(state.dataRevision).toBe(revisionBefore);
+    expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
+  });
+
+  it('режим и сумма порога переживают перезапуск', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+    await api.setSetting('prepayment_threshold_mode', 'amount');
+    await api.setSetting('prepayment_threshold_amount', 200_000);
+
+    // Повторное чтение настроек возвращает сохранённые значения.
+    await api.loadSettings();
+    const values = api.getState().settings;
+    expect(values.prepayment_threshold_mode).toBe('amount');
+    expect(values.prepayment_threshold_amount).toBe(200_000);
+  });
+
+  it('отклоняет некорректную сумму порога из неотрицательной целочисленной схемы', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    await expect(api.setSetting('prepayment_threshold_amount', -1)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    expect(api.getState().settings.prepayment_threshold_amount).toBe(0);
   });
 
   it('отклоняет целевую маржу 100 и вне диапазона порога', async () => {

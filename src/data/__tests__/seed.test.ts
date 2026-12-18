@@ -253,7 +253,22 @@ describe('состав демо-данных', () => {
     expect(data.orders.length).toBeGreaterThan(0);
     expect(data.orderItems.length).toBeGreaterThan(0);
     expect(data.expenses.length).toBeGreaterThan(0);
-    expect(data.settings.length).toBe(12);
+    expect(data.settings.length).toBe(13);
+  });
+
+  it('не содержит удалённый глобальный ключ напоминаний (правка №6)', () => {
+    // Роль мастер-выключателя перешла к флагу заказа `orders.reminder_enabled`.
+    const keys = data.settings.map((setting) => setting.key);
+    expect(keys).not.toContain('order_reminders_enabled');
+    expect(keys).toContain('order_reminders_prompted');
+  });
+
+  it('содержит демо-значения режима порога предоплаты, совпадающие с реестром', () => {
+    // Правка №5: режим `percent` и сумма `0` — дефолты реестра настроек.
+    const settings = new Map(data.settings.map((setting) => [setting.key, setting.value]));
+
+    expect(settings.get('prepayment_threshold_mode')).toBe('percent');
+    expect(settings.get('prepayment_threshold_amount')).toBe('0');
   });
 
   it('покрывает все шесть статусов заказа', () => {

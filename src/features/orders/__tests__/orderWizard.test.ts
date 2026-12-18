@@ -53,7 +53,14 @@ function draft(overrides: Partial<OrderDraft> = {}): OrderDraft {
   };
 }
 
-const evaluate = (input: OrderDraft, threshold = 50) => evaluateOrderDraft(input, DAY, threshold);
+/** Агрегат порога процентов по умолчанию (прежнее поведение — 50 %). */
+const percentThreshold = (percent: number) => ({
+  mode: 'percent' as const,
+  percent,
+  amount: 0,
+});
+const evaluate = (input: OrderDraft, percent = 50) =>
+  evaluateOrderDraft(input, DAY, percentThreshold(percent));
 const fields = (input: OrderDraft) => evaluate(input).issues.map((issue) => issue.field);
 
 describe('черновик мастера заказа', () => {
@@ -207,6 +214,39 @@ describe('черновик мастера заказа', () => {
   it('проверяет обе границы окна и очищает адрес/окно при смене клиента, всю доставку при самовывозе', () => {
     const value = draft({
       fulfillment: 'delivery',
+  it('подсказывает предоплату по режиму: процент сохраняет прежний результат, сумма — фиксированные копейки', () => {
+    const value = draft({
+      discount: '100,05',
+      fulfillment: 'delivery',
+      delivery: {
+        addressId: null,
+        addressText: 'Центр, 10',
+        cost: '300,10',
+        windowFrom: '09:00',
+        windowTo: '11:00',
+      },
+    });
+    const amount = draft({ items: [{ ...newWizardItem(), name: 'Торт', unitPrice: '1000' }] });
+
+    // Режим percent воспроизводит прежний результат (160 004 = 50 % от 320 007).
+    expect(evaluateOrderDraft(value, DAY, percentThreshold(50)).suggestedPrepayment).toBe(160_004);
+
+    // Режим amount возвращает фиксированные копейки как заданы.
+    expect(
+      evaluateOrderDraft(amount, DAY, { mode: 'amount', percent: 0, amount: 200_000 })
+        .suggestedPrepayment,
+    ).toBe(200_000);
+
+    // Значение 0 в активном режиме выключает подсказку; при неполном черновике — null.
+    expect(
+      evaluateOrderDraft(amount, DAY, { mode: 'amount', percent: 0, amount: 0 })
+        .suggestedPrepayment,
+    ).toBeNull();
+    expect(
+      evaluateOrderDraft({ ...amount, items: [] }, DAY, percentThreshold(50)).suggestedPrepayment,
+    ).toBeNull();
+  });
+
       delivery: {
         addressId: null,
         addressText: 'Центр',

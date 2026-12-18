@@ -9,12 +9,9 @@ import {
 import { RepositoryError } from '@/data/repositories/types';
 import { fulfillmentSchema, paymentMethodSchema, unitSchema } from '@/data/repositories/validation';
 import { calculateOrderBalance } from '@/domain/balance';
-import {
-  formatKopecks,
-  lineTotalKopecks,
-  parseAmountToKopecks,
-  percentOfKopecks,
-} from '@/domain/money';
+import { formatKopecks, lineTotalKopecks, parseAmountToKopecks } from '@/domain/money';
+import { suggestedPrepayment as suggestPrepayment } from '@/domain/prepayment';
+import type { PrepaymentThreshold } from '@/domain/prepayment';
 import { isDateOnly, parseDateOnly, toDateOnly, type DateOnly } from '@/lib/dates';
 
 export const WIZARD_STEPS = ['Клиент', 'Позиции', 'Получение и оплата'] as const;
@@ -266,7 +263,7 @@ function itemNumbers(item: WizardItem) {
 export function evaluateOrderDraft(
   draft: OrderDraft,
   today: DateOnly,
-  prepaymentThreshold: number,
+  threshold: PrepaymentThreshold,
 ) {
   const issues: WizardIssue[] = [];
   function issue(step: WizardStep, field: WizardField, message: string) {
@@ -400,10 +397,7 @@ export function evaluateOrderDraft(
           },
           today,
         );
-  const suggestedPrepayment =
-    totalAmount !== null && prepaymentThreshold > 0
-      ? percentOfKopecks(totalAmount, prepaymentThreshold)
-      : null;
+  const suggestedPrepayment = suggestPrepayment(totalAmount, threshold);
   const input: CreateOrderInput | null =
     issues.length === 0 && clientId
       ? {

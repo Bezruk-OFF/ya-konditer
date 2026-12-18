@@ -25,7 +25,7 @@ import { z } from 'zod';
 import { DEFAULT_TAX_SETTINGS } from '@/domain/tax';
 
 import { SETTINGS_KEYS, settings } from './schema';
-import type { RevenueBasis, SettingsKey, TaxMode } from './schema';
+import type { PrepaymentThresholdMode, RevenueBasis, SettingsKey, TaxMode } from './schema';
 import { RepositoryError } from './repositories/types';
 import type { SqlExecutor } from './repositories/types';
 
@@ -58,6 +58,17 @@ export interface SettingsValues {
   revenue_basis: RevenueBasis;
   /** Целые проценты от 0 до 100; 0 выключает подсказку о предоплате. */
   prepayment_threshold: number;
+  /**
+   * Единица измерения порога предоплаты (правка №5): проценты или фиксированная
+   * сумма. Дефолт `percent` воспроизводит прежнее поведение: установка с
+   * `prepayment_threshold = 70` показывает те же 70 %.
+   */
+  prepayment_threshold_mode: PrepaymentThresholdMode;
+  /**
+   * Фиксированная сумма порога в копейках `≥ 0`; `0` — не подсказывать
+   * (применяется при `prepayment_threshold_mode = amount`).
+   */
+  prepayment_threshold_amount: number;
   tax_in_net_profit: boolean;
   /** Неотрицательное безопасное целое, копейки в час. */
   labor_rate_per_hour: number;
@@ -215,6 +226,20 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     defaultValue: 'due_date',
     parseRaw: (raw) => (raw === 'due_date' || raw === 'payment_date' ? raw : null),
     serialize: (value) => value,
+  },
+  prepayment_threshold_mode: {
+    schema: z.enum(['percent', 'amount']),
+    // Дефолт воспроизводит текущее поведение: порог задаётся процентом.
+    defaultValue: 'percent',
+    parseRaw: (raw) => (raw === 'percent' || raw === 'amount' ? raw : null),
+    serialize: (value) => value,
+  },
+  prepayment_threshold_amount: {
+    schema: nonNegativeIntegerSchema,
+    // 0 — подсказка выключена (как `prepayment_threshold = 0` в режиме процентов).
+    defaultValue: 0,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
+    serialize: (value) => String(value),
   },
   prepayment_threshold: {
     schema: integerPercentSchema,
