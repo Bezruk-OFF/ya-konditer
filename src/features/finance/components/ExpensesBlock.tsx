@@ -80,8 +80,6 @@ export function ExpensesBlock({
         <EmptyState
           title="Общих расходов пока нет"
           description="Добавьте расход — аренду, рекламу, ингредиенты вне заказа. Он сразу попадёт в прибыль периода."
-          actionTitle="Добавить расход"
-          onAction={onAdd}
         />
       ) : (
         <View style={styles.list}>

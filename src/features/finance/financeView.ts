@@ -578,3 +578,29 @@ export function orderExpenseLines(model: OrderExpensesModel): BreakdownLine[] {
 
   return lines;
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Единый CTA в блоках расходов (правка №4)
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Вид блока расходов: затраты заказа или общие расходы периода. */
+export type ExpenseBlockKind = 'order' | 'period';
+
+/**
+ * Единственная точка CTA действия в блоке расходов (правка №4).
+ *
+ * Правило: у блока расходов ровно один CTA — постоянная нижняя кнопка,
+ * видимая и в пустом состоянии, и при наличии строк. Пустое состояние
+ * объясняет следующий шаг текстом и CTA НЕ дублирует.
+ */
+export interface ExpenseBlockAction {
+  /** Видна ли постоянная нижняя кнопка в любом состоянии блока. */
+  readonly persistent: true;
+  /** Показывает ли пустое состояние собственную кнопку действия. */
+  readonly emptyStateAction: false;
+}
+
+/** Метаданные CTA блока расходов: одно действие на блок, без дубля в пустом состоянии. */
+export function expenseBlockAction(_kind: ExpenseBlockKind): ExpenseBlockAction {
+  return { persistent: true, emptyStateAction: false };
+}

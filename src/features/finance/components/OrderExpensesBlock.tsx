@@ -128,8 +128,6 @@ export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBloc
         <EmptyState
           title="Затрат по заказу пока нет"
           description="Добавьте упаковку, декор или доставку — они войдут в полную себестоимость заказа и в прибыль периода."
-          actionTitle="Добавить затрату"
-          onAction={openAdd}
         />
       ) : (
         <View style={styles.list}>
