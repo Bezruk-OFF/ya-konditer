@@ -102,12 +102,12 @@ describe('сервис напоминаний заказов: syncOrder', () => 
 
     await service.syncOrder(orderId);
 
+    // Дефолт заказа: reminderEnabled = true, daysBefore = 1 → advance и due_day.
     expect(fake.plans.map((plan) => plan.data)).toEqual([
       { kind: 'orderDue', orderId },
       { kind: 'orderDue', orderId },
-      { kind: 'orderDue', orderId },
     ]);
-    expect(await idsOf(ctx, orderId)).toEqual(['n-1', 'n-2', 'n-3']);
+    expect(await idsOf(ctx, orderId)).toEqual(['n-1', 'n-2']);
 
     ctx.close();
   });
@@ -121,8 +121,8 @@ describe('сервис напоминаний заказов: syncOrder', () => 
     await service.syncOrder(orderId);
     await service.syncOrder(orderId);
 
-    expect(fake.cancelled).toEqual(['n-1', 'n-2', 'n-3']);
-    expect(await idsOf(ctx, orderId)).toEqual(['n-4', 'n-5', 'n-6']);
+    expect(fake.cancelled).toEqual(['n-1', 'n-2']);
+    expect(await idsOf(ctx, orderId)).toEqual(['n-3', 'n-4']);
 
     ctx.close();
   });
@@ -137,7 +137,7 @@ describe('сервис напоминаний заказов: syncOrder', () => 
     await ctx.orders.changeStatus(orderId, { to: 'cancelled', expectedStatus: 'in_progress' });
     await service.syncOrder(orderId);
 
-    expect(fake.cancelled).toEqual(['n-1', 'n-2', 'n-3']);
+    expect(fake.cancelled).toEqual(['n-1', 'n-2']);
     expect(await idsOf(ctx, orderId)).toEqual([]);
 
     ctx.close();
@@ -161,17 +161,18 @@ describe('сервис напоминаний заказов: syncOrder', () => 
     ctx.close();
   });
 
-  it('выключенный order_reminders_enabled ведёт себя как removeOrder', async () => {
+  it('выключенный per-order флаг ведёт себя как removeOrder', async () => {
     const ctx = createTestContext();
     const orderId = await seedOrder(ctx);
     const fake = createFakeAdapter();
     const planned = makeService(ctx, fake);
     await planned.syncOrder(orderId);
 
-    await ctx.settings.set('order_reminders_enabled', false);
+    // Правка №6: источник — флаг заказа, а не глобальный ключ.
+    await ctx.orders.update(orderId, { reminderEnabled: false });
     await planned.syncOrder(orderId);
 
-    expect(fake.cancelled).toEqual(['n-1', 'n-2', 'n-3']);
+    expect(fake.cancelled).toEqual(['n-1', 'n-2']);
     expect(await idsOf(ctx, orderId)).toEqual([]);
 
     ctx.close();
@@ -182,15 +183,15 @@ describe('сервис напоминаний заказов: reconcileAll', () 
   it('пересоздаёт недостающее и сохраняет живые идентификаторы', async () => {
     const ctx = createTestContext();
     const orderId = await seedOrder(ctx);
-    await ctx.orders.setNotificationIds(orderId, ['n-1', 'n-2', 'n-3']);
+    await ctx.orders.setNotificationIds(orderId, ['n-1', 'n-2']);
     // ОС потеряла уведомления: запланированных нет.
     const fake = createFakeAdapter({ scheduledIds: [] });
     const service = makeService(ctx, fake);
 
     await service.reconcileAll();
 
-    expect(fake.plans).toHaveLength(3);
-    expect(await idsOf(ctx, orderId)).toEqual(['n-1', 'n-2', 'n-3']);
+    expect(fake.plans).toHaveLength(2);
+    expect(await idsOf(ctx, orderId)).toEqual(['n-1', 'n-2']);
 
     ctx.close();
   });
@@ -198,14 +199,14 @@ describe('сервис напоминаний заказов: reconcileAll', () 
   it('отменяет осиротевшее уведомление и сохраняет живые', async () => {
     const ctx = createTestContext();
     const orderId = await seedOrder(ctx);
-    await ctx.orders.setNotificationIds(orderId, ['n-1', 'n-2', 'n-3']);
-    const fake = createFakeAdapter({ scheduledIds: ['n-1', 'n-2', 'n-3', 'orphan'] });
+    await ctx.orders.setNotificationIds(orderId, ['n-1', 'n-2']);
+    const fake = createFakeAdapter({ scheduledIds: ['n-1', 'n-2', 'orphan'] });
     const service = makeService(ctx, fake);
 
     await service.reconcileAll();
 
     expect(fake.cancelled).toEqual(['orphan']);
-    expect(await idsOf(ctx, orderId)).toEqual(['n-1', 'n-2', 'n-3']);
+    expect(await idsOf(ctx, orderId)).toEqual(['n-1', 'n-2']);
 
     ctx.close();
   });
@@ -224,12 +225,12 @@ describe('сервис напоминаний заказов: reconcileAll', () 
     ctx.close();
   });
 
-  it('при выключенном переключателе снимает все уведомления', async () => {
+  it('при выключенном per-order флаге снимает уведомления заказа', async () => {
     const ctx = createTestContext();
     const orderId = await seedOrder(ctx);
-    await ctx.orders.setNotificationIds(orderId, ['n-1', 'n-2', 'n-3']);
-    await ctx.settings.set('order_reminders_enabled', false);
-    const fake = createFakeAdapter({ scheduledIds: ['n-1', 'n-2', 'n-3'] });
+    await ctx.orders.setNotificationIds(orderId, ['n-1', 'n-2']);
+    await ctx.orders.update(orderId, { reminderEnabled: false });
+    const fake = createFakeAdapter({ scheduledIds: ['n-1', 'n-2'] });
     const service = makeService(ctx, fake);
 
     await service.reconcileAll();

@@ -30,7 +30,8 @@ export function rowToReminderOrder(row: OrderReminderRow): OrderReminderOrder {
     status: row.status,
     dueDate: row.dueDate,
     dueTime: row.dueTime,
-    paid: row.paid,
+    reminderEnabled: row.reminderEnabled,
+    reminderDaysBefore: row.reminderDaysBefore,
     clientName: row.clientName,
   };
 }
@@ -43,7 +44,7 @@ export interface OrderReminderPlan extends NotificationPlan {
   date: DateOnly;
 }
 
-/** Планы напоминаний заказа: `0..3` штук, отсортированы по дню показа. */
+/** Планы напоминаний заказа: `0..2` штук, отсортированы по дню показа. */
 export function orderReminderPlans(row: OrderReminderRow, today: DateOnly): OrderReminderPlan[] {
   return orderReminders(rowToReminderOrder(row), { today }).map((descriptor) => ({
     kind: descriptor.kind,

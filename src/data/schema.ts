@@ -562,6 +562,17 @@ export const orders = sqliteTable(
      */
     reason: text('reason'),
     note: text('note'),
+    /**
+     * Нужно ли напоминание о сроке для этого заказа (правка №6). Per-order
+     * настройка: управляется из карточки заказа, а не глобальным ключом.
+     * Дефолт `true` воспроизводит прежнее поведение.
+     */
+    reminderEnabled: integer('reminder_enabled', { mode: 'boolean' }).notNull().default(true),
+    /**
+     * За сколько дней до срока показать напоминание вида `advance` (правка №6).
+     * Целое ≥ 0; `0` — только день выдачи. Дефолт `1` сохраняет «за день».
+     */
+    reminderDaysBefore: integer('reminder_days_before').notNull().default(1),
     /** [premium] UUID. Нужны, чтобы отменять уведомления при смене срока. */
     notificationIds: text('notification_ids', { mode: 'json' })
       .$type<string[]>()

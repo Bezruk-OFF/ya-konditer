@@ -328,59 +328,37 @@ export function useProductOptions() {
 }
 
 /**
- * Управление напоминаниями о заказах (этап 6, §8.4).
+ * Разрешение ОС на напоминания о заказах (этап 6, §8.4; правка №6).
  *
- * Тонкая обёртка над настройками и сервисом напоминаний: значение
- * `order_reminders_enabled` берётся из общего снимка настроек, включение
- * запрашивает разрешение ОС (с объяснением на экране профиля), выключение
- * снимает созданные уведомления через сверку. `permissionGranted` равен `null`,
- * пока разрешение не проверялось, — тогда экран покажет «Нужно разрешение»,
- * не выдавая «да» за «ещё не спрашивали».
+ * Глобального переключателя `order_reminders_enabled` больше нет: пер-order
+ * настройка живёт в карточке заказа. Хук отвечает только за **разрешение ОС**:
+ * `permissionGranted` равен `null`, пока разрешение не проверялось, — тогда
+ * экран покажет «Нужно разрешение», не выдавая «да» за «ещё не спрашивали».
+ * Запрос разрешения фиксирует `order_reminders_prompted` (отличает «отклонил
+ * ранее» от «ещё не спрашивали»).
  */
 export function useOrderReminders(): {
-  enabled: boolean;
   permissionGranted: boolean | null;
   busy: boolean;
-  setEnabled: (value: boolean) => Promise<void>;
   requestPermission: () => Promise<boolean>;
 } {
   const service = useOrdersService();
   const api = useOrdersStore();
-  const enabled = useSetting('order_reminders_enabled');
   const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  const inFlight = useRef(false);
 
   const requestPermission = useCallback(async (): Promise<boolean> => {
-    const granted = await service.reminders.requestPermission();
-    setPermissionGranted(granted);
-    return granted;
-  }, [service]);
+    setBusy(true);
+    try {
+      const granted = await service.reminders.requestPermission();
+      setPermissionGranted(granted);
+      // Флаг «разрешение запрашивалось» сохраняется на экране профиля.
+      await api.setSetting('order_reminders_prompted', true);
+      return granted;
+    } finally {
+      setBusy(false);
+    }
+  }, [api, service]);
 
-  const setEnabled = useCallback(
-    async (value: boolean): Promise<void> => {
-      if (inFlight.current) return;
-      inFlight.current = true;
-      setBusy(true);
-      try {
-        if (value) {
-          // Разрешение запрашивается в контексте первого включения (§6.2).
-          const granted = await service.reminders.requestPermission();
-          setPermissionGranted(granted);
-          await api.setSetting('order_reminders_prompted', true);
-          await api.setSetting('order_reminders_enabled', true);
-        } else {
-          await api.setSetting('order_reminders_enabled', false);
-          // Выключение снимает уже созданные уведомления (§8.3).
-          await service.reminders.reconcileAll();
-        }
-      } finally {
-        inFlight.current = false;
-        setBusy(false);
-      }
-    },
-    [api, service],
-  );
-
-  return { enabled, permissionGranted, busy, setEnabled, requestPermission };
+  return { permissionGranted, busy, requestPermission };
 }

@@ -1,21 +1,23 @@
 /**
  * Напоминания о сроках заказов — чистый расчёт домена (этап 6, §5
- * `plans/STAGE-6-NOTIFICATIONS.md`).
+ * `plans/STAGE-6-NOTIFICATIONS.md`; правка №6 `plans/EDIT-2-REMINDERS.md`).
  *
  * Модуль намеренно не знает ни о `expo-notifications`, ни о базе: он определяет,
  * **какие** уведомления положены заказу и **когда** их показывать. Нативный
  * вызов и канал — вне домена (общий адаптер `src/features/notifications/`).
  *
- * Три вида напоминаний с фиксированными смещениями (§5.1):
+ * Два вида напоминаний, привязанных к per-order настройкам заказа:
  *
- * | Вид              | Когда планируется                        | День   |
- * | ---------------- | ---------------------------------------- | ------ |
- * | `day_before`     | всегда, для заказов в работе             | −1 день|
- * | `due_day`        | всегда, для заказов в работе             | 0      |
- * | `no_prepayment`  | только при отсутствии предоплаты (`paid = 0`) | −2 дня |
+ * | Вид       | Когда планируется                         | День показа                       |
+ * | --------- | ----------------------------------------- | --------------------------------- |
+ * | `due_day` | всегда, когда напоминание заказа включено | `due_date`                        |
+ * | `advance` | только когда `reminder_days_before > 0`   | `due_date − reminder_days_before` |
  *
  * Ключевые правила:
  *
+ * - **флаг заказа заменяет глобальный переключатель.** `reminderEnabled === false`
+ *   даёт пустой список — это новое правило правки №6: управление напоминаниями
+ *   перенесено из профиля в карточку заказа;
  * - **терминальные статусы не напоминают.** `delivered` и `cancelled` дают
  *   пустой список. Предикат [`isOrderReminderCounted()`](#) сформулирован явно,
  *   а не через [`isActiveStatus()`](../domain/orderStatus.ts:1): будущая правка
@@ -26,8 +28,9 @@
  * - **даты — календарные** (`YYYY-MM-DD`) и считаются через
  *   [`addDaysToDateOnly()`](../lib/dates.ts:80), без арифметики `Date`:
  *   смена часового пояса не сдвигает день;
- * - **«отсутствие предоплаты» = `paid = 0`** (решение §5.3): порог
- *   `prepayment_threshold` — подсказка формы мастера, а не критерий напоминания.
+ * - **вид `no_prepayment` удалён** вместе с входом `paid`: он дублировал раннее
+ *   напоминание и зависел от платежей. Если нужен более ранний сигнал, кондитер
+ *   задаёт большее `reminder_days_before`.
  *
  * Модуль чистый: `today` передаётся параметром, поэтому покрыт юнит-тестами
  * без устройства.
@@ -37,32 +40,19 @@ import { addDaysToDateOnly, isDateOnly, parseDateOnly } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { isTimeOnly } from '@/lib/time';
 
-import type { Kopecks } from './money';
 import type { OrderStatus } from './orderStatus';
 
 /** Час местного времени для напоминаний в дни без `due_time` (§5.3, A4). */
 export const DEFAULT_REMINDER_HOUR = 9;
 
-/** Вид напоминания о сроке заказа. */
-export type OrderReminderKind = 'day_before' | 'due_day' | 'no_prepayment';
-
-/** Порядок видов в результате: от раннего к позднему по календарному дню. */
-const KIND_ORDER: readonly OrderReminderKind[] = ['no_prepayment', 'day_before', 'due_day'];
-
 /**
- * Смещение дня показа от срока выдачи, в днях (§5.3). Значения фиксированы
- * спецификацией и не настраиваются: второй «реестр смещений» не вводится.
+ * Вид напоминания о сроке заказа.
+ *
+ * `due_day` — день выдачи; `advance` — «заранее», за `reminder_days_before`
+ * дней до срока (правка №6). Прежний `day_before` заменён настраиваемым
+ * `advance`, вид `no_prepayment` удалён.
  */
-const KIND_OFFSET: Record<OrderReminderKind, number> = {
-  no_prepayment: -2,
-  day_before: -1,
-  due_day: 0,
-};
-
-/** Вид `no_prepayment` — единственный, зависящий от предоплаты. */
-function usesPayment(kind: OrderReminderKind): boolean {
-  return kind === 'no_prepayment';
-}
+export type OrderReminderKind = 'due_day' | 'advance';
 
 /** Заказ в объёме, нужном для расчёта напоминаний (§5.2). */
 export interface OrderReminderOrder {
@@ -71,8 +61,10 @@ export interface OrderReminderOrder {
   dueDate: DateOnly;
   /** Желаемое время выдачи `HH:mm` или `null`. */
   dueTime: string | null;
-  /** Σ платежей заказа (оплачено). Вход — готовое число, не формула. */
-  paid: Kopecks;
+  /** Флаг заказа `orders.reminder_enabled`: нужно ли напоминание. */
+  reminderEnabled: boolean;
+  /** Число дней до срока `orders.reminder_days_before`, целое ≥ 0. */
+  reminderDaysBefore: number;
   /** Имя клиента для текста уведомления. */
   clientName: string;
 }
@@ -110,16 +102,10 @@ export function isOrderReminderCounted(order: Pick<OrderReminderOrder, 'status'>
   return order.status !== 'delivered' && order.status !== 'cancelled';
 }
 
-/** Тексты уведомлений. Точные строки — константы модуля (§5.1). */
-function reminderBody(kind: OrderReminderKind): string {
-  switch (kind) {
-    case 'day_before':
-      return 'Завтра срок выдачи';
-    case 'due_day':
-      return 'Сегодня срок выдачи';
-    case 'no_prepayment':
-      return 'Нет предоплаты: до выдачи 2 дня';
-  }
+/** Тексты уведомлений. Точные строки — правило домена (§4.1 правки №6). */
+function reminderBody(kind: OrderReminderKind, daysBefore: number): string {
+  if (kind === 'due_day') return 'Сегодня срок выдачи';
+  return daysBefore === 1 ? 'Завтра срок выдачи' : `Срок выдачи через ${daysBefore} дн.`;
 }
 
 /** Заголовок: «Срок заказа: <клиент>» (§5.1). */
@@ -130,25 +116,30 @@ function reminderTitle(clientName: string): string {
 /**
  * Календарный день показа вида или `null`, если вид не полагается.
  *
- * `null` возвращается для терминальных статусов, для `no_prepayment` при
- * внесённой предоплате и для некорректного срока. Прошедшее время здесь
- * **не** отсекается — это делает вызывающий код по `today`.
+ * `null` возвращается для терминальных статусов, при выключенном флаге заказа,
+ * для вида `advance` при `reminder_days_before = 0` и для некорректного срока.
+ * Прошедшее время здесь **не** отсекается — это делает вызывающий код по `today`.
  */
 function reminderDay(order: OrderReminderOrder, kind: OrderReminderKind): DateOnly | null {
   if (!isOrderReminderCounted(order)) return null;
+  if (!order.reminderEnabled) return null;
   if (!isDateOnly(order.dueDate)) return null;
-  if (usesPayment(kind) && order.paid > 0) return null;
 
-  const offset = KIND_OFFSET[kind];
-  return offset === 0 ? order.dueDate : addDaysToDateOnly(order.dueDate, offset);
+  if (kind === 'due_day') return order.dueDate;
+
+  // `advance` полагается только при положительном числе дней; сам параметр
+  // задаёт и вид, и его день — второй формулы нет.
+  const days = order.reminderDaysBefore;
+  if (!Number.isSafeInteger(days) || days <= 0) return null;
+  return addDaysToDateOnly(order.dueDate, -days);
 }
 
 /**
  * Момент запуска для дня показа: час либо из `due_time`, если оно задано
  * и валидно, иначе — `hour` (по умолчанию 9:00). `null` — день некорректен.
  *
- * `useTime` включается только для видов `day_before` и `due_day`: вид
- * `no_prepayment` не привязан к времени выдачи и всегда показывается в 9:00.
+ * `useTime` включается только для вида `due_day`: `advance` не привязан
+ * к времени выдачи и всегда показывается в 9:00.
  */
 function reminderMomentFor(
   day: DateOnly,
@@ -189,16 +180,17 @@ export function orderReminderMoment(
   if (day < options.today) return null;
 
   const hour = options.hour ?? DEFAULT_REMINDER_HOUR;
-  const useTime = kind === 'day_before' || kind === 'due_day';
+  const useTime = kind === 'due_day';
   return reminderMomentFor(day, order, hour, useTime);
 }
 
 /**
- * Полный список напоминаний заказа: `0..3` элемента, отсортированы по дню.
+ * Полный список напоминаний заказа: `0..2` элемента, отсортированы по дню.
  *
- * Инварианты (§5.2): длина `0..3`; порядок — по возрастанию `date`;
- * `delivered`/`cancelled` → `[]`; `paid > 0` → нет вида `no_prepayment`;
- * заказ со сроком в прошлом → `[]`; одинаковые `date` и `kind` не дублируются.
+ * Инварианты (§4.2 правки №6): длина `0..2`; порядок — по возрастанию `date`;
+ * `delivered`/`cancelled` → `[]`; `reminderEnabled === false` → `[]`;
+ * `reminder_days_before === 0` → ровно один `due_day`; заказ со сроком
+ * в прошлом → `[]`; одинаковые `date`/`kind` не дублируются.
  */
 export function orderReminders(
   order: OrderReminderOrder,
@@ -206,7 +198,7 @@ export function orderReminders(
 ): OrderReminderDescriptor[] {
   const descriptors: OrderReminderDescriptor[] = [];
 
-  for (const kind of KIND_ORDER) {
+  for (const kind of ['advance', 'due_day'] as const) {
     const day = reminderDay(order, kind);
     if (day === null) continue;
     if (day < options.today) continue;
@@ -220,7 +212,7 @@ export function orderReminders(
       date: day,
       moment,
       title: reminderTitle(order.clientName),
-      body: reminderBody(kind),
+      body: reminderBody(kind, order.reminderDaysBefore),
       data: { kind: 'orderDue', orderId: order.id },
     });
   }

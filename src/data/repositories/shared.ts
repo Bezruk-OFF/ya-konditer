@@ -135,6 +135,13 @@ export interface OrderDetail {
   /** Необязательный снимок повода заказа (решение №7); `null` — повод не задан. */
   reason: string | null;
   note: string | null;
+  /**
+   * Нужно ли напоминание о сроке для этого заказа (`orders.reminder_enabled`).
+   * Per-order настройка правки №6; управляется из карточки заказа.
+   */
+  reminderEnabled: boolean;
+  /** За сколько дней до срока напомнить (`orders.reminder_days_before`), целое ≥ 0. */
+  reminderDaysBefore: number;
   notificationIds: string[];
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
@@ -150,9 +157,9 @@ export interface OrderDetail {
 }
 
 /**
- * Заказ в объёме сверки напоминаний (этап 6, §8.1).
+ * Заказ в объёме сверки напоминаний (этап 6, §8.1; правка №6).
  *
- * Отличие от `OrderSummary` — `paid` (Σ платежей) и `notificationIds`.
+ * Отличие от `OrderSummary` — per-order настройки напоминаний и `notificationIds`.
  * Служит входом сверки: читает все заказы, включая терминальные, одним
  * запросом; расчёт напоминаний ведёт домен [`orderReminders.ts`](../../domain/orderReminders.ts:1).
  */
@@ -162,8 +169,10 @@ export interface OrderReminderRow {
   dueDate: DateOnly;
   dueTime: string | null;
   clientName: string;
-  /** Σ платежей заказа, копейки: вход правила «нет предоплаты». */
-  paid: Kopecks;
+  /** Флаг заказа `orders.reminder_enabled`. */
+  reminderEnabled: boolean;
+  /** Число дней до срока `orders.reminder_days_before`, целое ≥ 0. */
+  reminderDaysBefore: number;
   /** Текущие идентификаторы уведомлений заказа (`orders.notification_ids`). */
   notificationIds: string[];
 }
@@ -263,15 +272,6 @@ export interface CreateOrderInput {
   prepayment?: AddPaymentInput | null;
 }
 
-/** Направление сортировки по сроку. */
-export type SortDirection = 'due_asc' | 'due_desc';
-
-/** Фильтры списка заказов. */
-export interface OrderFilters {
-  /** Без ограничений по статусу передаётся `undefined`, а не пустой массив. */
-  statuses?: OrderStatus[];
-  /** Включительная нижняя граница срока выдачи. */
-  dueFrom?: DateOnly;
 /**
  * Вход обновления заказа (правка №1). Отсутствующий ключ — «не менять».
  *
@@ -298,6 +298,15 @@ export interface UpdateOrderInput {
   reminderDaysBefore?: number;
 }
 
+/** Направление сортировки по сроку. */
+export type SortDirection = 'due_asc' | 'due_desc';
+
+/** Фильтры списка заказов. */
+export interface OrderFilters {
+  /** Без ограничений по статусу передаётся `undefined`, а не пустой массив. */
+  statuses?: OrderStatus[];
+  /** Включительная нижняя граница срока выдачи. */
+  dueFrom?: DateOnly;
   /** Включительная верхняя граница срока выдачи. */
   dueTo?: DateOnly;
   /** Поисковая строка: имя клиента или телефон. */
@@ -479,6 +488,8 @@ export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null
     customerType: row.customerType,
     reason: row.reason,
     note: row.note,
+    reminderEnabled: row.reminderEnabled,
+    reminderDaysBefore: row.reminderDaysBefore,
     notificationIds: row.notificationIds ?? [],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

@@ -29,7 +29,7 @@ import {
   toSimpleStatus,
 } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
-import { lineTotalKopecks, parseAmountToKopecks, sumKopecks } from '@/domain/money';
+import { formatKopecks, lineTotalKopecks, parseAmountToKopecks } from '@/domain/money';
 import type { Kopecks } from '@/domain/money';
 import { orderMargin } from '@/domain/margin';
 import { isOrderReminderCounted, orderReminders } from '@/domain/orderReminders';
@@ -346,15 +346,13 @@ export function orderStatusLabel(status: OrderStatus): string {
 /** Состояние блока напоминаний в карточке. */
 export type OrderReminderState = 'active' | 'disabled' | 'needs_permission' | 'finished' | 'past';
 
-/** Готовая модель блока напоминаний: состояние, тексты и доступность действия. */
+/** Готовая модель блока напоминаний: состояние и тексты. */
 export interface OrderReminderView {
   state: OrderReminderState;
   /** Заголовок состояния. */
   title: string;
   /** Поясняющая подпись «человеческим» языком. */
   detail: string;
-  /** Доступно ли ручное действие «Обновить напоминания». */
-  canRefresh: boolean;
 }
 
 /** Заказ в объёме, нужном блоку напоминаний карточки. */
@@ -364,8 +362,10 @@ export interface OrderReminderInput {
   status: OrderStatus;
   dueDate: DateOnly;
   dueTime: string | null;
-  /** Σ платежей заказа (оплачено), копейки. */
-  paid: Kopecks;
+  /** Флаг заказа `orders.reminder_enabled` (правка №6). */
+  reminderEnabled: boolean;
+  /** Число дней до срока `orders.reminder_days_before`. */
+  reminderDaysBefore: number;
   clientName: string;
 }
 
@@ -373,7 +373,10 @@ export interface OrderReminderInput {
 export interface OrderReminderViewOptions {
   /** Местный «сегодня»: по нему отсекаются прошедшие напоминания. */
   today: DateOnly;
-  /** `settings.order_reminders_enabled`. */
+  /**
+   * Флаг напоминания заказа (`orders.reminder_enabled`, правка №6).
+   * Управляется из карточки, а не глобальным ключом профиля.
+   */
   enabled: boolean;
   /**
    * Состояние разрешения ОС: `null` — ещё не проверяли, `true`/`false` —
@@ -382,12 +385,11 @@ export interface OrderReminderViewOptions {
   permissionGranted?: boolean | null;
 }
 
-/** Фраза одного вида напоминания для подписи блока. */
-const KIND_PHRASES: Record<OrderReminderKind, string> = {
-  no_prepayment: 'за 2 дня, если нет предоплаты',
-  day_before: 'за день до срока',
-  due_day: 'в день выдачи',
-};
+/** Подпись блока по виду и настройке заказа (правка №6). */
+function reminderPhrase(kind: OrderReminderKind, daysBefore: number): string {
+  if (kind === 'due_day') return 'в день выдачи';
+  return daysBefore === 1 ? 'за день до срока' : `за ${daysBefore} дн. до срока`;
+}
 
 /** Склеивает фразы по-русски: «а», «а и б», «а, б и в». */
 function joinPhrases(phrases: readonly string[]): string {
@@ -399,15 +401,14 @@ function joinPhrases(phrases: readonly string[]): string {
  * Модель блока «Напоминания» карточки.
  *
  * Порядок состояний отражает приоритет сообщения:
- * 1. выключенный переключатель (`disabled`) — понятно и без расчёта;
+ * 1. выключенный флаг заказа (`disabled`) — понятно и без расчёта;
  * 2. завершённый заказ (`finished`) — напоминаний нет и не будет;
  * 3. нет разрешения ОС (`needs_permission`) — напоминания не придут;
  * 4. прошедший срок (`past`) — планировать нечего;
  * 5. иначе — `active` с перечнем видов, которые придут.
  *
- * Действие «Обновить напоминания» доступно, когда заказ ещё в работе и
- * напоминания включены: это ручная пересборка на случай правки статуса или сбоя
- * (§9.1). При выключенных напоминаниях и завершённом заказе действия нет.
+ * Ручного действия «Обновить напоминания» больше нет (правка №2): пересборку
+ * выполняет системный `syncOrder` после осмысленных изменений.
  */
 export function orderReminderView(
   order: OrderReminderInput,
@@ -415,12 +416,14 @@ export function orderReminderView(
 ): OrderReminderView {
   const counted = isOrderReminderCounted(order);
 
-  if (!options.enabled) {
+  // Флаг заказа приходит и в опции, и в самом заказе (правка №6). Выключение
+  // любого из них трактуется как «напоминание выключено» — состояние не
+  // зависит от того, какой из источников проверен первым.
+  if (!options.enabled || !order.reminderEnabled) {
     return {
       state: 'disabled',
-      title: 'Напоминания выключены',
-      detail: 'Включить можно в профиле, в разделе «Напоминания».',
-      canRefresh: false,
+      title: 'Напоминание выключено',
+      detail: 'Включите в карточке заказа.',
     };
   }
 
@@ -432,7 +435,6 @@ export function orderReminderView(
         order.status === 'delivered'
           ? 'Заказ выдан — напоминания о сроке сняты.'
           : 'Заказ отменён — напоминания о сроке сняты.',
-      canRefresh: false,
     };
   }
 
@@ -441,7 +443,6 @@ export function orderReminderView(
       state: 'needs_permission',
       title: 'Нужно разрешение на уведомления',
       detail: 'Разрешите уведомления в профиле, чтобы получать напоминания о сроке.',
-      canRefresh: false,
     };
   }
 
@@ -452,21 +453,16 @@ export function orderReminderView(
       state: 'past',
       title: 'Напоминания не запланированы',
       detail: 'Срок заказа уже прошёл — напоминать не о чем.',
-      canRefresh: false,
     };
   }
 
-  const phrases = descriptors.map((descriptor) => KIND_PHRASES[descriptor.kind]);
+  const phrases = descriptors.map((descriptor) =>
+    reminderPhrase(descriptor.kind, order.reminderDaysBefore),
+  );
 
   return {
     state: 'active',
     title: 'Напоминания о сроке',
     detail: `Напомним ${joinPhrases(phrases)}.`,
-    canRefresh: true,
   };
-}
-
-/** Σ платежей заказа: единый вход «оплачено» для блока напоминаний. */
-export function paidKopecks(payments: readonly { amount: Kopecks }[]): Kopecks {
-  return sumKopecks(payments.map((payment) => payment.amount));
 }

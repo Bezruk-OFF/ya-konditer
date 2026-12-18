@@ -19,12 +19,12 @@ import {
   useOrderBalance,
   useSettings,
   useToday,
+  useUpdateOrder,
 } from '@/features/orders/hooks';
 import {
   orderCardActions,
   orderMutationErrorMessage,
   orderReminderView,
-  paidKopecks,
   readAcknowledgement,
 } from '@/features/orders/orderCard';
 import { EmptyState } from '@/ui/EmptyState';
@@ -83,6 +83,7 @@ function OrderContent() {
   const balance = useOrderBalance(id);
   const changeStatus = useChangeOrderStatus();
   const addPayment = useAddPayment();
+  const updateOrder = useUpdateOrder();
   // Настройки налога для предварительной чистой прибыли по заказу (мини-правка
   // 5-3, пункт 4). Тип клиента берётся из снимка заказа внутри карточки.
   const settings = useSettings();
@@ -102,7 +103,7 @@ function OrderContent() {
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
-  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [reminderError, setReminderError] = useState<string | null>(null);
 
   // Статус ключа отличает «ещё не читали» от «прочитали и нет заказа»:
   // без этого первый кадр до начала чтения показал бы ложное «не найден».
@@ -200,11 +201,30 @@ function OrderContent() {
         note: input.note,
       });
       setPaymentOpen(false);
-      // Доплата меняет `paid`: вид «нет предоплаты» снимается при пересборке
-      // (допущение A5 §16). Ошибка уведомлений платёж не отменяет.
+      // Доплата могла сдвинуть плановые дни — пересобираем напоминания.
       await syncReminders();
     } catch (caught) {
       setPaymentError(orderMutationErrorMessage(caught));
+      if (caught instanceof RepositoryError && caught.code === 'conflict') void reload();
+    }
+  };
+
+  /**
+   * Пишет per-order настройку напоминаний через `orders.update` (правка №6)
+   * и пересобирает уведомления системным `syncOrder`. Сбой ОС запись не
+   * откатывает: `notification_ids` пишутся вне транзакции заказа.
+   */
+  const runReminderUpdate = async (input: {
+    reminderEnabled?: boolean;
+    reminderDaysBefore?: number;
+  }) => {
+    if (id === undefined) return;
+    setReminderError(null);
+    try {
+      await updateOrder.submit(id, input);
+      await syncReminders();
+    } catch (caught) {
+      setReminderError(orderMutationErrorMessage(caught));
       if (caught instanceof RepositoryError && caught.code === 'conflict') void reload();
     }
   };
@@ -215,10 +235,11 @@ function OrderContent() {
 
   const actions =
     detail === undefined ? null : orderCardActions(detail.status, balance !== undefined);
-  const busy = changeStatus.busy || addPayment.busy;
+  const busy = changeStatus.busy || addPayment.busy || updateOrder.busy;
 
   // Модель блока «Напоминания» (§9.1): считает чистая функция по домену, а не
-  // экран. Разрешение известно только после первого обращения (`null`).
+  // экран. Источник `enabled` — per-order флаг заказа (правка №6), а не
+  // глобальная настройка профиля. Разрешение известно только после `null`.
   const reminder =
     detail === undefined
       ? undefined
@@ -228,12 +249,13 @@ function OrderContent() {
             status: detail.status,
             dueDate: detail.dueDate,
             dueTime: detail.dueTime,
-            paid: paidKopecks(detail.payments),
+            reminderEnabled: detail.reminderEnabled,
+            reminderDaysBefore: detail.reminderDaysBefore,
             clientName: detail.client?.name ?? '',
           },
           {
             today,
-            enabled: settings.values.order_reminders_enabled,
+            enabled: detail.reminderEnabled,
             permissionGranted: null,
           },
         );
@@ -291,14 +313,6 @@ function OrderContent() {
               </View>
             ) : null}
 
-            {reminderNotice !== null ? (
-              <View style={styles.noticeCard}>
-                <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
-                  {reminderNotice}
-                </Text>
-              </View>
-            ) : null}
-
             <OrderCard
               order={detail}
               balance={balance}
@@ -307,17 +321,23 @@ function OrderContent() {
               taxSettings={taxSettings}
               taxInNetProfit={settings.values.tax_in_net_profit}
               reminder={reminder}
-              onRefreshReminders={() => {
-                setReminderNotice(null);
-                void syncReminders().then(() =>
-                  setReminderNotice('Напоминания обновлены по текущему сроку и оплате.'),
-                );
-              }}
+              onReminderEnabledChange={(value) =>
+                void runReminderUpdate({ reminderEnabled: value })
+              }
+              onReminderDaysChange={(value) =>
+                void runReminderUpdate({ reminderDaysBefore: value })
+              }
+              reminderError={reminderError}
               onStatusPress={requestStatus}
               onAddPayment={() => {
                 setPaymentError(null);
                 setPaymentOpen(true);
               }}
+              onEdit={
+                actions.canEdit
+                  ? () => router.push({ pathname: '/order/[id]/edit', params: { id: detail.id } })
+                  : undefined
+              }
               onOpenClient={(clientId) =>
                 router.push({ pathname: '/client/[id]', params: { id: clientId } })
               }
@@ -333,11 +353,6 @@ function OrderContent() {
           visible={paymentOpen}
           due={balance.due}
           balanceOrder={detail}
-              onEdit={
-                actions.canEdit
-                  ? () => router.push({ pathname: '/order/[id]/edit', params: { id: detail.id } })
-                  : undefined
-              }
           today={today}
           busy={addPayment.busy}
           error={paymentError}
@@ -381,10 +396,4 @@ const styles = StyleSheet.create({
     padding: spacing.md,
   },
   errorText: { fontSize: fontSize.body, color: palette.danger },
-  noticeCard: {
-    backgroundColor: palette.successSoft,
-    borderRadius: 12,
-    padding: spacing.md,
-  },
-  noticeText: { fontSize: fontSize.body, color: palette.success },
 });

@@ -16,7 +16,6 @@
 
 import type { DateOnly } from '@/lib/dates';
 import { toDateOnly } from '@/lib/dates';
-import { sumKopecks } from '@/domain/money';
 import type { OrderDetail, OrderReminderRow } from '@/data/repositories/shared';
 
 import type { SystemNotificationsAdapter } from '@/features/notifications/adapter';
@@ -53,7 +52,7 @@ export interface OrderReminderServiceOptions {
   today?: () => DateOnly;
 }
 
-/** Приводит карточку заказа к строке сверки (Σ платежей и имя клиента). */
+/** Приводит карточку заказа к строке сверки (per-order настройки и имя клиента). */
 function detailToRow(detail: OrderDetail): OrderReminderRow {
   return {
     id: detail.id,
@@ -61,7 +60,8 @@ function detailToRow(detail: OrderDetail): OrderReminderRow {
     dueDate: detail.dueDate,
     dueTime: detail.dueTime,
     clientName: detail.client?.name ?? '',
-    paid: sumKopecks(detail.payments.map((payment) => payment.amount)),
+    reminderEnabled: detail.reminderEnabled,
+    reminderDaysBefore: detail.reminderDaysBefore,
     notificationIds: detail.notificationIds,
   };
 }
@@ -169,14 +169,16 @@ export function createOrderReminderService(
       const detail = await service.orders.getById(orderId);
       if (detail === null) return;
 
-      const enabled = await service.settings.get('order_reminders_enabled');
-      if (!enabled) {
-        // Выключенный переключатель ведёт себя как removeOrder (§7.2).
+      const row = detailToRow(detail);
+
+      // «Положено ли напоминание» решает домен через per-order настройки заказа
+      // (правка №6): выключенный флаг заказа или прошедший срок дают пустой
+      // план — ведёт себя как removeOrder (§7.2). Глобальный ключ не читается.
+      if (orderReminderPlans(row, today()).length === 0) {
         await removeOrder(orderId);
         return;
       }
 
-      const row = detailToRow(detail);
       const adapter = await withPermission();
       if (adapter === null) {
         // Нет разрешения или модуля: заказ сохраняется, уведомления не планируются.
@@ -199,16 +201,9 @@ export function createOrderReminderService(
       const savedIndex: OrderReminderIndex = {};
       for (const row of rows) savedIndex[row.id] = row.notificationIds;
 
-      // Выключенный переключатель снимает все созданные уведомления (§8.3):
-      // сверка очищает сохранённые id, ничего не планируя.
-      const enabled = await service.settings.get('order_reminders_enabled');
-      if (!enabled) {
-        const cleared: OrderReminderIndex = {};
-        for (const row of rows) cleared[row.id] = [];
-        await persistIndex(rows, savedIndex, cleared);
-        return;
-      }
-
+      // Глобального гейта больше нет (правка №6): сверка опирается на per-order
+      // настройки заказа в `planOrderReconciliation` — заказ с выключенным
+      // флагом просто не попадает в `wanted`, и его сохранённые id очищаются.
       const adapter = await withPermission();
       if (adapter === null) {
         // Уведомления недоступны: сохранённые идентификаторы неактуальны.

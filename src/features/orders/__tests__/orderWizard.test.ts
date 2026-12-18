@@ -214,9 +214,6 @@ describe('черновик мастера заказа', () => {
     expect(evaluate({ ...value, discount: '3000,03' }).totalAmount).toBeNull();
   });
 
-  it('проверяет обе границы окна и очищает адрес/окно при смене клиента, всю доставку при самовывозе', () => {
-    const value = draft({
-      fulfillment: 'delivery',
   it('подсказывает предоплату по режиму: процент сохраняет прежний результат, сумма — фиксированные копейки', () => {
     const value = draft({
       discount: '100,05',
@@ -250,6 +247,9 @@ describe('черновик мастера заказа', () => {
     ).toBeNull();
   });
 
+  it('проверяет обе границы окна и очищает адрес/окно при смене клиента, всю доставку при самовывозе', () => {
+    const value = draft({
+      fulfillment: 'delivery',
       delivery: {
         addressId: null,
         addressText: 'Центр',

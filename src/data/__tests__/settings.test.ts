@@ -46,7 +46,6 @@ describe('реестр настроек: дефолты', () => {
       tax_in_net_profit: true,
       labor_rate_per_hour: 0,
       target_margin_percent: 30,
-      order_reminders_enabled: true,
       order_reminders_prompted: false,
       onboarding_completed: false,
     });
@@ -326,11 +325,10 @@ describe('подсветка значимых дат: состояние пер�
   });
 });
 
-describe('этап 6: напоминания о заказах и онбординг', () => {
-  it('читает дефолты true/false/false без записи в базу', async () => {
+describe('этап 6: разрешение ОС и онбординг', () => {
+  it('читает дефолты false/false без записи в базу', async () => {
     const ctx = createTestContext();
 
-    expect(await ctx.settings.get('order_reminders_enabled')).toBe(true);
     expect(await ctx.settings.get('order_reminders_prompted')).toBe(false);
     expect(await ctx.settings.get('onboarding_completed')).toBe(false);
 
@@ -340,20 +338,30 @@ describe('этап 6: напоминания о заказах и онборди
     ctx.close();
   });
 
+  it('глобального ключа order_reminders_enabled больше нет (правка №6)', async () => {
+    const ctx = createTestContext();
+
+    await expect(
+      ctx.settings.set('order_reminders_enabled' as never, true as never),
+    ).rejects.toMatchObject({ code: 'validation' });
+
+    ctx.close();
+  });
+
   it('битое значение даёт дефолт и диагностику, не перезаписывая строку', async () => {
     const ctx = createTestContext();
 
     ctx.raw
       .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
-      .run('order_reminders_enabled', '1', '2026-12-05T10:00:00.000Z');
+      .run('onboarding_completed', '1', '2026-12-05T10:00:00.000Z');
 
     const snapshot = await ctx.settings.readSnapshot();
-    expect(snapshot.values.order_reminders_enabled).toBe(true);
-    expect(snapshot.issues.map((issue) => issue.key)).toContain('order_reminders_enabled');
+    expect(snapshot.values.onboarding_completed).toBe(false);
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('onboarding_completed');
 
     const stored = ctx.raw
       .prepare('SELECT value FROM settings WHERE key = ?')
-      .get('order_reminders_enabled') as { value: string };
+      .get('onboarding_completed') as { value: string };
     expect(stored.value).toBe('1');
 
     ctx.close();
@@ -362,20 +370,18 @@ describe('этап 6: напоминания о заказах и онборди
   it('сериализует булевы как строки «true»/«false»', async () => {
     const ctx = createTestContext();
 
-    await ctx.settings.set('order_reminders_enabled', false);
     await ctx.settings.set('order_reminders_prompted', true);
     await ctx.settings.set('onboarding_completed', true);
 
     const rows = ctx.raw
-      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?, ?) ORDER BY key')
-      .all('onboarding_completed', 'order_reminders_enabled', 'order_reminders_prompted') as {
+      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?) ORDER BY key')
+      .all('onboarding_completed', 'order_reminders_prompted') as {
       key: string;
       value: string;
     }[];
 
     expect(rows).toEqual([
       { key: 'onboarding_completed', value: 'true' },
-      { key: 'order_reminders_enabled', value: 'false' },
       { key: 'order_reminders_prompted', value: 'true' },
     ]);
 
@@ -388,7 +394,6 @@ describe('этап 6: напоминания о заказах и онборди
 
     try {
       const first = createTestContext({ filename });
-      await first.settings.set('order_reminders_enabled', false);
       await first.settings.set('order_reminders_prompted', true);
       await first.settings.set('onboarding_completed', true);
       first.close();
@@ -396,7 +401,6 @@ describe('этап 6: напоминания о заказах и онборди
       const second = createTestContext({ filename, skipMigrations: true });
       const values = await second.settings.getAll();
 
-      expect(values.order_reminders_enabled).toBe(false);
       expect(values.order_reminders_prompted).toBe(true);
       expect(values.onboarding_completed).toBe(true);
 

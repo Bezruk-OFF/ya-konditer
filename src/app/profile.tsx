@@ -340,35 +340,32 @@ function SettingsSection({
 }
 
 /**
- * Раздел «Напоминания»: главный переключатель напоминаний о сроках заказов.
+ * Раздел «Напоминания»: **разрешение ОС** на уведомления (правка №6).
  *
- * Состояние и действия — из хука [`useOrderReminders()`](../../src/features/orders/hooks.ts:329):
- * включение запрашивает разрешение ОС с объяснением (§6.2), выключение снимает
- * уже созданные уведомления сверкой (§8.3). Разрешение запрашивается **в
- * контексте** первого включения, а не «вслепую»; отказ не мешает сохранять
- * заказы — просто уведомления не создаются. Состояние разрешения читается
- * текстом, а не только цветом (§9.4).
+ * Глобального переключателя `order_reminders_enabled` больше нет — напоминание
+ * настраивается в каждом заказе (флаг + число дней до срока). Здесь остаётся
+ * только запрос системного разрешения: `requestPermission()` и запись флага
+ * `order_reminders_prompted`. Состояние разрешения читается текстом, а не
+ * только цветом (§9.4).
  */
 function RemindersSection() {
   const reminders = useOrderReminders();
   const [message, setMessage] = useState<SettingsMessage | null>(null);
 
-  const toggle = async (next: boolean) => {
+  const requestPermission = async () => {
     if (reminders.busy) return;
     setMessage(null);
     try {
-      await reminders.setEnabled(next);
+      const granted = await reminders.requestPermission();
       setMessage({
-        text: next
-          ? reminders.permissionGranted === false
-            ? 'Напоминания включены, но разрешение на уведомления не выдано. Разрешите их в настройках системы.'
-            : 'Напоминания включены: приложение напомнит о сроках выдачи.'
-          : 'Напоминания выключены: созданные уведомления сняты.',
-        tone: next && reminders.permissionGranted === false ? 'danger' : 'success',
+        text: granted
+          ? 'Разрешение на уведомления выдано. Напоминания о сроках придут.'
+          : 'Разрешение не выдано. Уведомления можно включить в настройках системы.',
+        tone: granted ? 'success' : 'danger',
       });
     } catch (caught) {
       setMessage({
-        text: writeErrorMessage(caught, 'Не удалось изменить напоминания. Попробуйте ещё раз.'),
+        text: writeErrorMessage(caught, 'Не удалось запросить разрешение. Попробуйте ещё раз.'),
         tone: 'danger',
       });
     }
@@ -376,35 +373,23 @@ function RemindersSection() {
 
   const permissionHint =
     reminders.permissionGranted === false
-      ? 'Разрешение на уведомления не выдано. Их можно включить в настройках системы.'
-      : 'Приложение напомнит о сроках выдачи — за день, в день выдачи и если нет предоплаты. Уведомления работают без интернета.';
+      ? 'Разрешение на уведомления не выдано. Его можно включить в настройках системы.'
+      : 'Напоминания настраиваются в каждом заказе; здесь — разрешение на уведомления. Уведомления работают без интернета.';
 
   return (
     <Section title="Напоминания">
       <Card>
-        <View style={styles.switchRow}>
-          <View style={styles.switchTextBlock}>
-            <Text style={styles.switchLabel}>Напоминания о заказах</Text>
-            <Text style={styles.switchHint}>
-              {reminders.enabled
-                ? 'Включены: напомним о сроках выдачи заказов.'
-                : 'Выключены: напоминания о сроках не приходят.'}
-            </Text>
-          </View>
-          <Switch
-            accessibilityLabel="Напоминания о заказах"
-            accessibilityHint="Включение запросит разрешение на уведомления"
-            accessibilityRole="switch"
-            accessibilityState={{ checked: reminders.enabled, busy: reminders.busy }}
-            disabled={reminders.busy}
-            value={reminders.enabled}
-            onValueChange={(next) => void toggle(next)}
-            trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-            thumbColor={reminders.enabled ? palette.caramel : palette.surface}
-          />
-        </View>
+        <Text style={styles.switchLabel}>Разрешение на уведомления</Text>
+        <Text style={styles.switchHint}>{permissionHint}</Text>
 
-        <Text style={styles.sectionHint}>{permissionHint}</Text>
+        <Button
+          title="Разрешить уведомления"
+          variant="secondary"
+          onPress={() => void requestPermission()}
+          loading={reminders.busy}
+          fullWidth
+          style={styles.inlineAction}
+        />
 
         {message !== null ? (
           <Text
@@ -458,6 +443,21 @@ function FinanceSettingsSection({
       await api.setSetting('revenue_basis', next);
       setMessage({
         text:
+          next === 'due_date'
+            ? 'Выручка считается по сроку заказа.'
+            : 'Выручка считается по дате оплаты.',
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить базу выручки. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const changeMode = async (next: typeof mode) => {
     if (busy || next === mode) return;
     setBusy(true);
@@ -484,8 +484,8 @@ function FinanceSettingsSection({
     }
   };
 
-          next === 'due_date'
-            ? 'Выручка считается по сроку заказа.'
+  const saveThreshold = async () => {
+    if (busy) return;
 
     if (isAmountMode) {
       const parsed = parsePrepaymentAmountInput(thresholdDraft);
@@ -522,21 +522,6 @@ function FinanceSettingsSection({
       return;
     }
 
-            : 'Выручка считается по дате оплаты.',
-        tone: 'success',
-      });
-    } catch (caught) {
-      setMessage({
-        text: writeErrorMessage(caught, 'Не удалось изменить базу выручки. Попробуйте ещё раз.'),
-        tone: 'danger',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveThreshold = async () => {
-    if (busy) return;
     const parsed = parseWholePercentInput(thresholdDraft);
     if (parsed === null) {
       setThresholdError('Введите целое число от 0 до 100 — например, 50.');
@@ -583,6 +568,21 @@ function FinanceSettingsSection({
             <Chip
               label="По сроку"
               selected={basis === 'due_date'}
+              accessibilityHint="Выручка попадает в период по дате срока заказа"
+              onPress={() => void changeBasis('due_date')}
+            />
+            <Chip
+              label="По дате оплаты"
+              selected={basis === 'payment_date'}
+              accessibilityHint="Выручка попадает в период по дате фактической оплаты"
+              onPress={() => void changeBasis('payment_date')}
+            />
+          </View>
+          <Text style={styles.sectionHint}>
+            Выбор сразу меняет базу выручки в разделе «Финансы»: «По сроку» связывает выручку с
+            датой выдачи заказа, «По дате оплаты» — с днём, когда пришли деньги.
+          </Text>
+
           <Text style={styles.groupLabel}>Порог предоплаты</Text>
           <View
             accessibilityRole="radiogroup"
@@ -602,21 +602,6 @@ function FinanceSettingsSection({
               onPress={() => void changeMode('amount')}
             />
           </View>
-
-              accessibilityHint="Выручка попадает в период по дате срока заказа"
-              onPress={() => void changeBasis('due_date')}
-            />
-            <Chip
-              label="По дате оплаты"
-              selected={basis === 'payment_date'}
-              accessibilityHint="Выручка попадает в период по дате фактической оплаты"
-              onPress={() => void changeBasis('payment_date')}
-            />
-          </View>
-          <Text style={styles.sectionHint}>
-            Выбор сразу меняет базу выручки в разделе «Финансы»: «По сроку» связывает выручку с
-            датой выдачи заказа, «По дате оплаты» — с днём, когда пришли деньги.
-          </Text>
 
           <Field
             label={isAmountMode ? 'Порог предоплаты, ₽' : 'Порог предоплаты, %'}

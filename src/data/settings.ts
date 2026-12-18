@@ -80,12 +80,6 @@ export interface SettingsValues {
    */
   target_margin_percent: number;
   /**
-   * Включены ли напоминания о сроках заказов (этап 6, §4.2). По умолчанию
-   * включены: напоминание о сроке — ядро ценности приложения, выключение —
-   * осознанное действие в ЛК. Выключение снимает созданные уведомления.
-   */
-  order_reminders_enabled: boolean;
-  /**
    * Запрашивалось ли у ОС разрешение на уведомления (этап 6, §4.2).
    * Отличает «пользователь отклонил ранее» от «ещё не спрашивали», чтобы
    * не показывать объяснение повторно. Отказ не блокирует сохранение заказа.
@@ -227,6 +221,12 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     parseRaw: (raw) => (raw === 'due_date' || raw === 'payment_date' ? raw : null),
     serialize: (value) => value,
   },
+  prepayment_threshold: {
+    schema: integerPercentSchema,
+    defaultValue: 50,
+    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 100),
+    serialize: (value) => String(value),
+  },
   prepayment_threshold_mode: {
     schema: z.enum(['percent', 'amount']),
     // Дефолт воспроизводит текущее поведение: порог задаётся процентом.
@@ -239,12 +239,6 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     // 0 — подсказка выключена (как `prepayment_threshold = 0` в режиме процентов).
     defaultValue: 0,
     parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
-    serialize: (value) => String(value),
-  },
-  prepayment_threshold: {
-    schema: integerPercentSchema,
-    defaultValue: 50,
-    parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 100),
     serialize: (value) => String(value),
   },
   tax_in_net_profit: {
@@ -272,14 +266,6 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     defaultValue: 30,
     parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0 && value <= 99),
     serialize: (value) => String(value),
-  },
-  order_reminders_enabled: {
-    schema: z.boolean(),
-    // Напоминания включены по умолчанию: ядро ценности приложения (этап 6, §4.2).
-    // Булевы — только 'true'/'false', без приведения truthy.
-    defaultValue: true,
-    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-    serialize: (value) => (value ? 'true' : 'false'),
   },
   order_reminders_prompted: {
     schema: z.boolean(),

@@ -27,15 +27,14 @@ import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { ZodError } from 'zod';
 
 import { calculateOrderBalance } from '@/domain/balance';
-import { sumKopecks } from '@/domain/money';
 import {
-  canEditField,
   assertSimpleTransitionAllowed,
-  orderEditPolicy,
+  canEditField,
   checkSimpleTransition,
+  orderEditPolicy,
   transitionContextFromBalance,
-import type { OrderEditField } from '@/domain/orderStatus';
 } from '@/domain/orderStatus';
+import type { OrderEditField } from '@/domain/orderStatus';
 import { today } from '@/lib/dates';
 
 import { clientAddresses, clients, orderItems, orders, payments, products } from '../schema';
@@ -48,15 +47,15 @@ import {
 import type {
   AcknowledgedBalance,
   ChangeStatusInput,
+  CreateOrderInput,
   CreateOrderItemInput,
   DeliveryInput,
-  CreateOrderInput,
   OrderDetail,
   OrderFilters,
   OrderPage,
   OrderReminderRow,
-  UpdateOrderInput,
   OrderSummary,
+  UpdateOrderInput,
 } from './shared';
 import { acknowledgementError, conflictError, notFoundError, validationError } from './types';
 import type { RepositoryDeps, SqlExecutor } from './types';
@@ -75,6 +74,7 @@ export interface OrdersRepository {
   getById(id: string): Promise<OrderDetail | null>;
   list(filters?: OrderFilters): Promise<OrderPage>;
   create(input: CreateOrderInput): Promise<OrderDetail>;
+  changeStatus(id: string, input: ChangeStatusInput): Promise<OrderDetail>;
   /**
    * Обновляет заказ (правка №1). Отсутствующий ключ — «не менять»: срок, повод,
    * заметку, доставку, состав и скидку. Итоги и себестоимость пересчитывает
@@ -82,7 +82,6 @@ export interface OrdersRepository {
    * не трогаются (снимок себестоимости — только вслед за составом).
    */
   update(id: string, input: UpdateOrderInput): Promise<OrderDetail>;
-  changeStatus(id: string, input: ChangeStatusInput): Promise<OrderDetail>;
   /**
    * Записывает идентификаторы напоминаний заказа (этап 6, §8.1). Служебная
    * колонка `notification_ids`; снимки и текущие поля заказа не трогает.
@@ -449,6 +448,7 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
       if (updated === null) throw notFoundError('Заказ не найден после смены статуса');
       return updated;
     },
+
     async update(id, input) {
       // 1. Парсинг патча: форма и типы полей. Отсутствующий ключ — «не менять».
       const parsed = parseOrThrow(
@@ -671,7 +671,6 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
       return updated;
     },
 
-
     async setNotificationIds(id, notificationIds) {
       const parsed = parseOrThrow(
         () => notificationIdsSchema.parse(notificationIds),
@@ -693,6 +692,8 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
     async listForReminders() {
       // Читаем все заказы, включая выданные и отменённые: сверка сама решает,
       // кому напоминания положены, — выборка не должна скрывать терминальные.
+      // Per-order настройки напоминаний (правка №6) отдаются вместе с заказом:
+      // агрегат Σ платежей больше не нужен — вид `no_prepayment` удалён.
       const rows = db
         .select({
           id: orders.id,
@@ -700,6 +701,8 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
           dueDate: orders.dueDate,
           dueTime: orders.dueTime,
           clientName: clients.name,
+          reminderEnabled: orders.reminderEnabled,
+          reminderDaysBefore: orders.reminderDaysBefore,
           notificationIds: orders.notificationIds,
         })
         .from(orders)
@@ -707,19 +710,14 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
         .orderBy(asc(orders.dueDate), asc(orders.id))
         .all();
 
-      // Суммы платежей читаются пачкой по всем заказам — без N+1.
-      const amounts = readPaymentAmountsByOrder(
-        db,
-        rows.map((row) => row.id),
-      );
-
       return rows.map((row) => ({
         id: row.id,
         status: row.status,
         dueDate: row.dueDate,
         dueTime: row.dueTime,
         clientName: row.clientName,
-        paid: sumKopecks((amounts.get(row.id) ?? []).map((payment) => payment.amount)),
+        reminderEnabled: row.reminderEnabled,
+        reminderDaysBefore: row.reminderDaysBefore,
         notificationIds: row.notificationIds ?? [],
       }));
     },

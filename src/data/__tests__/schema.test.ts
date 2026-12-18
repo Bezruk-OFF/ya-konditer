@@ -275,6 +275,8 @@ describe('колонки из раздела 6 плана', () => {
       'customer_type',
       'note',
       'reason',
+      'reminder_enabled',
+      'reminder_days_before',
       'notification_ids',
     ],
     order_items: ['id', 'order_id', 'product_id', 'name', 'qty', 'unit_price', 'unit_cost'],
@@ -558,15 +560,32 @@ describe('настройки', () => {
     expect(SETTINGS_KEYS).not.toContain('packaging_cost_default');
   });
 
-  it('ключи этапа 6 присутствуют в SETTINGS_KEYS', () => {
-    // Напоминания о заказах и онбординг — новые ключи без DDL (§4.2).
+  it('ключи этапа 6 (кроме удалённого глобального) присутствуют в SETTINGS_KEYS', () => {
+    // Онбординг и флаг запроса разрешения ОС — ключи без DDL (§4.2).
     expect(SETTINGS_KEYS).toEqual(
-      expect.arrayContaining([
-        'order_reminders_enabled',
-        'order_reminders_prompted',
-        'onboarding_completed',
-      ]),
+      expect.arrayContaining(['order_reminders_prompted', 'onboarding_completed']),
     );
+  });
+
+  it('глобальный order_reminders_enabled удалён из SETTINGS_KEYS (правка №6)', () => {
+    // Роль мастер-выключателя перешла к флагу заказа `orders.reminder_enabled`:
+    // ключ убран из реестра без DDL; его строка в БД — legacy (прецедент
+    // `packaging_cost_default`).
+    expect(SETTINGS_KEYS).not.toContain('order_reminders_enabled');
+  });
+
+  it('orders хранит per-order настройки напоминаний обязательными с дефолтами', () => {
+    const config = getTableConfig(orders);
+    const types = new Map(config.columns.map((column) => [column.name, column.columnType]));
+    const enabled = config.columns.find((column) => column.name === 'reminder_enabled');
+    const days = config.columns.find((column) => column.name === 'reminder_days_before');
+
+    expect(types.get('reminder_enabled')).toBe('SQLiteBoolean');
+    expect(enabled?.notNull).toBe(true);
+    expect(enabled?.default).toBe(true);
+    expect(types.get('reminder_days_before')).toBe('SQLiteInteger');
+    expect(days?.notNull).toBe(true);
+    expect(days?.default).toBe(1);
   });
 
   it('orders.notification_ids остаётся JSON-массивом и обязательным', () => {

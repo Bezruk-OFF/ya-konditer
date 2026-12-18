@@ -1119,11 +1119,11 @@ describe('этап 6: идентификаторы напоминаний', () =
     ctx.close();
   });
 
-  it('listForReminders отдаёт paid (Σ платежей) и notificationIds, включая терминальные', async () => {
+  it('listForReminders отдаёт per-order настройки и notificationIds, включая терминальные', async () => {
     const ctx = createTestContext();
     const { maria, anna } = seedClients(ctx);
 
-    // Заказ с предоплатой и остатком — попадает в выборку в статусе «Выдан».
+    // Заказ в статусе «Выдан» — попадает в выборку как терминальный.
     const delivered = await ctx.orders.create({
       clientId: maria,
       items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 200_000 }],
@@ -1137,7 +1137,7 @@ describe('этап 6: идентификаторы напоминаний', () =
       acknowledgedBalance: { paid: 50_000, due: 150_000 },
     });
 
-    // Заказ без предоплаты со сменой срока и записанными идентификаторами.
+    // Заказ с изменённой per-order настройкой и записанными идентификаторами.
     const active = await ctx.orders.create({
       clientId: anna,
       items: [{ name: 'Пирог', qty: 2, unit: 'pcs', unitPrice: 30_000 }],
@@ -1145,6 +1145,7 @@ describe('этап 6: идентификаторы напоминаний', () =
       dueTime: '14:00',
       fulfillment: 'pickup',
     });
+    await ctx.orders.update(active.id, { reminderDaysBefore: 3 });
     await ctx.orders.setNotificationIds(active.id, ['n-1', 'n-0']);
 
     const rows = await ctx.orders.listForReminders();
@@ -1154,7 +1155,8 @@ describe('этап 6: идентификаторы напоминаний', () =
     expect(byId.get(delivered.id)).toMatchObject({
       status: 'delivered',
       clientName: 'Мария Петрова',
-      paid: 50_000,
+      reminderEnabled: true,
+      reminderDaysBefore: 1,
     });
 
     expect(byId.get(active.id)).toMatchObject({
@@ -1162,21 +1164,19 @@ describe('этап 6: идентификаторы напоминаний', () =
       dueDate: '2026-12-22',
       dueTime: '14:00',
       clientName: 'Анна Смирнова',
-      paid: 0,
+      reminderEnabled: true,
+      reminderDaysBefore: 3,
       notificationIds: ['n-1', 'n-0'],
     });
 
     ctx.close();
   });
+});
 
 describe('редактирование заказа (правка №1)', () => {
   /** Создаёт заказ один-в-один и возвращает его ID вместе с клиентом. */
   async function seedOrder(ctx: TestContext) {
-});
     const { maria } = seedClients(ctx);
-
-    const order = await ctx.orders.create({
-      clientId: maria,
     const order = await ctx.orders.create({
       clientId: maria,
       items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 300_000, unitCost: 100_000 }],
@@ -1221,7 +1221,7 @@ describe('редактирование заказа (правка №1)', () => 
         { name: 'Второй', qty: 1, unit: 'pcs', unitPrice: 50_000, unitCost: 10_000 },
       ],
     });
-      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+
     expect(updated.items.map((item) => item.name)).toEqual(['Первый', 'Второй']);
     expect(updated.items.map((item) => item.position)).toEqual([0, 1]);
     const totals = computeOrderTotals(
@@ -1324,6 +1324,9 @@ describe('редактирование заказа (правка №1)', () => 
   it('не позволяет сменить клиента: clientId в патче игнорируется, тип клиента неизменен', async () => {
     const ctx = createTestContext();
     const { maria, legal } = seedClients(ctx);
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
       dueDate: '2026-12-20',
       fulfillment: 'pickup',
     });

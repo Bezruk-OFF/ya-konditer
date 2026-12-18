@@ -1,8 +1,9 @@
-import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Switch, Text, View, type TextStyle } from 'react-native';
 
 import type { OrderBalance } from '@/domain/balance';
-import type { OrderStatus } from '@/domain/orderStatus';
 import { canEditField, orderEditPolicy } from '@/domain/orderStatus';
+import type { OrderStatus } from '@/domain/orderStatus';
 import type { TaxSettings } from '@/domain/tax';
 import { OrderExpensesBlock } from '@/features/finance/components/OrderExpensesBlock';
 import { formatDateTime, formatLongDate } from '@/lib/dates';
@@ -11,6 +12,7 @@ import type { Fulfillment, PaymentMethod, Unit } from '@/data/schema';
 import type { OrderDetail } from '@/data/repositories/shared';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
+import { Field } from '@/ui/Field';
 import { MoneyText } from '@/ui/MoneyText';
 import { StatusBadge } from '@/ui/StatusBadge';
 import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
@@ -72,10 +74,10 @@ export interface OrderCardActionsView {
   primary: OrderStatus | null;
   canCancel: boolean;
   canAddPayment: boolean;
-}
-
   /** Правило домена «можно редактировать» (`orderEditPolicy`). */
   canEdit: boolean;
+}
+
 export type OrderCardProps = {
   /** Полная карточка заказа и её готовый баланс. */
   order: OrderDetail;
@@ -85,10 +87,10 @@ export type OrderCardProps = {
   onStatusPress: (status: OrderStatus) => void;
   /** Открывает форму доплаты. */
   onAddPayment: () => void;
-  /** Открывает карточку клиента; без обработчика имя показывается текстом. */
-  onOpenClient?: (clientId: string) => void;
   /** Открывает экран редактирования заказа; без обработчика кнопка не показывается. */
   onEdit?: () => void;
+  /** Открывает карточку клиента; без обработчика имя показывается текстом. */
+  onOpenClient?: (clientId: string) => void;
   /** Сообщение об ошибке открытия контактной ссылки. */
   onLinkError?: (message: string) => void;
   /**
@@ -110,8 +112,15 @@ export type OrderCardProps = {
    * его текстом. Без модели блок не показывается.
    */
   reminder?: OrderReminderView;
-  /** Ручная пересборка напоминаний заказа (`service.reminders.syncOrder`). */
-  onRefreshReminders?: () => void;
+  /**
+   * Запись флага напоминания заказа (правка №6): `orders.update(id, { reminderEnabled })`.
+   * Без обработчика блок настройки не показывается.
+   */
+  onReminderEnabledChange?: (value: boolean) => void;
+  /** Запись числа дней до срока (`orders.update(id, { reminderDaysBefore })`). */
+  onReminderDaysChange?: (value: number) => void;
+  /** Ошибка записи per-order настройки; показывается под полем дней. */
+  reminderError?: string | null;
   /** Идёт запись: блокирует действия, чтобы не отправить дважды. */
   busy?: boolean;
 };
@@ -122,22 +131,47 @@ export function OrderCard({
   actions,
   onStatusPress,
   onAddPayment,
+  onEdit,
   onOpenClient,
   onLinkError,
   today,
   taxSettings,
   taxInNetProfit = true,
   reminder,
-  onRefreshReminders,
+  onReminderEnabledChange,
+  onReminderDaysChange,
+  reminderError,
   busy = false,
 }: OrderCardProps) {
-  onEdit,
   const clientName =
     order.client?.name.trim() === '' || order.client === null ? 'Без имени' : order.client.name;
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
   const moneyLines = orderBalanceLines(balance);
   const marginLines = orderMarginLines(order);
   const canOpenClient = order.client !== null && onOpenClient !== undefined;
+
+  // Блок настройки показывается, только если политика домена открывает поле
+  // `reminders`: у завершённых заказов оно скрыто, как и у отменённых (правка №6).
+  const reminderPolicy = orderEditPolicy(order.status);
+  const canConfigureReminders =
+    canEditField(reminderPolicy, 'reminders') && onReminderEnabledChange !== undefined;
+
+  // Черновик числа дней: `null` — «пользователь ещё не правил», тогда поле
+  // показывает значение из карточки. Производное значение вместо синхронизации
+  // эффектом: `setState` в теле эффекта запрещён правилом react-hooks.
+  const [editedDays, setEditedDays] = useState<string | null>(null);
+  const daysDraft = editedDays ?? String(order.reminderDaysBefore);
+
+  /** Фиксирует введённое число дней: целое ≥ 0, иначе черновик сохраняется. */
+  const commitDays = () => {
+    if (editedDays === null) return;
+    const trimmed = editedDays.trim();
+    if (!/^\d+$/.test(trimmed)) return;
+    const value = Number(trimmed);
+    if (!Number.isSafeInteger(value) || value < 0) return;
+    setEditedDays(null);
+    if (value !== order.reminderDaysBefore) onReminderDaysChange?.(value);
+  };
 
   return (
     <View style={styles.container}>
@@ -174,24 +208,55 @@ export function OrderCard({
         </View>
 
         {/*
-          Блок «Напоминания» (§9.1): состояние читается текстом, а не только
-          цветом. Кнопка пересборки показывается, когда напоминания положены и
-          включены; она вызывает `service.reminders.syncOrder` из экрана.
+          Блок «Напоминания» (§9.1) превращён в блок настройки per-order
+          напоминаний (правка №6): переключатель флага заказа и число дней до
+          срока. Состояние читается текстом, а не только цветом. Ручного действия
+          «Обновить напоминания» нет (правка №2) — пересборка системная.
         */}
         {reminder !== undefined ? (
           <View style={styles.block}>
             <Text style={styles.blockTitle}>Напоминания</Text>
             <Text style={styles.text}>{reminder.title}</Text>
             <Text style={styles.meta}>{reminder.detail}</Text>
-            {reminder.canRefresh && onRefreshReminders !== undefined ? (
-              <Button
-                title="Обновить напоминания"
-                variant="secondary"
-                onPress={onRefreshReminders}
-                disabled={busy}
-                fullWidth
-                style={styles.reminderAction}
-              />
+
+            {canConfigureReminders ? (
+              <>
+                <View style={styles.switchRow}>
+                  <View style={styles.switchTextBlock}>
+                    <Text style={styles.text}>Напомнить о сроке</Text>
+                    <Text style={styles.meta}>
+                      {order.reminderEnabled
+                        ? 'Включено для этого заказа.'
+                        : 'Напоминание выключено для этого заказа.'}
+                    </Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Напомнить о сроке"
+                    accessibilityHint="Включает или выключает напоминание о сроке для этого заказа"
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: order.reminderEnabled, busy }}
+                    disabled={busy}
+                    value={order.reminderEnabled}
+                    onValueChange={(next) => onReminderEnabledChange?.(next)}
+                    trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
+                    thumbColor={order.reminderEnabled ? palette.caramel : palette.surface}
+                  />
+                </View>
+
+                {order.reminderEnabled ? (
+                  <Field
+                    label="За сколько дней до срока"
+                    value={daysDraft}
+                    onChangeText={setEditedDays}
+                    onBlur={commitDays}
+                    keyboardType="number-pad"
+                    hint="0 — в день выдачи. Число дней до напоминания заранее."
+                    error={reminderError ?? undefined}
+                    disabled={busy}
+                    placeholder="Например, 1"
+                  />
+                ) : null}
+              </>
             ) : null}
           </View>
         ) : null}
@@ -369,6 +434,16 @@ export function OrderCard({
           <Text style={styles.meta}>Заказ завершён. Действий по статусу нет.</Text>
         )}
 
+        {actions.canEdit && onEdit !== undefined ? (
+          <Button
+            title="Редактировать"
+            variant="secondary"
+            onPress={onEdit}
+            disabled={busy}
+            fullWidth
+          />
+        ) : null}
+
         {actions.canAddPayment ? (
           <Button
             title="Добавить оплату"
@@ -434,16 +509,6 @@ const styles = StyleSheet.create({
   marginNote: { fontSize: fontSize.small, color: palette.textMuted, marginTop: spacing.xs },
   paymentRow: {
     flexDirection: 'row',
-        {actions.canEdit && onEdit !== undefined ? (
-          <Button
-            title="Редактировать"
-            variant="secondary"
-            onPress={onEdit}
-            disabled={busy}
-            fullWidth
-          />
-        ) : null}
-
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
@@ -456,8 +521,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.md,
   },
-  reminderAction: {
-    marginTop: spacing.sm,
+  switchRow: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    minHeight: hitSlopSize,
+  },
+  switchTextBlock: {
+    flexShrink: 1,
   },
   actions: {
     gap: spacing.sm,

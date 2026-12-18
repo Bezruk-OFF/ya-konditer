@@ -21,24 +21,29 @@ function makeRow(overrides: Partial<OrderReminderRow> = {}): OrderReminderRow {
     dueDate: '2026-06-20',
     dueTime: null,
     clientName: 'Мария',
-    paid: 0,
+    reminderEnabled: true,
+    reminderDaysBefore: 1,
     notificationIds: [],
     ...overrides,
   };
 }
 
 describe('orderReminderPlans: планы уведомлений заказа', () => {
-  it('при отсутствии предоплаты планирует три вида в канале order-deadlines', () => {
+  it('планирует advance и due_day в канале order-deadlines', () => {
     const plans = orderReminderPlans(makeRow(), TODAY);
 
-    expect(plans.map((plan) => plan.kind)).toEqual(['no_prepayment', 'day_before', 'due_day']);
+    expect(plans.map((plan) => plan.kind)).toEqual(['advance', 'due_day']);
     expect(plans.every((plan) => plan.channelId === ORDER_DEADLINES_CHANNEL_ID)).toBe(true);
     expect(plans[0]?.orderId).toBe('o1');
   });
 
-  it('при внесённой предоплате вид no_prepayment не планируется', () => {
-    const plans = orderReminderPlans(makeRow({ paid: 100_000 }), TODAY);
-    expect(plans.map((plan) => plan.kind)).toEqual(['day_before', 'due_day']);
+  it('daysBefore = 0 оставляет только день выдачи', () => {
+    const plans = orderReminderPlans(makeRow({ reminderDaysBefore: 0 }), TODAY);
+    expect(plans.map((plan) => plan.kind)).toEqual(['due_day']);
+  });
+
+  it('выключенный флаг заказа не создаёт планов', () => {
+    expect(orderReminderPlans(makeRow({ reminderEnabled: false }), TODAY)).toEqual([]);
   });
 
   it('терминальный статус не создаёт планов', () => {
@@ -53,7 +58,8 @@ describe('orderReminderPlans: планы уведомлений заказа', (
       status: 'in_progress',
       dueDate: '2026-06-20',
       dueTime: null,
-      paid: 0,
+      reminderEnabled: true,
+      reminderDaysBefore: 1,
       clientName: 'Мария',
     });
   });
@@ -76,20 +82,20 @@ describe('planOrderReconciliation: сверка сохранённых id с с�
   it('оставляет живым полный набор идентификаторов', () => {
     const result = planOrderReconciliation({
       orders: [makeRow()],
-      savedIndex: { o1: ['n-1', 'n-2', 'n-3'] },
-      scheduledIds: ['n-1', 'n-2', 'n-3'],
+      savedIndex: { o1: ['n-1', 'n-2'] },
+      scheduledIds: ['n-1', 'n-2'],
       today: TODAY,
     });
 
     expect(result.toCancel).toEqual([]);
     expect(result.toSchedule).toEqual([]);
-    expect(result.nextIndex).toEqual({ o1: ['n-1', 'n-2', 'n-3'] });
+    expect(result.nextIndex).toEqual({ o1: ['n-1', 'n-2'] });
   });
 
-  it('пересоздаёт заказ с неполным набором (жив только один из трёх)', () => {
+  it('пересоздаёт заказ с неполным набором (жив только один из двух)', () => {
     const result = planOrderReconciliation({
       orders: [makeRow()],
-      savedIndex: { o1: ['n-1', 'n-2', 'n-3'] },
+      savedIndex: { o1: ['n-1', 'n-2'] },
       scheduledIds: ['n-1'],
       today: TODAY,
     });
@@ -135,22 +141,22 @@ describe('planOrderReconciliation: сверка сохранённых id с с�
     expect(result.nextIndex).toEqual({});
   });
 
-  it('при предоплате ожидает два живых id, а не три', () => {
+  it('daysBefore = 0 ожидает один живой id, а не два', () => {
     const partial = planOrderReconciliation({
-      orders: [makeRow({ paid: 50_000 })],
-      savedIndex: { o1: ['n-1', 'n-2'] },
-      scheduledIds: ['n-1', 'n-2'],
+      orders: [makeRow({ reminderDaysBefore: 0 })],
+      savedIndex: { o1: ['n-1'] },
+      scheduledIds: ['n-1'],
       today: TODAY,
     });
     expect(partial.toSchedule).toEqual([]);
 
     const stale = planOrderReconciliation({
-      orders: [makeRow({ paid: 50_000 })],
-      savedIndex: { o1: ['n-1', 'n-2', 'n-3'] },
-      scheduledIds: ['n-1', 'n-2', 'n-3'],
+      orders: [makeRow({ reminderDaysBefore: 0 })],
+      savedIndex: { o1: ['n-1', 'n-2'] },
+      scheduledIds: ['n-1', 'n-2'],
       today: TODAY,
     });
-    // Трёх видов больше не положено: набор неполный по числу и пересобирается.
+    // Двух видов больше не положено: набор неполный по числу и пересобирается.
     expect(stale.toSchedule.map((row) => row.id)).toEqual(['o1']);
   });
 });
