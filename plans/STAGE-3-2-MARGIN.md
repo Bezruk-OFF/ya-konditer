@@ -3,6 +3,8 @@
 > Аналитический документ (не реализация). Источник — §12 [`PLAN.md`](PLAN.md:413) (Этап 3.2), решение №13 (§13 `PLAN.md`), спецификация [`STAGE-4-RECIPES.md`](STAGE-4-RECIPES.md) §10, приёмка [`STAGE-3-CLIENTS.md`](STAGE-3-CLIENTS.md) §9.
 > Схема и домен уже закрыты; изменения касаются только фича-слоя заказа и UI карточки/мастера.
 
+> **Статус: МИНИ-ЭТАП РЕАЛИЗОВАН.** Раздел §12 [`PLAN.md`](PLAN.md) «Этап 3.2» помечен **ЗАВЕРШЁН**: поле «Себестоимость за единицу, ₽» в мастере ([`WizardItem`](src/features/orders/orderWizard.ts:23), [`WizardSteps.tsx`](src/features/orders/components/wizard/WizardSteps.tsx:127)) и блок себестоимости/маржи на карточке ([`OrderCard.tsx`](src/features/orders/components/OrderCard.tsx:183), [`orderMargin()`](src/domain/margin.ts:126)). Приёмка §9 [STAGE-3-CLIENTS.md](STAGE-3-CLIENTS.md) закрыта. Ниже — исторический аналитический план; отметки шагов [ ] в блоках-цитатах оставлены как исходный след.
+
 ## 1. Дословный текст пункта плана (Этап 3.2)
 
 ### 1.1. [`plans/PLAN.md`](PLAN.md:413) — раздел «Этап 3.2»

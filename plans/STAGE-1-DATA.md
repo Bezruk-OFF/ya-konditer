@@ -176,6 +176,8 @@ export const SETTINGS_KEYS = [
 (композитный закрывает экраны «Сегодня» и «Календарь»: фильтр по статусу
 плюс диапазон дат).
 
+> **Пересмотр (правки №2 и №6, [EDIT-2-REMINDERS.md](EDIT-2-REMINDERS.md)) — РЕАЛИЗОВАНО.** Таблица `orders` расширяется двумя аддитивными колонками напоминания: `reminder_enabled` (`integer` boolean, `NOT NULL`, дефолт `true`) и `reminder_days_before` (`integer`, `NOT NULL`, дефолт `1`), без backfill. **Фактический номер миграции — `0008`** ([`0008_order_reminder_per_order.sql`](../src/data/migrations/0008_order_reminder_per_order.sql:1)), а не `0007`: `0007` занят порогом предоплаты ([правка №5](EDIT-5-PREPAYMENT-THRESHOLD.md), [`0007_prepayment_threshold_mode.sql`](../src/data/migrations/0007_prepayment_threshold_mode.sql:1)), также добавившей ключи `prepayment_threshold_mode`/`prepayment_threshold_amount` в [`SETTINGS_KEYS`](../src/data/schema.ts:107). Существующие столбцы не меняются; `paid` остаётся производной Σ платежей (в домен напоминаний больше не входит). Решения №33–№35 §13 [плана](PLAN.md).
+
 ### `order_items`
 
 | Колонка     | SQL       | Обязательно | По умолчанию | Смысл                                                 |
