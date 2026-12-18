@@ -14,6 +14,7 @@ import type { OrderDetail, OrderItemView } from '@/data/repositories/shared';
 import {
   MARGIN_NOTE,
   defaultPaymentAmount,
+  editOverpaymentWarning,
   itemMarginKopecks,
   orderActionLabel,
   orderBalanceLines,
@@ -79,6 +80,41 @@ describe('действия карточки по статусу', () => {
     expect(orderActionLabel('confirmed')).toBe('Подтвердить');
     expect(orderActionLabel('delivered')).toBe('Выдать');
     expect(orderActionLabel('cancelled')).toBe('Отменить заказ');
+
+  it('«Редактировать» показывается для невыданных и выданного, скрыта у отменённого', () => {
+    for (const status of ['new', 'confirmed', 'in_progress', 'ready', 'delivered'] as const) {
+      expect({ status, canEdit: orderCardActions(status, true).canEdit }).toEqual({
+        status,
+        canEdit: true,
+      });
+    }
+    expect(orderCardActions('cancelled', true).canEdit).toBe(false);
+    // Видимость не зависит от готовности баланса — правило только по статусу.
+    expect(orderCardActions('in_progress', false).canEdit).toBe(true);
+  });
+});
+
+describe('предупреждение о переплате при уменьшении суммы', () => {
+  it('уменьшение суммы ниже оплаченного даёт подтверждение', () => {
+    const warning = editOverpaymentWarning(
+      { totalAmount: 100_000, dueDate: TODAY },
+      [{ amount: 150_000 }],
+      TODAY,
+    );
+    expect(warning).not.toBeNull();
+    expect(warning).toContain('50'); // разница 50 000 копеек = 500 ₽
+  });
+
+  it('сумма выше оплаченного сохраняется молча', () => {
+    expect(
+      editOverpaymentWarning(
+        { totalAmount: 200_000, dueDate: TODAY },
+        [{ amount: 150_000 }],
+        TODAY,
+      ),
+    ).toBeNull();
+    expect(editOverpaymentWarning({ totalAmount: 100_000, dueDate: TODAY }, [], TODAY)).toBeNull();
+  });
   });
 });
 

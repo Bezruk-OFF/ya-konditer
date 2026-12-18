@@ -272,6 +272,32 @@ export interface OrderFilters {
   statuses?: OrderStatus[];
   /** Включительная нижняя граница срока выдачи. */
   dueFrom?: DateOnly;
+/**
+ * Вход обновления заказа (правка №1). Отсутствующий ключ — «не менять».
+ *
+ * Осознанно отсутствуют `clientId` (смена клиента запрещена в v1) и `prepayment`
+ * (платежи — исторический факт, редактирование их не трогает). Готовые
+ * `itemsAmount`, `totalAmount`, `costSnapshot`, `status`, `updatedAt` не
+ * принимаются — их считает репозиторий, как и при создании (§2.2 этапа 2).
+ */
+export interface UpdateOrderInput {
+  /** Полная замена состава позиций; отсутствие — не трогать позиции. */
+  items?: CreateOrderItemInput[];
+  dueDate?: DateOnly;
+  /** `null` после обрезки — очистить время; отсутствие ключа — не трогать. */
+  dueTime?: string | null;
+  fulfillment?: Fulfillment;
+  /** `null` — очистить блок доставки; при `pickup` блок очищается репозиторием. */
+  delivery?: DeliveryInput | null;
+  discount?: Kopecks | null;
+  reason?: string | null;
+  note?: string | null;
+  /** Флаг напоминания заказа (правка №6); отсутствие — не менять. */
+  reminderEnabled?: boolean;
+  /** Число дней до срока (целое ≥ 0, правка №6); отсутствие — не менять. */
+  reminderDaysBefore?: number;
+}
+
   /** Включительная верхняя граница срока выдачи. */
   dueTo?: DateOnly;
   /** Поисковая строка: имя клиента или телефон. */

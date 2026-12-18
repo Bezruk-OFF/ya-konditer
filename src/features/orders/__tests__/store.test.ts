@@ -241,6 +241,83 @@ describe('инвалидация при мутациях', () => {
     expect(api.selectors.isQueryStale(state, calendarKey)).toBe(true);
   });
 
+  it('редактирование публикует новые суммы/срок и инвалидирует членство', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    const created = await api.createOrder(orderInput('c1', '2026-12-06'));
+    await api.loadOrder(created.id);
+    await api.loadOrders({});
+    await api.loadCalendar('2026-12-06');
+    await api.loadToday(TODAY);
+
+    const ordersKey = ordersQueryKey({});
+    const calendarKey = calendarQueryKey('2026-12-06');
+    const todayKey = todayQueryKey(TODAY);
+
+    const updated = await api.updateOrder(created.id, {
+      dueDate: '2026-12-05',
+      items: [{ name: 'Новый торт', qty: 2, unit: 'pcs', unitPrice: 100_000 }],
+    });
+
+    // Факты и детали содержат новые значения без второго запроса.
+    expect(updated.itemsAmount).toBe(200_000);
+    const state = api.getState();
+    expect(api.selectors.orderDetail(state, created.id)?.dueDate).toBe('2026-12-05');
+    expect(api.selectors.orderSummary(state, created.id)?.itemsAmount).toBe(200_000);
+    expect(api.selectors.orderSummary(state, created.id)?.dueDate).toBe('2026-12-05');
+
+    // Срок и суммы входят в состав выборок: членство инвалидировано.
+    expect(api.selectors.isQueryStale(state, ordersKey)).toBe(true);
+    expect(api.selectors.isQueryStale(state, calendarKey)).toBe(true);
+    expect(api.selectors.isQueryStale(state, todayKey)).toBe(true);
+
+    ctx.close();
+  });
+
+  it('ошибка редактирования не меняет кэш', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    const created = await api.createOrder(orderInput('c1'));
+    await api.loadOrder(created.id);
+    const before = api.selectors.orderDetail(api.getState(), created.id);
+    const revisionBefore = api.getState().dataRevision;
+
+    await expect(api.updateOrder(created.id, { discount: 10_000_000 })).rejects.toThrow();
+
+    const state = api.getState();
+    expect(api.selectors.orderDetail(state, created.id)).toEqual(before);
+    expect(state.dataRevision).toBe(revisionBefore);
+
+    ctx.close();
+  });
+
+  it('updateOrder с per-order полями публикует карточку (правка №6)', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    const created = await api.createOrder(orderInput('c1'));
+    await api.loadOrder(created.id);
+
+    const updated = await api.updateOrder(created.id, {
+      reminderEnabled: false,
+      reminderDaysBefore: 3,
+    });
+
+    expect(updated.reminderEnabled).toBe(false);
+    expect(updated.reminderDaysBefore).toBe(3);
+    // Публикация: карточка в кэше обновлена без второго запроса.
+    const detail = api.selectors.orderDetail(api.getState(), created.id);
+    expect(detail?.reminderEnabled).toBe(false);
+    expect(detail?.reminderDaysBefore).toBe(3);
+
+    ctx.close();
+  });
+
   it('смена статуса помечает устаревшими выборки, зависящие от членства', async () => {
     const ctx = createTestContext();
     insertClient(ctx, { id: 'c1', name: 'Мария' });

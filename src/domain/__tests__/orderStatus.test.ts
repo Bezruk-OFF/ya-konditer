@@ -19,20 +19,23 @@ import {
   assertSimpleTransitionAllowed,
   assertTransitionAllowed,
   availableTransitions,
+  canEditField,
   canTransition,
   checkSimpleTransition,
   checkTransition,
   isActiveStatus,
+  isOrderEditable,
   isOrderStatus,
   isSimpleVisibleStatus,
   isTerminalStatus,
   nextStatus,
+  orderEditPolicy,
   simplePrimaryTransition,
   simpleTransitions,
   toSimpleStatus,
   transitionContextFromBalance,
 } from '@/domain/orderStatus';
-import type { OrderStatus } from '@/domain/orderStatus';
+import type { OrderEditField, OrderStatus } from '@/domain/orderStatus';
 
 /** Статусы, из которых выйти уже нельзя. */
 const TERMINAL: OrderStatus[] = ['delivered', 'cancelled'];
@@ -522,5 +525,90 @@ describe('простой режим статусов', () => {
     expect(canTransition('in_progress', 'delivered')).toBe(false);
     expect(ORDER_STATUS_TRANSITIONS.in_progress).toEqual(['ready', 'cancelled']);
     expect(ORDER_STATUSES).toHaveLength(6);
+  });
+});
+
+describe('политика редактирования заказа (правка №1, правка №6)', () => {
+  /** Все поля невыданного заказа в детерминированном порядке §3. */
+  const ALL: OrderEditField[] = [
+    'due',
+    'reason',
+    'note',
+    'delivery',
+    'items',
+    'discount',
+    'reminders',
+  ];
+
+  it('невыданные статусы дают все семь полей, включая reminders', () => {
+    for (const status of ['new', 'confirmed', 'in_progress', 'ready'] as const) {
+      const policy = orderEditPolicy(status);
+      expect({ status, fields: policy.fields }).toEqual({ status, fields: ALL });
+      expect(policy.editable).toBe(true);
+      expect(policy.reason).toBeUndefined();
+      expect(canEditField(policy, 'reminders')).toBe(true);
+    }
+  });
+
+  it('«Выдан» открывает только повод и заметку (reminders скрыт)', () => {
+    const policy = orderEditPolicy('delivered');
+    expect(policy.fields).toEqual(['reason', 'note']);
+    expect(policy.editable).toBe(true);
+    expect(canEditField(policy, 'reminders')).toBe(false);
+  });
+
+  it('«Отменён» скрывает reminders', () => {
+    expect(canEditField(orderEditPolicy('cancelled'), 'reminders')).toBe(false);
+  });
+
+  it('«Отменён» закрыт и объясняет причину', () => {
+    const policy = orderEditPolicy('cancelled');
+    expect(policy.fields).toEqual([]);
+    expect(policy.editable).toBe(false);
+    expect(policy.reason).toBeTruthy();
+  });
+
+  it('canEditField согласован с полями политики', () => {
+    const policy = orderEditPolicy('delivered');
+    expect(canEditField(policy, 'reason')).toBe(true);
+    expect(canEditField(policy, 'note')).toBe(true);
+    for (const field of ['due', 'delivery', 'items', 'discount'] as const) {
+      expect({ field, allowed: canEditField(policy, field) }).toEqual({ field, allowed: false });
+    }
+    // То, что в `fields`, разрешено; остальное — нет, для каждого статуса.
+    for (const status of ORDER_STATUSES) {
+      const current = orderEditPolicy(status);
+      for (const field of ALL) {
+        expect({ status, field, allowed: canEditField(current, field) }).toEqual({
+          status,
+          field,
+          allowed: current.fields.includes(field),
+        });
+      }
+    }
+  });
+
+  it('isOrderEditable согласован с editable', () => {
+    for (const status of ORDER_STATUSES) {
+      expect({ status, editable: isOrderEditable(status) }).toEqual({
+        status,
+        editable: orderEditPolicy(status).editable,
+      });
+    }
+    expect(isOrderEditable('in_progress')).toBe(true);
+    expect(isOrderEditable('delivered')).toBe(true);
+    expect(isOrderEditable('cancelled')).toBe(false);
+  });
+
+  it('политика не мутирует доменный автомат', () => {
+    // Правило редактирования — отдельный слой: значения и переходы статусов те же.
+    const transitionsBefore = JSON.parse(JSON.stringify(ORDER_STATUS_TRANSITIONS));
+    const statusesBefore = [...ORDER_STATUSES];
+
+    for (const status of ORDER_STATUSES) orderEditPolicy(status);
+
+    expect(ORDER_STATUSES).toEqual(statusesBefore);
+    expect(ORDER_STATUS_TRANSITIONS).toEqual(transitionsBefore);
+    expect(canTransition('in_progress', 'delivered')).toBe(false);
   });
 });

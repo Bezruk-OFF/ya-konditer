@@ -1169,25 +1169,358 @@ describe('этап 6: идентификаторы напоминаний', () =
     ctx.close();
   });
 
-  it('listForReminders складывает несколько платежей в paid', async () => {
-    const ctx = createTestContext();
+describe('редактирование заказа (правка №1)', () => {
+  /** Создаёт заказ один-в-один и возвращает его ID вместе с клиентом. */
+  async function seedOrder(ctx: TestContext) {
+});
     const { maria } = seedClients(ctx);
 
     const order = await ctx.orders.create({
       clientId: maria,
-      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 300_000 }],
+    const order = await ctx.orders.create({
+      clientId: maria,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 300_000, unitCost: 100_000 }],
       dueDate: '2026-12-20',
+      dueTime: '12:00',
       fulfillment: 'pickup',
-      prepayment: { amount: 100_000, paidAt: '2026-12-05T09:00:00.000Z', method: 'cash' },
+      reason: 'Праздник',
+      note: 'Заметка',
     });
-    await ctx.payments.add(order.id, {
-      amount: 50_000,
-      paidAt: '2026-12-06T09:00:00.000Z',
-      method: 'card',
+    return { maria, order };
+  }
+
+  it('правит срок и время и обновляет updatedAt, не трогая completedAt', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    const before = await ctx.orders.getById(order.id);
+    ctx.setNow('2026-12-06T10:00:00.000Z');
+
+    const updated = await ctx.orders.update(order.id, {
+      dueDate: '2026-12-25',
+      dueTime: '15:30',
     });
 
-    const rows = await ctx.orders.listForReminders();
-    expect(rows.find((row) => row.id === order.id)?.paid).toBe(150_000);
+    expect(updated.dueDate).toBe('2026-12-25');
+    expect(updated.dueTime).toBe('15:30');
+    expect(updated.updatedAt).toBe('2026-12-06T10:00:00.000Z');
+    expect(updated.updatedAt).not.toBe(before?.updatedAt);
+    // Редактирование не меняет статус и момент выдачи.
+    expect(updated.completedAt).toBeNull();
+    expect(updated.status).toBe('in_progress');
+
+    ctx.close();
+  });
+
+  it('заменяет состав целиком: старые строки удалены, порядок — по position', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    const updated = await ctx.orders.update(order.id, {
+      items: [
+        { name: 'Первый', qty: 2, unit: 'pcs', unitPrice: 100_000, unitCost: 30_000 },
+        { name: 'Второй', qty: 1, unit: 'pcs', unitPrice: 50_000, unitCost: 10_000 },
+      ],
+    });
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000 }],
+    expect(updated.items.map((item) => item.name)).toEqual(['Первый', 'Второй']);
+    expect(updated.items.map((item) => item.position)).toEqual([0, 1]);
+    const totals = computeOrderTotals(
+      [
+        { qty: 2, unitPrice: 100_000 },
+        { qty: 1, unitPrice: 50_000 },
+      ],
+      0,
+      0,
+    );
+    expect(updated.itemsAmount).toBe(totals.itemsAmount);
+    expect(updated.totalAmount).toBe(totals.totalAmount);
+    expect(updated.costSnapshot).toBe(
+      computeOrderCost([
+        { name: 'Первый', qty: 2, unit: 'pcs', unitPrice: 100_000, unitCost: 30_000 },
+        { name: 'Второй', qty: 1, unit: 'pcs', unitPrice: 50_000, unitCost: 10_000 },
+      ]),
+    );
+
+    // Старые строки действительно удалены, а не оставлены осиротевшими.
+    const count = ctx.raw
+      .prepare('SELECT COUNT(*) AS count FROM order_items WHERE order_id = ?')
+      .get(order.id) as { count: number };
+    expect(count.count).toBe(2);
+
+    ctx.close();
+  });
+
+  it('правка только повода не меняет итоги и снимок себестоимости', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    const before = await ctx.orders.getById(order.id);
+
+    const updated = await ctx.orders.update(order.id, { reason: 'Новый повод' });
+
+    expect(updated.reason).toBe('Новый повод');
+    expect(updated.totalAmount).toBe(before?.totalAmount);
+    expect(updated.itemsAmount).toBe(before?.itemsAmount);
+    expect(updated.costSnapshot).toBe(before?.costSnapshot);
+
+    ctx.close();
+  });
+
+  it('частичный патч: отсутствие ключа оставляет поле прежним', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    const before = await ctx.orders.getById(order.id);
+
+    const updated = await ctx.orders.update(order.id, { note: 'Только заметка' });
+
+    expect(updated.note).toBe('Только заметка');
+    expect(updated.reason).toBe(before?.reason);
+    expect(updated.dueDate).toBe(before?.dueDate);
+    expect(updated.dueTime).toBe(before?.dueTime);
+    expect(updated.discount).toBe(before?.discount);
+    expect(updated.fulfillment).toBe('pickup');
+
+    ctx.close();
+  });
+
+  it('отклоняет скидку больше суммы позиций после слияния', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    await expect(ctx.orders.update(order.id, { discount: 400_000 })).rejects.toMatchObject({
+      code: 'validation',
+    });
+
+    ctx.close();
+  });
+
+  it('переключает самовывоз и доставку: поля доставки очищаются и заполняются', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    const delivered = await ctx.orders.update(order.id, {
+      fulfillment: 'delivery',
+      delivery: {
+        addressText: 'ул. Мира, 42',
+        windowFrom: '17:00',
+        windowTo: '18:00',
+        cost: 30_000,
+      },
+    });
+    expect(delivered.fulfillment).toBe('delivery');
+    expect(delivered.delivery.addressText).toBe('ул. Мира, 42');
+    expect(delivered.delivery.cost).toBe(30_000);
+    // Итог = 300 000 + 30 000 доставки.
+    expect(delivered.totalAmount).toBe(330_000);
+
+    const pickup = await ctx.orders.update(order.id, { fulfillment: 'pickup' });
+    expect(pickup.fulfillment).toBe('pickup');
+    expect(pickup.delivery.addressText).toBeNull();
+    expect(pickup.delivery.cost).toBe(0);
+    expect(pickup.totalAmount).toBe(300_000);
+
+    ctx.close();
+  });
+
+  it('не позволяет сменить клиента: clientId в патче игнорируется, тип клиента неизменен', async () => {
+    const ctx = createTestContext();
+    const { maria, legal } = seedClients(ctx);
+      dueDate: '2026-12-20',
+      fulfillment: 'pickup',
+    });
+
+    // Даже если в объекте патча передан чужой clientId, контракт его не знает:
+    // снимок типа клиента и владелец заказа остаются прежними.
+    const hostilePatch = { reason: 'Не меняем клиента', clientId: legal } as unknown as {
+      reason: string;
+    };
+    const updated = await ctx.orders.update(order.id, hostilePatch);
+
+    expect(updated.clientId).toBe(maria);
+    expect(updated.customerType).toBe('individual');
+
+    ctx.close();
+  });
+
+  it('«Выдан»: проходит патч только повода и заметки, остальные поля — conflict', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    await ctx.orders.changeStatus(order.id, {
+      to: 'delivered',
+      expectedStatus: 'in_progress',
+      acknowledgedBalance: { paid: 0, due: 300_000 },
+    });
+
+    const updated = await ctx.orders.update(order.id, {
+      reason: 'После выдачи',
+      note: 'и заметка',
+    });
+    expect(updated.status).toBe('delivered');
+    expect(updated.reason).toBe('После выдачи');
+
+    for (const patch of [
+      { items: [{ name: 'Новое', qty: 1, unit: 'pcs' as const, unitPrice: 1_000 }] },
+      { discount: 0 },
+      { dueDate: '2026-12-31' },
+      { fulfillment: 'delivery' as const, delivery: { addressText: 'x', cost: 0 } },
+    ]) {
+      await expect(ctx.orders.update(order.id, patch)).rejects.toMatchObject({ code: 'conflict' });
+    }
+
+    ctx.close();
+  });
+
+  it('«Отменён»: любой патч отклоняется', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    await ctx.orders.changeStatus(order.id, { to: 'cancelled', expectedStatus: 'in_progress' });
+
+    await expect(ctx.orders.update(order.id, { reason: 'поздно' })).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(
+      ctx.orders.update(order.id, {
+        items: [{ name: 'Новое', qty: 1, unit: 'pcs', unitPrice: 1_000 }],
+      }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+
+    ctx.close();
+  });
+
+  it('несуществующий заказ и архивное изделие в новой позиции отклоняются', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, {
+      id: 'p-archived',
+      name: 'Архивный торт',
+      archivedAt: '2026-12-01T00:00:00.000Z',
+    });
+    const { order } = await seedOrder(ctx);
+
+    await expect(ctx.orders.update('нет-такого', { note: 'x' })).rejects.toMatchObject({
+      code: 'not_found',
+    });
+
+    await expect(
+      ctx.orders.update(order.id, {
+        items: [
+          { productId: 'p-archived', name: 'Архивный торт', qty: 1, unit: 'pcs', unitPrice: 1_000 },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'validation' });
+
+    ctx.close();
+  });
+
+  it('атомарность: сбой вставки позиции откатывает и заказ, и позиции', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    const before = await ctx.orders.getById(order.id);
+
+    let call = 0;
+    const original = ctx.deps.createId;
+    ctx.setCreateId(() => {
+      call += 1;
+      // Первая позиция вставляется, вторая — падает (пустой PK).
+      if (call === 2) return '';
+      return original();
+    });
+
+    await expect(
+      ctx.orders.update(order.id, {
+        items: [
+          { name: 'Первая', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+          { name: 'Вторая', qty: 1, unit: 'pcs', unitPrice: 100_000 },
+        ],
+      }),
+    ).rejects.toThrow();
+
+    // Заказ и позиции остались прежними — транзакция откатилась целиком.
+    const after = await ctx.orders.getById(order.id);
+    expect(after?.items.map((item) => item.name)).toEqual(before?.items.map((item) => item.name));
+    expect(after?.totalAmount).toBe(before?.totalAmount);
+
+    ctx.close();
+  });
+
+  it('не трогает платежи, createdAt и notification_ids', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    await ctx.orders.setNotificationIds(order.id, ['n-1']);
+    const before = await ctx.orders.getById(order.id);
+
+    const updated = await ctx.orders.update(order.id, { reason: 'Изменили повод' });
+
+    expect(updated.notificationIds).toEqual(['n-1']);
+    expect(updated.createdAt).toBe(before?.createdAt);
+    expect(updated.payments).toEqual(before?.payments);
+
+    ctx.close();
+  });
+
+  it('пишет per-order настройки напоминаний, не трогая суммы и снимки', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    const before = await ctx.orders.getById(order.id);
+
+    // Новые заказы получают дефолты реестра через схему.
+    expect(before?.reminderEnabled).toBe(true);
+    expect(before?.reminderDaysBefore).toBe(1);
+
+    const updated = await ctx.orders.update(order.id, {
+      reminderEnabled: false,
+      reminderDaysBefore: 3,
+    });
+
+    expect(updated.reminderEnabled).toBe(false);
+    expect(updated.reminderDaysBefore).toBe(3);
+    // Per-order настройка не влияет на деньги и снимки.
+    expect(updated.totalAmount).toBe(before?.totalAmount);
+    expect(updated.itemsAmount).toBe(before?.itemsAmount);
+    expect(updated.costSnapshot).toBe(before?.costSnapshot);
+    expect(updated.completedAt).toBe(before?.completedAt);
+    expect(updated.payments).toEqual(before?.payments);
+
+    ctx.close();
+  });
+
+  it('частичный патч не перезаписывает второе per-order поле', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    await ctx.orders.update(order.id, { reminderDaysBefore: 4 });
+    const updated = await ctx.orders.update(order.id, { reminderEnabled: false });
+
+    expect(updated.reminderDaysBefore).toBe(4);
+    expect(updated.reminderEnabled).toBe(false);
+
+    ctx.close();
+  });
+
+  it('отрицательное число дней до срока отклоняется схемой', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    await expect(ctx.orders.update(order.id, { reminderDaysBefore: -1 })).rejects.toMatchObject({
+      code: 'validation',
+    });
+
+    ctx.close();
+  });
+
+  it('per-order настройки недоступны у выданного и отменённого заказов', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    await ctx.orders.changeStatus(order.id, {
+      to: 'delivered',
+      expectedStatus: 'in_progress',
+      acknowledgedBalance: { paid: 0, due: 300_000 },
+    });
+
+    await expect(ctx.orders.update(order.id, { reminderEnabled: false })).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await expect(ctx.orders.update(order.id, { reminderDaysBefore: 2 })).rejects.toMatchObject({
+      code: 'conflict',
+    });
 
     ctx.close();
   });

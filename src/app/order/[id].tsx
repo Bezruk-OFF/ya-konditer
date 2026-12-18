@@ -333,6 +333,11 @@ function OrderContent() {
           visible={paymentOpen}
           due={balance.due}
           balanceOrder={detail}
+              onEdit={
+                actions.canEdit
+                  ? () => router.push({ pathname: '/order/[id]/edit', params: { id: detail.id } })
+                  : undefined
+              }
           today={today}
           busy={addPayment.busy}
           error={paymentError}

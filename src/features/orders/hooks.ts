@@ -29,6 +29,7 @@ import type {
   ChangeStatusInput,
   CreateOrderInput,
   OrderFilters,
+  UpdateOrderInput,
 } from '@/data/repositories/shared';
 import type { ClientOption, CreateClientInput } from '@/data/repositories/clients';
 import type { CreateProductInput, ProductOption } from '@/data/repositories/products';
@@ -256,6 +257,16 @@ export function useChangeOrderStatus() {
   const api = useOrdersStore();
   const run = useCallback(
     (orderId: string, input: ChangeStatusInput) => api.changeStatus(orderId, input),
+    [api],
+  );
+  return useMutation(run);
+}
+
+/** Редактирование заказа: инвалидирует выборки, зависящие от членства. */
+export function useUpdateOrder() {
+  const api = useOrdersStore();
+  const run = useCallback(
+    (orderId: string, input: UpdateOrderInput) => api.updateOrder(orderId, input),
     [api],
   );
   return useMutation(run);

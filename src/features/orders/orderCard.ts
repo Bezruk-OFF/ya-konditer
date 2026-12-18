@@ -23,6 +23,7 @@ import { calculateOrderBalance } from '@/domain/balance';
 import type { BalanceOrder, OrderBalance } from '@/domain/balance';
 import {
   ORDER_STATUS_LABELS,
+  isOrderEditable,
   simplePrimaryTransition,
   simpleTransitions,
   toSimpleStatus,
@@ -47,6 +48,8 @@ export interface OrderCardActions {
   canCancel: boolean;
   /** Можно ли добавить оплату: заказ не отменён и данные карточки готовы. */
   canAddPayment: boolean;
+  /** Показать ли «Редактировать»: правило домена `orderEditPolicy`. */
+  canEdit: boolean;
 }
 
 /**
@@ -54,7 +57,10 @@ export interface OrderCardActions {
  *
  * `hasBalance` — готовы ли данные для денег (карточка загружена). Пока баланса
  * нет, добавлять платёж нельзя: иначе предложили бы действие без остатка.
- * Отмена входит в переходы домена, а не добавляется экраном.
+ * Отмена входит в переходы домена, а не добавляется экраном. Видимость
+ * «Редактировать» — тоже правило домена ([`isOrderEditable`](../../domain/orderStatus.ts:1)):
+ * у отменённого заказа она скрыта, у выданного ведёт на экран с доступными
+ * только поводом и заметкой.
  */
 export function orderCardActions(status: OrderStatus, hasBalance: boolean): OrderCardActions {
   return {
@@ -64,6 +70,7 @@ export function orderCardActions(status: OrderStatus, hasBalance: boolean): Orde
     primary: simplePrimaryTransition(status),
     canCancel: simpleTransitions(status).includes('cancelled'),
     canAddPayment: status !== 'cancelled' && hasBalance,
+    canEdit: isOrderEditable(status),
   };
 }
 
@@ -195,6 +202,29 @@ export interface ItemMargin {
 export function itemMarginKopecks(item: OrderItemView): ItemMargin {
   const lineCost = lineTotalKopecks(item.qty, item.unitCost);
   return { lineCost, margin: item.lineTotal - lineCost };
+}
+
+/**
+ * Предупреждение о переплате при уменьшении суммы заказа (правка №1, §6.4).
+ *
+ * Уменьшение суммы ниже уже полученных платежей — законный сценарий; платежи не
+ * удаляются. Чистая часть правила: новый баланс считается тем же доменным
+ * [`calculateOrderBalance()`](../../domain/balance.ts:90), второй формулы
+ * переплаты нет. `null` означает «сохраняем молча».
+ */
+export function editOverpaymentWarning(
+  input: { totalAmount: Kopecks; dueDate: DateOnly },
+  payments: readonly { amount: Kopecks }[],
+  today: DateOnly,
+): string | null {
+  const balance = calculateOrderBalance(
+    { totalAmount: input.totalAmount, dueDate: input.dueDate, payments },
+    today,
+  );
+  if (!balance.isOverpaid) return null;
+  return `Новая сумма меньше полученных платежей на ${formatKopecks(
+    balance.overpaid,
+  )}. Сохранить заказ?`;
 }
 
 /**

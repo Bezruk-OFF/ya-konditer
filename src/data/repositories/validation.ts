@@ -198,6 +198,40 @@ export const createOrderSchema = z
     }
   });
 
+/**
+ * Вход обновления заказа: отсутствующий ключ означает «не менять».
+ *
+ * По образцу [`updateClientSchema`](validation.ts:228): каждое поле
+ * необязательно. Кросс-полевые инварианты (скидка ≤ суммы позиций, непустой
+ * адрес для доставки, окно целиком или отсутствует, начало раньше конца) здесь
+ * **не дублируются**: репозиторий собирает полное состояние «текущее + патч» и
+ * проверяет его тем же [`createOrderSchema`](validation.ts:139), чтобы не завести
+ * вторую копию правил.
+ */
+export const updateOrderSchema = z.object({
+  items: z
+    .array(createOrderItemSchema)
+    .min(1, { message: 'Нужна хотя бы одна позиция' })
+    .optional(),
+  dueDate: dateOnly.optional(),
+  dueTime: timeOfDay.nullish(),
+  fulfillment: fulfillmentSchema.optional(),
+  delivery: deliverySchema.nullish(),
+  discount: nonNegativeKopecks.nullish(),
+  reason: nullableText.nullish(),
+  note: z.string().nullish(),
+  // Правка №6: per-order настройки напоминаний. Тривиальные поля заказа, они
+  // не входят в кросс-полевые инварианты `createOrderSchema`, поэтому
+  // валидируются здесь локально. Правила полей совпадают с
+  // [`updateClientSignificantDateSchema`](validation.ts:347).
+  reminderEnabled: z.boolean().optional(),
+  reminderDaysBefore: z
+    .number()
+    .int()
+    .min(0, { message: 'Дней до напоминания не может быть отрицательным' })
+    .optional(),
+});
+
 /** Вход смены статуса. */
 export const changeStatusSchema = z.object({
   to: orderStatusSchema,
@@ -573,5 +607,6 @@ export type RecipeCostParsed = z.output<typeof recipeCostSchema>;
 
 export type CreateOrderSchemaInput = z.input<typeof createOrderSchema>;
 export type CreateOrderParsed = z.output<typeof createOrderSchema>;
+export type UpdateOrderParsed = z.output<typeof updateOrderSchema>;
 export type AddPaymentParsed = z.output<typeof addPaymentSchema>;
 export type ChangeStatusParsed = z.output<typeof changeStatusSchema>;

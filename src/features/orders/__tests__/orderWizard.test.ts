@@ -1,6 +1,7 @@
 import { createTestContext } from '@/data/__tests__/support/node-sqlite';
 import type { ClientAddressView } from '@/data/repositories/addresses';
 import { computeOrderTotals } from '@/data/repositories/shared';
+import type { OrderDetail } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
 import { createOrderSchema } from '@/data/repositories/validation';
 import { calculateOrderBalance } from '@/domain/balance';
@@ -15,9 +16,11 @@ import {
   newWizardItem,
   nextWizardStep,
   nonNegativeDraftMoney,
+  orderDraftFromDetail,
   orderWizardError,
   previousWizardStep,
   selectDraftAddress,
+  updateInputFromEvaluation,
   type OrderDraft,
 } from '../orderWizard';
 import { orderMarginOf } from '../orderCard';
@@ -388,6 +391,146 @@ describe('черновик мастера заказа', () => {
     expect(
       createOrderSchema.safeParse(evaluate(draft({ reason: 'Новый год' })).input).success,
     ).toBe(true);
+  });
+});
+
+describe('черновик редактирования из карточки (правка №1)', () => {
+  /** Карточка заказа в объёме, нужном `orderDraftFromDetail`. */
+  function detail(overrides: Partial<OrderDetail> = {}): OrderDetail {
+    return {
+      id: 'order-1',
+      status: 'in_progress',
+      clientId: 'demo-client',
+      client: {
+        id: 'demo-client',
+        name: 'Мария',
+        phone: '+7 913 000-00-00',
+        messenger: null,
+        customerType: 'individual',
+        note: null,
+        tags: [],
+        phones: [],
+        socials: [],
+        archived: false,
+      },
+      dueDate: '2026-12-20',
+      dueTime: '14:00',
+      fulfillment: 'delivery',
+      delivery: {
+        addressId: 'addr-1',
+        addressText: 'ул. Ленина, 1',
+        windowFrom: '17:00',
+        windowTo: '18:00',
+        cost: 30_000,
+      },
+      discount: 10_000,
+      itemsAmount: 200_000,
+      totalAmount: 220_000,
+      costSnapshot: 60_000,
+      customerType: 'individual',
+      reason: 'День рождения',
+      note: 'Со свечами',
+      reminderEnabled: true,
+      reminderDaysBefore: 1,
+      notificationIds: [],
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      completedAt: null,
+      items: [
+        {
+          id: 'i1',
+          productId: 'p1',
+          name: 'Наполеон',
+          qty: 2,
+          unit: 'pcs',
+          unitPrice: 100_000,
+          unitCost: 30_000,
+          position: 0,
+          lineTotal: 200_000,
+        },
+      ],
+      payments: [],
+      expenses: [],
+      ...overrides,
+    };
+  }
+
+  it('переносит состав, срок, доставку и скидку деньгами без символа', () => {
+    const draft = orderDraftFromDetail(detail());
+
+    expect(draft.client).toEqual({ id: 'demo-client', name: 'Мария', phone: '+7 913 000-00-00' });
+    // Деньги переносятся тем же форматом, что и в поле мастера: без символа,
+    // но с разделителем разрядов (`formatKopecks` c `withSymbol: false`).
+    expect(draft.items[0]).toEqual({
+      productId: 'p1',
+      name: 'Наполеон',
+      qty: '2',
+      unit: 'pcs',
+      unitPrice: '1\u00A0000',
+      unitCost: '300',
+    });
+    expect(draft.dueDate).toBe('2026-12-20');
+    expect(draft.dueTime).toBe('14:00');
+    expect(draft.fulfillment).toBe('delivery');
+    expect(draft.delivery).toEqual({
+      addressId: 'addr-1',
+      addressText: 'ул. Ленина, 1',
+      windowFrom: '17:00',
+      windowTo: '18:00',
+      cost: '300',
+    });
+    expect(draft.discount).toBe('100');
+    expect(draft.reason).toBe('День рождения');
+    expect(draft.note).toBe('Со свечами');
+    // Платежи редактированием не трогаются — блок пустой.
+    expect(draft.prepayment.amount).toBe('');
+  });
+
+  it('пустые повод/заметка → пустые строки; нулевая скидка и доставка — пустые', () => {
+    const draft = orderDraftFromDetail(
+      detail({
+        reason: null,
+        note: null,
+        discount: 0,
+        fulfillment: 'pickup',
+        delivery: { addressId: null, addressText: null, windowFrom: null, windowTo: null, cost: 0 },
+      }),
+    );
+    expect(draft.reason).toBe('');
+    expect(draft.note).toBe('');
+    expect(draft.discount).toBe('');
+    expect(draft.delivery.cost).toBe('');
+  });
+
+  it('кругооборот orderDraftFromDetail → evaluateOrderDraft сохраняет сумму и состав', () => {
+    const source = detail();
+    const evaluation = evaluate(orderDraftFromDetail(source));
+
+    expect(evaluation.input?.items).toEqual([
+      {
+        productId: 'p1',
+        name: 'Наполеон',
+        qty: 2,
+        unit: 'pcs',
+        unitPrice: 100_000,
+        unitCost: 30_000,
+      },
+    ]);
+    expect(evaluation.itemsAmount).toBe(200_000);
+    // 200 000 − 10 000 + 30 000 = 220 000 — та же сумма, что в карточке.
+    expect(evaluation.totalAmount).toBe(source.totalAmount);
+  });
+
+  it('адаптер к UpdateOrderInput отбрасывает clientId и prepayment', () => {
+    const evaluation = evaluate(orderDraftFromDetail(detail()));
+    if (!evaluation.input) throw new Error('Черновик редактирования не собрался');
+
+    const input = updateInputFromEvaluation(evaluation.input);
+    expect(input).not.toHaveProperty('clientId');
+    expect(input).not.toHaveProperty('prepayment');
+    expect(input.items).toEqual(evaluation.input.items);
+    expect(input.discount).toBe(10_000);
+    expect(input.fulfillment).toBe('delivery');
   });
 });
 

@@ -29,9 +29,12 @@ import { ZodError } from 'zod';
 import { calculateOrderBalance } from '@/domain/balance';
 import { sumKopecks } from '@/domain/money';
 import {
+  canEditField,
   assertSimpleTransitionAllowed,
+  orderEditPolicy,
   checkSimpleTransition,
   transitionContextFromBalance,
+import type { OrderEditField } from '@/domain/orderStatus';
 } from '@/domain/orderStatus';
 import { today } from '@/lib/dates';
 
@@ -45,16 +48,24 @@ import {
 import type {
   AcknowledgedBalance,
   ChangeStatusInput,
+  CreateOrderItemInput,
+  DeliveryInput,
   CreateOrderInput,
   OrderDetail,
   OrderFilters,
   OrderPage,
   OrderReminderRow,
+  UpdateOrderInput,
   OrderSummary,
 } from './shared';
 import { acknowledgementError, conflictError, notFoundError, validationError } from './types';
 import type { RepositoryDeps, SqlExecutor } from './types';
-import { changeStatusSchema, createOrderSchema, notificationIdsSchema } from './validation';
+import {
+  changeStatusSchema,
+  createOrderSchema,
+  notificationIdsSchema,
+  updateOrderSchema,
+} from './validation';
 
 /** Размер страницы списка «Заказов». */
 export const ORDERS_PAGE_SIZE = 50;
@@ -64,6 +75,13 @@ export interface OrdersRepository {
   getById(id: string): Promise<OrderDetail | null>;
   list(filters?: OrderFilters): Promise<OrderPage>;
   create(input: CreateOrderInput): Promise<OrderDetail>;
+  /**
+   * Обновляет заказ (правка №1). Отсутствующий ключ — «не менять»: срок, повод,
+   * заметку, доставку, состав и скидку. Итоги и себестоимость пересчитывает
+   * репозиторий, статус, платежи, `createdAt`, `completedAt` и `notificationIds`
+   * не трогаются (снимок себестоимости — только вслед за составом).
+   */
+  update(id: string, input: UpdateOrderInput): Promise<OrderDetail>;
   changeStatus(id: string, input: ChangeStatusInput): Promise<OrderDetail>;
   /**
    * Записывает идентификаторы напоминаний заказа (этап 6, §8.1). Служебная
@@ -431,6 +449,228 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
       if (updated === null) throw notFoundError('Заказ не найден после смены статуса');
       return updated;
     },
+    async update(id, input) {
+      // 1. Парсинг патча: форма и типы полей. Отсутствующий ключ — «не менять».
+      const parsed = parseOrThrow(
+        () => updateOrderSchema.parse(input),
+        'Некорректные данные заказа',
+      );
+
+      const itemsChanged = parsed.items !== undefined;
+      const dueChanged = parsed.dueDate !== undefined || parsed.dueTime !== undefined;
+      const deliveryTouched = parsed.fulfillment !== undefined || parsed.delivery !== undefined;
+      const discountChanged = parsed.discount !== undefined;
+
+      db.transaction((tx) => {
+        // 2. Чтение текущего заказа. Нет заказа — not_found.
+        const order = tx
+          .select({
+            status: orders.status,
+            clientId: orders.clientId,
+            dueDate: orders.dueDate,
+            dueTime: orders.dueTime,
+            fulfillment: orders.fulfillment,
+            deliveryAddressId: orders.deliveryAddressId,
+            deliveryAddressText: orders.deliveryAddressText,
+            deliveryWindowFrom: orders.deliveryWindowFrom,
+            deliveryWindowTo: orders.deliveryWindowTo,
+            deliveryCost: orders.deliveryCost,
+            discount: orders.discount,
+            reason: orders.reason,
+            note: orders.note,
+            costSnapshot: orders.costSnapshot,
+          })
+          .from(orders)
+          .where(eq(orders.id, id))
+          .get();
+
+        if (order === undefined) throw notFoundError('Заказ не найден');
+
+        // 3. Политика редактирования: правило домена читается из сохранённого
+        // статуса, поэтому запретную правку нельзя «обойти» через экран.
+        const policy = orderEditPolicy(order.status);
+        if (!policy.editable) {
+          throw conflictError(policy.reason ?? 'Редактирование закрыто');
+        }
+
+        const remindersChanged =
+          parsed.reminderEnabled !== undefined || parsed.reminderDaysBefore !== undefined;
+
+        const presentFields: OrderEditField[] = [];
+        if (itemsChanged) presentFields.push('items');
+        if (dueChanged) presentFields.push('due');
+        if (deliveryTouched) presentFields.push('delivery');
+        if (discountChanged) presentFields.push('discount');
+        if (parsed.reason !== undefined) presentFields.push('reason');
+        if (parsed.note !== undefined) presentFields.push('note');
+        if (remindersChanged) presentFields.push('reminders');
+
+        for (const field of presentFields) {
+          if (!canEditField(policy, field)) {
+            throw conflictError('После выдачи можно изменить только повод и заметку');
+          }
+        }
+
+        // 4. Эффективные значения «текущее + патч».
+        //
+        // Текущие позиции читаются всегда, когда состав не меняется: полное
+        // состояние нужно и для пересчёта итогов (при правке скидки/доставки),
+        // и для проверки тем же `createOrderSchema`, что и создание.
+        const currentItems: CreateOrderItemInput[] = itemsChanged
+          ? []
+          : tx
+              .select({
+                productId: orderItems.productId,
+                name: orderItems.name,
+                qty: orderItems.qty,
+                unit: orderItems.unit,
+                unitPrice: orderItems.unitPrice,
+                unitCost: orderItems.unitCost,
+              })
+              .from(orderItems)
+              .where(eq(orderItems.orderId, id))
+              .orderBy(asc(orderItems.position), asc(orderItems.id))
+              .all();
+
+        const items: CreateOrderItemInput[] = itemsChanged ? (parsed.items ?? []) : currentItems;
+
+        const fulfillment = parsed.fulfillment ?? order.fulfillment;
+        const isDelivery = fulfillment === 'delivery';
+
+        let delivery: DeliveryInput | null = null;
+        if (isDelivery) {
+          if (parsed.delivery !== undefined && parsed.delivery !== null) {
+            delivery = parsed.delivery;
+          } else if (parsed.delivery === null) {
+            // Явный `null` очищает блок доставки; для доставки это даст ошибку
+            // валидации ниже — как и при создании.
+            delivery = null;
+          } else {
+            delivery = {
+              addressId: order.deliveryAddressId,
+              addressText: order.deliveryAddressText ?? '',
+              windowFrom: order.deliveryWindowFrom,
+              windowTo: order.deliveryWindowTo,
+              cost: order.deliveryCost,
+            };
+          }
+        }
+        const deliveryCost = isDelivery ? (delivery?.cost ?? 0) : 0;
+        const discount = discountChanged ? (parsed.discount ?? 0) : order.discount;
+        const reason = parsed.reason !== undefined ? parsed.reason : order.reason;
+        const note = parsed.note !== undefined ? parsed.note : order.note;
+
+        // 5. Валидация справочников: новые позиции ссылаются на неархивные
+        // изделия, адрес доставки принадлежит тому же клиенту.
+        if (itemsChanged) {
+          for (const item of items) {
+            if (item.productId === undefined || item.productId === null) continue;
+
+            const product = tx
+              .select({ id: products.id, archivedAt: products.archivedAt })
+              .from(products)
+              .where(eq(products.id, item.productId))
+              .get();
+
+            if (product === undefined) throw notFoundError(`Изделие не найдено: ${item.productId}`);
+            if (product.archivedAt !== null) throw validationError('Изделие в архиве');
+          }
+        }
+
+        if (deliveryTouched && delivery?.addressId !== undefined && delivery.addressId !== null) {
+          const address = tx
+            .select({ clientId: clientAddresses.clientId })
+            .from(clientAddresses)
+            .where(eq(clientAddresses.id, delivery.addressId))
+            .get();
+          if (address === undefined || address.clientId !== order.clientId) {
+            throw notFoundError('Адрес доставки не найден у этого клиента');
+          }
+        }
+
+        // Кросс-полевые инварианты проверяются тем же `createOrderSchema`, что и
+        // создание: одна точка правды (скидка ≤ суммы позиций; непустой адрес
+        // для доставки; окно целиком или отсутствует, начало раньше конца).
+        const fullInput = {
+          clientId: order.clientId,
+          items,
+          dueDate: parsed.dueDate ?? order.dueDate,
+          dueTime: parsed.dueTime !== undefined ? parsed.dueTime : order.dueTime,
+          fulfillment,
+          delivery,
+          discount,
+          reason,
+          note,
+        };
+        parseOrThrow(() => createOrderSchema.parse(fullInput), 'Некорректные данные заказа');
+
+        // 6. Пересчёт итогов и снимка себестоимости.
+        const totals = computeOrderTotals(items, discount, deliveryCost);
+        const costSnapshot = itemsChanged ? computeOrderCost(items) : order.costSnapshot;
+
+        // 7. Запись: только присутствующие поля плюс `updatedAt`.
+        const timestamp = deps.now();
+        const patch: Partial<typeof orders.$inferInsert> = { updatedAt: timestamp };
+
+        if (parsed.dueDate !== undefined) patch.dueDate = parsed.dueDate;
+        if (parsed.dueTime !== undefined) patch.dueTime = parsed.dueTime;
+        if (discountChanged) patch.discount = discount;
+        if (parsed.reason !== undefined) patch.reason = reason;
+        if (parsed.note !== undefined) patch.note = note;
+        // Per-order настройки напоминаний (правка №6): записываются как
+        // «тривиальные» поля заказа, не влияя на итоги, снимки и платежи.
+        if (parsed.reminderEnabled !== undefined) patch.reminderEnabled = parsed.reminderEnabled;
+        if (parsed.reminderDaysBefore !== undefined) {
+          patch.reminderDaysBefore = parsed.reminderDaysBefore;
+        }
+
+        // Итоги зависят от состава, скидки и доставки — пересчёт только тогда.
+        if (itemsChanged || discountChanged || deliveryTouched) {
+          patch.itemsAmount = totals.itemsAmount;
+          patch.totalAmount = totals.totalAmount;
+        }
+        if (itemsChanged) patch.costSnapshot = costSnapshot;
+
+        if (deliveryTouched) {
+          patch.fulfillment = fulfillment;
+          patch.deliveryAddressId = isDelivery ? (delivery?.addressId ?? null) : null;
+          patch.deliveryAddressText = isDelivery ? (delivery?.addressText ?? null) : null;
+          patch.deliveryWindowFrom = isDelivery ? (delivery?.windowFrom ?? null) : null;
+          patch.deliveryWindowTo = isDelivery ? (delivery?.windowTo ?? null) : null;
+          patch.deliveryCost = deliveryCost;
+        }
+
+        tx.update(orders).set(patch).where(eq(orders.id, id)).run();
+
+        // Позиции заменяются целиком: порядок задаётся `position` по индексу.
+        // Платежи, `createdAt`, `completedAt` и `notificationIds` не трогаются.
+        if (itemsChanged) {
+          tx.delete(orderItems).where(eq(orderItems.orderId, id)).run();
+          items.forEach((item, index) => {
+            tx.insert(orderItems)
+              .values({
+                id: deps.createId(),
+                orderId: id,
+                productId: item.productId ?? null,
+                name: item.name,
+                qty: item.qty,
+                unit: item.unit,
+                unitPrice: item.unitPrice,
+                unitCost: item.unitCost ?? 0,
+                position: index,
+                createdAt: timestamp,
+              })
+              .run();
+          });
+        }
+      });
+
+      // 8. Чтение результата после commit.
+      const updated = readOrderDetail(db, id);
+      if (updated === null) throw notFoundError('Заказ не найден после обновления');
+      return updated;
+    },
+
 
     async setNotificationIds(id, notificationIds) {
       const parsed = parseOrThrow(

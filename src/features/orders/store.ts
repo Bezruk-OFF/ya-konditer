@@ -41,6 +41,7 @@ import type {
   OrderFilters,
   OrderPage,
   OrderSummary,
+  UpdateOrderInput,
 } from '@/data/repositories/shared';
 import type { CreateProductInput, ProductOption } from '@/data/repositories/products';
 import type { SettingsKey, SettingsValues } from '@/data/settings';
@@ -154,6 +155,8 @@ export interface OrdersStoreActions {
   addPayment(orderId: string, input: AddPaymentInput): Promise<OrderDetail>;
   /** Меняет статус и инвалидирует выборки, зависящие от членства. */
   changeStatus(orderId: string, input: ChangeStatusInput): Promise<OrderDetail>;
+  /** Редактирует заказ и инвалидирует выборки, зависящие от членства. */
+  updateOrder(orderId: string, input: UpdateOrderInput): Promise<OrderDetail>;
   /** Записывает настройку и обновляет общий снимок. */
   setSetting(key: SettingsKey, value: SettingsValues[SettingsKey]): Promise<void>;
 
@@ -578,6 +581,14 @@ export function createOrdersStore(service: OrdersService): OrdersStoreApi {
     const updated = await service.orders.changeStatus(orderId, input);
     // Членство может измениться: статус добавляет/убирает ID в подборках
     // «Сегодня», месячной выборке и страницах «Заказов».
+    publish(updated, { membership: true });
+    return updated;
+  };
+
+  api.updateOrder = async (orderId, input) => {
+    const updated = await service.orders.update(orderId, input);
+    // Срок и суммы входят в состав выборок и в порядок сортировки, поэтому
+    // членство может измениться — как при смене статуса.
     publish(updated, { membership: true });
     return updated;
   };

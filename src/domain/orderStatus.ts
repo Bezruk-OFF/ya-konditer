@@ -396,3 +396,80 @@ export function assertSimpleTransitionAllowed(
     throw new Error(check.reason ?? `Недопустимый переход: ${from} → ${to}`);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Политика редактирования заказа (правка №1).
+//
+// Правило домена, а не экрана: и карточка, и репозиторий читают один и тот же
+// набор разрешённых полей, поэтому кнопку нельзя «обойти» — запись отвергнет
+// запретную правку так же, как отвергает запрещённый переход. Политика строится
+// по сохранённому статусу (не по экранной подписи `toSimpleStatus`): старые
+// `new`/`confirmed`/`ready` не выданы и не отменены, поэтому открыты полностью.
+//
+// Модуль остаётся чистым: ни React, ни базы.
+// ---------------------------------------------------------------------------
+
+/** Поле заказа, которое пользователь потенциально может изменить. */
+export type OrderEditField =
+  'due' | 'reason' | 'note' | 'delivery' | 'items' | 'discount' | 'reminders';
+
+/** Поля, доступные для правки при текущем статусе. */
+export interface OrderEditPolicy {
+  /** Доступные поля в детерминированном порядке. */
+  fields: readonly OrderEditField[];
+  /** Открыто ли редактирование: есть хотя бы одно поле. */
+  editable: boolean;
+  /** Почему закрыто, для интерфейса; заполнено только при `editable === false`. */
+  reason?: string;
+}
+
+/**
+ * Все поля невыданного заказа, в детерминированном порядке из таблицы §3.
+ *
+ * Поле `reminders` (правка №6) относится к невыданному заказу: у `delivered`
+ * и `cancelled` напоминания не создаются, поэтому в этих статусах оно скрыто.
+ */
+const ALL_EDIT_FIELDS = [
+  'due',
+  'reason',
+  'note',
+  'delivery',
+  'items',
+  'discount',
+  'reminders',
+] as const;
+
+/** Выданный заказ: только «текстовые» поля, не влияющие на деньги и отчёты. */
+const DELIVERED_EDIT_FIELDS = ['reason', 'note'] as const;
+
+/**
+ * Политика редактирования по сохранённому статусу.
+ *
+ * - `new`, `confirmed`, `in_progress`, `ready` (невыданные, не отменённые) — всё;
+ * - `delivered` (выдан) — только `reason`/`note`;
+ * - `cancelled` (отменён) — закрыто.
+ */
+export function orderEditPolicy(status: OrderStatus): OrderEditPolicy {
+  if (status === 'cancelled') {
+    return { fields: [], editable: false, reason: 'Заказ отменён: редактирование закрыто' };
+  }
+  if (status === 'delivered') {
+    return { fields: DELIVERED_EDIT_FIELDS, editable: true };
+  }
+  return { fields: ALL_EDIT_FIELDS, editable: true };
+}
+
+/**
+ * Разрешено ли поле при текущей политике.
+ *
+ * Вспомогательный предикат вместо сравнения массивов на экране: правило
+ * остаётся в домене, а вызывающий код не зависит от формы `fields`.
+ */
+export function canEditField(policy: OrderEditPolicy, field: OrderEditField): boolean {
+  return policy.fields.includes(field);
+}
+
+/** Сахар для показа кнопки «Редактировать»: есть ли хоть одно доступное поле. */
+export function isOrderEditable(status: OrderStatus): boolean {
+  return orderEditPolicy(status).editable;
+}

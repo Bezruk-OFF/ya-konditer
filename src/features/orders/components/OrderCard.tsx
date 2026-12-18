@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native'
 
 import type { OrderBalance } from '@/domain/balance';
 import type { OrderStatus } from '@/domain/orderStatus';
+import { canEditField, orderEditPolicy } from '@/domain/orderStatus';
 import type { TaxSettings } from '@/domain/tax';
 import { OrderExpensesBlock } from '@/features/finance/components/OrderExpensesBlock';
 import { formatDateTime, formatLongDate } from '@/lib/dates';
@@ -73,6 +74,8 @@ export interface OrderCardActionsView {
   canAddPayment: boolean;
 }
 
+  /** Правило домена «можно редактировать» (`orderEditPolicy`). */
+  canEdit: boolean;
 export type OrderCardProps = {
   /** Полная карточка заказа и её готовый баланс. */
   order: OrderDetail;
@@ -84,6 +87,8 @@ export type OrderCardProps = {
   onAddPayment: () => void;
   /** Открывает карточку клиента; без обработчика имя показывается текстом. */
   onOpenClient?: (clientId: string) => void;
+  /** Открывает экран редактирования заказа; без обработчика кнопка не показывается. */
+  onEdit?: () => void;
   /** Сообщение об ошибке открытия контактной ссылки. */
   onLinkError?: (message: string) => void;
   /**
@@ -126,6 +131,7 @@ export function OrderCard({
   onRefreshReminders,
   busy = false,
 }: OrderCardProps) {
+  onEdit,
   const clientName =
     order.client?.name.trim() === '' || order.client === null ? 'Без имени' : order.client.name;
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
@@ -428,6 +434,16 @@ const styles = StyleSheet.create({
   marginNote: { fontSize: fontSize.small, color: palette.textMuted, marginTop: spacing.xs },
   paymentRow: {
     flexDirection: 'row',
+        {actions.canEdit && onEdit !== undefined ? (
+          <Button
+            title="Редактировать"
+            variant="secondary"
+            onPress={onEdit}
+            disabled={busy}
+            fullWidth
+          />
+        ) : null}
+
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,

@@ -5,6 +5,8 @@ import {
   computeOrderTotals,
   type CreateOrderInput,
   type CreateOrderItemInput,
+  type OrderDetail,
+  type UpdateOrderInput,
 } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
 import { fulfillmentSchema, paymentMethodSchema, unitSchema } from '@/data/repositories/validation';
@@ -105,6 +107,67 @@ export function newOrderDraft(
     reason: '',
     note: '',
     prepayment: { amount: '', method: 'cash', date: localDay, time: localTime(now), note: '' },
+  };
+}
+
+/**
+ * Строит черновик мастера из карточки заказа (правка №1).
+ *
+ * Черновик — тот же тип [`OrderDraft`](#), поэтому шаги мастера и
+ * [`evaluateOrderDraft()`](#) переиспользуются без изменений. Шаг клиента не
+ * показывается (смена клиента запрещена в v1), но поле `client` заполняется,
+ * чтобы `evaluateOrderDraft` не ругался. Платежи редактированием не трогаются,
+ * поэтому `prepayment` — пустой блок. Деньги переносятся текстом без символа
+ * валюты — тем же способом, как их принимает [`nonNegativeDraftMoney()`](#).
+ */
+export function orderDraftFromDetail(detail: OrderDetail): OrderDraft {
+  const money = (value: number) => formatKopecks(value, { withSymbol: false });
+  const optionalText = (value: string | null) => value ?? '';
+
+  return {
+    client:
+      detail.client === null
+        ? null
+        : { id: detail.client.id, name: detail.client.name, phone: detail.client.phone },
+    items: detail.items.map((item) => ({
+      productId: item.productId,
+      name: item.name,
+      qty: String(item.qty),
+      unit: item.unit,
+      unitPrice: money(item.unitPrice),
+      unitCost: money(item.unitCost),
+    })),
+    dueDate: detail.dueDate,
+    dueTime: detail.dueTime ?? '',
+    fulfillment: detail.fulfillment,
+    delivery: {
+      addressId: detail.delivery.addressId,
+      addressText: optionalText(detail.delivery.addressText),
+      windowFrom: optionalText(detail.delivery.windowFrom),
+      windowTo: optionalText(detail.delivery.windowTo),
+      cost: detail.delivery.cost > 0 ? money(detail.delivery.cost) : '',
+    },
+    discount: detail.discount > 0 ? money(detail.discount) : '',
+    reason: optionalText(detail.reason),
+    note: optionalText(detail.note),
+    prepayment: { amount: '', method: 'cash', date: detail.dueDate, time: '', note: '' },
+  };
+}
+
+/**
+ * Тонкий адаптер оценки мастера к входу обновления: отбрасывает `clientId`
+ * (смена клиента запрещена) и `prepayment` (платежи — исторический факт).
+ */
+export function updateInputFromEvaluation(input: CreateOrderInput): UpdateOrderInput {
+  return {
+    items: input.items,
+    dueDate: input.dueDate,
+    dueTime: input.dueTime ?? null,
+    fulfillment: input.fulfillment,
+    delivery: input.delivery ?? null,
+    discount: input.discount ?? 0,
+    reason: input.reason ?? null,
+    note: input.note ?? null,
   };
 }
 
