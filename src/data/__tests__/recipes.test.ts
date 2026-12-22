@@ -240,9 +240,11 @@ describe('репозиторий рецептов', () => {
       items: [{ ingredientId: flour, qty: 200, unit: 'g', wastePct: 0 }],
     });
 
-    // 200 г × 10 коп = 2000 коп батч; / 10 = 200 коп на единицу.
+    // Снимок строки — пара «цена/размер упаковки» (100 ₽ за 1000 г).
+    // 200 г × 10000 коп / 1000 = 2000 коп батч; / 10 = 200 коп на единицу.
     expect(recipe.items).toHaveLength(1);
-    expect(recipe.items[0]?.priceSnapshot).toBe(10);
+    expect(recipe.items[0]?.packPriceSnapshot).toBe(100_00);
+    expect(recipe.items[0]?.packSizeSnapshot).toBe(1000);
     expect(recipe.items[0]?.lineCost).toBe(2000);
     expect(recipe.cost.unitCost).toBe(200);
 
@@ -551,9 +553,10 @@ describe('applyPriceChange', () => {
 
     await ctx.ingredients.applyPriceChange(flour, { packPrice: 200_00, packSize: 1000 });
 
-    // Строка рецепта обновила снимок, себестоимость выросла.
+    // Строка рецепта обновила снимок пары, себестоимость выросла.
     const recipe = await ctx.recipes.getByProduct('p1');
-    expect(recipe?.items[0]?.priceSnapshot).toBe(20);
+    expect(recipe?.items[0]?.packPriceSnapshot).toBe(200_00);
+    expect(recipe?.items[0]?.packSizeSnapshot).toBe(1000);
     expect(recipe?.cost.unitCost).toBe(400);
 
     // Снимок заказа неприкосновенен.
@@ -667,9 +670,9 @@ describe('applyPriceChange', () => {
 
     // Снимки обеих строк обновлены — пересчёт не частичный.
     const rows = ctx.raw
-      .prepare('SELECT price_snapshot FROM recipe_items ORDER BY price_snapshot')
-      .all() as { price_snapshot: number }[];
-    expect(rows.map((row) => row.price_snapshot)).toEqual([20, 20]);
+      .prepare('SELECT pack_price_snapshot FROM recipe_items ORDER BY pack_price_snapshot')
+      .all() as { pack_price_snapshot: number }[];
+    expect(rows.map((row) => row.pack_price_snapshot)).toEqual([200_00, 200_00]);
     // Себестоимости выросли кратно.
     expect((await ctx.recipes.getByProduct('p1'))?.cost.unitCost).toBe(2000);
     expect((await ctx.recipes.getByProduct('p2'))?.cost.unitCost).toBe(6000);
@@ -722,14 +725,14 @@ describe('applyPriceChange', () => {
 
     await ctx.ingredients.applyPriceChange(flour, { packPrice: 200_00, packSize: 1000 });
 
-    // Архивный рецепт сохранил старый снимок и старую себестоимость.
+    // Архивный рецепт сохранил старый снимок пары и старую себестоимость.
     const archivedView = await ctx.recipes.getById(archived.id);
-    expect(archivedView?.items[0]?.priceSnapshot).toBe(10);
+    expect(archivedView?.items[0]?.packPriceSnapshot).toBe(100_00);
     expect(archivedView?.cost.unitCost).toBe(1000);
 
-    // Рецепт без муки не изменился вовсе.
+    // Рецепт без муки не изменился вовсе: снимок сахара (50 ₽ за 500 г).
     const otherRecipe = await ctx.recipes.getByProduct('p3');
-    expect(otherRecipe?.items[0]?.priceSnapshot).toBe(10);
+    expect(otherRecipe?.items[0]?.packPriceSnapshot).toBe(50_00);
     expect(otherRecipe?.cost.unitCost).toBe(1000);
 
     ctx.close();
@@ -923,7 +926,7 @@ describe('priceImpact: только чтение', () => {
 
     // Цена ингредиента и снимок строки не изменились: `priceImpact` — чтение.
     expect((await ctx.ingredients.getById(flour))?.baseUnitPrice).toBe(10);
-    expect((await ctx.recipes.getByProduct('p1'))?.items[0]?.priceSnapshot).toBe(10);
+    expect((await ctx.recipes.getByProduct('p1'))?.items[0]?.packPriceSnapshot).toBe(100_00);
 
     ctx.close();
   });

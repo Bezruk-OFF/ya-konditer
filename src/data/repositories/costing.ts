@@ -35,7 +35,7 @@ export async function readCostOptions(settings: SettingsRepository): Promise<Cos
   };
 }
 
-/** Строка рецепта в объёме расчёта: количество, единица, отход и цена. */
+/** Строка рецепта в объёме расчёта: количество, единица, отход и пара цены. */
 export interface CostItemInput {
   /** Количество в единице `unit`. */
   qty: number;
@@ -43,8 +43,10 @@ export interface CostItemInput {
   unit: Unit;
   /** Отход, проценты `0..100`. */
   wastePct: number;
-  /** Цена за базовую единицу: снимок строки или текущая цена ингредиента. */
-  baseUnitPrice: number;
+  /** Копейки за упаковку: снимок строки или текущая цена ингредиента. */
+  packPrice: number;
+  /** Размер упаковки в базовой единице; снимок строки или текущий размер. */
+  packSize: number;
 }
 
 /** Рецепт в объёме расчёта: выход и труд. */
@@ -68,7 +70,8 @@ export function computeRecipeCost(
     },
     items.map((item) => ({
       qtyInBaseUnits: toBaseUnits(item.qty, item.unit),
-      baseUnitPrice: item.baseUnitPrice,
+      packPrice: item.packPrice,
+      packSize: item.packSize,
       wastePct: item.wastePct,
     })),
     options,
@@ -79,7 +82,8 @@ export function computeRecipeCost(
 export function computeLineCost(item: CostItemInput): number {
   return ingredientLineCost({
     qtyInBaseUnits: toBaseUnits(item.qty, item.unit),
-    baseUnitPrice: item.baseUnitPrice,
+    packPrice: item.packPrice,
+    packSize: item.packSize,
     wastePct: item.wastePct,
   });
 }

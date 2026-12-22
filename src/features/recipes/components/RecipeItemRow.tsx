@@ -1,11 +1,12 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { formatKopecks } from '@/domain/money';
 import type { Unit } from '@/domain/units';
 import { MoneyText } from '@/ui/MoneyText';
 import { Field } from '@/ui/Field';
 import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
 
-import { baseUnitLabel, compatibleUnits, unitLabel } from '../ingredientLabels';
+import { compatibleUnits, packageLabel, unitLabel } from '../ingredientLabels';
 import type { RecipeItemDraft } from '../recipeDraft';
 
 /**
@@ -82,9 +83,10 @@ export function RecipeItemRow({
         <Text style={[styles.pickerText, !hasIngredient && styles.pickerPlaceholder]}>
           {hasIngredient ? item.ingredientName : 'Выбрать ингредиент'}
         </Text>
-        {hasIngredient ? (
+        {hasIngredient && item.packPrice !== null && item.packSize !== null ? (
           <Text style={styles.pickerHint}>
-            Цена ингредиента — за 1 {baseUnitLabel(item.ingredientUnit)}
+            Цена ингредиента — {formatKopecks(item.packPrice)} за упаковку{' '}
+            {packageLabel(item.packSize, item.ingredientUnit)}
           </Text>
         ) : null}
       </Pressable>

@@ -4,12 +4,17 @@
  * Проверяются отход, округление один раз на строку, труд и деление на выход
  * рецепта, а также рекомендуемая цена по целевой марже. Упаковка в себестоимость
  * изделия НЕ входит — это индивидуальная затрата заказа (фаза 5.0).
- * Тесты без устройства — модуль чистый.
+ *
+ * Формула строки пересмотрена правкой №1 EDIT-6
+ * (`plans/EDIT-6-COST-PRECISION.md`): стоимость считается из пары «цена/размер
+ * упаковки» с единственным округлением на строку. Тесты без устройства —
+ * модуль чистый.
  */
 
 import {
   batchIngredientsCost,
   ingredientLineCost,
+  packLineKopecks,
   recipeCost,
   recommendedPriceForMargin,
   unitProductCost,
@@ -18,35 +23,75 @@ import type { RecipeCostItem } from '@/domain/cost';
 
 const NO_OPTIONS = { laborRatePerHour: 0 };
 
+/**
+ * Приводит прежнюю запись «цена за единицу» к паре с размером упаковки 1:
+ * для `packSize = 1` формула строки совпадает с прежним поведением, поэтому
+ * старые кейсы сохраняются без пересчёта ожиданий.
+ */
+function line(packPrice: number, qtyInBaseUnits: number, wastePct: number): RecipeCostItem {
+  return { qtyInBaseUnits, packPrice, packSize: 1, wastePct };
+}
+
 describe('ingredientLineCost', () => {
-  it('без отхода: количество × цена', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 0 })).toBe(2000);
+  it('без отхода: pack_price × qty / pack_size', () => {
+    expect(ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 0 })).toBe(
+      2000,
+    );
   });
 
   it('отход 50 % и 100 %', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 50 })).toBe(3000);
-    expect(ingredientLineCost({ qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 100 })).toBe(
-      4000,
+    expect(ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 50 })).toBe(
+      3000,
     );
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 100 }),
+    ).toBe(4000);
   });
 
   it('округляет один раз на строку', () => {
     // 3 × 333 × 1.1 = 1098.9 → 1099.
-    expect(ingredientLineCost({ qtyInBaseUnits: 3, baseUnitPrice: 333, wastePct: 10 })).toBe(1099);
+    expect(ingredientLineCost({ qtyInBaseUnits: 3, packPrice: 333, packSize: 1, wastePct: 10 })).toBe(
+      1099,
+    );
   });
 
-  it('некорректный вход даёт ноль строки', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: -1, baseUnitPrice: 10, wastePct: 0 })).toBe(0);
-    expect(ingredientLineCost({ qtyInBaseUnits: 1, baseUnitPrice: -1, wastePct: 0 })).toBe(0);
+  it('небезопасный вход даёт ноль строки', () => {
+    expect(ingredientLineCost({ qtyInBaseUnits: -1, packPrice: 10, packSize: 1, wastePct: 0 })).toBe(
+      0,
+    );
+    expect(ingredientLineCost({ qtyInBaseUnits: 1, packPrice: -1, packSize: 1, wastePct: 0 })).toBe(0);
+  });
+
+  it('packSize <= 0 даёт ноль строки (деление на ноль недопустимо)', () => {
+    expect(ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: 0, wastePct: 0 })).toBe(0);
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: -5, wastePct: 0 }),
+    ).toBe(0);
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: Number.NaN, wastePct: 0 }),
+    ).toBe(0);
+  });
+
+  it('считает из пары без промежуточной цены за единицу', () => {
+    // Мука 105 ₽/кг (10500 коп за 1000 г), 900 г: round(10500 × 900 / 1000) = 9450.
+    // Прежняя формула через округлённую цену за грамм (11 коп) дала бы 9900.
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 900, packPrice: 10500, packSize: 1000, wastePct: 0 }),
+    ).toBe(9450);
+  });
+});
+
+describe('packLineKopecks', () => {
+  it('совпадает с ingredientLineCost на той же паре', () => {
+    expect(packLineKopecks(10500, 1000, 900, 0)).toBe(9450);
+    expect(packLineKopecks(700, 15, 5, 0)).toBe(233);
+    expect(packLineKopecks(10, 1, 200, 10)).toBe(2200);
   });
 });
 
 describe('batchIngredientsCost', () => {
   it('суммирует округлённые строки', () => {
-    const items: RecipeCostItem[] = [
-      { qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 0 },
-      { qtyInBaseUnits: 100, baseUnitPrice: 5, wastePct: 0 },
-    ];
+    const items: RecipeCostItem[] = [line(10, 200, 0), line(5, 100, 0)];
     expect(batchIngredientsCost(items)).toBe(2500);
   });
 
@@ -54,10 +99,7 @@ describe('batchIngredientsCost', () => {
     // Две строки по 0,5 × 1 коп = 0,5 коп. Округление на строке даёт 1 + 1 = 2,
     // округление суммы дало бы 1. Именно первое правило — источник совпадения
     // авто-расчёта и снимка заказа копейка в копейку.
-    const items: RecipeCostItem[] = [
-      { qtyInBaseUnits: 0.5, baseUnitPrice: 1, wastePct: 0 },
-      { qtyInBaseUnits: 0.5, baseUnitPrice: 1, wastePct: 0 },
-    ];
+    const items: RecipeCostItem[] = [line(1, 0.5, 0), line(1, 0.5, 0)];
     expect(batchIngredientsCost(items)).toBe(2);
   });
 
@@ -67,7 +109,7 @@ describe('batchIngredientsCost', () => {
 });
 
 describe('recipeCost', () => {
-  const items: RecipeCostItem[] = [{ qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 0 }];
+  const items: RecipeCostItem[] = [line(10, 200, 0)];
 
   it('упаковка в себестоимость не входит: батч = ингредиенты + труд', () => {
     const cost = recipeCost({ laborMinutes: 0, yieldQty: 1 }, items, NO_OPTIONS);
@@ -90,21 +132,15 @@ describe('recipeCost', () => {
   });
 
   it('делит батч на выход рецепта, в том числе дробный', () => {
-    const cost = recipeCost(
-      { laborMinutes: 0, yieldQty: 12 },
-      [{ qtyInBaseUnits: 1200, baseUnitPrice: 10, wastePct: 0 }],
-      NO_OPTIONS,
-    );
+    const cost = recipeCost({ laborMinutes: 0, yieldQty: 12 }, [line(10, 1200, 0)], NO_OPTIONS);
     // Батч 12000 / 12 = 1000.
     expect(cost.unitCost).toBe(1000);
   });
 
   it('дробный выход делит и ингредиенты, и труд', () => {
-    const cost = recipeCost(
-      { laborMinutes: 12, yieldQty: 2.5 },
-      [{ qtyInBaseUnits: 500, baseUnitPrice: 4, wastePct: 0 }],
-      { laborRatePerHour: 60_000 },
-    );
+    const cost = recipeCost({ laborMinutes: 12, yieldQty: 2.5 }, [line(4, 500, 0)], {
+      laborRatePerHour: 60_000,
+    });
     // Ингредиенты 2000 + труд (60000 × 12 / 60 = 12000) = 14000.
     expect(cost.ingredientsCost).toBe(2000);
     expect(cost.laborCost).toBe(12_000);
@@ -116,10 +152,7 @@ describe('recipeCost', () => {
   it('разложение батча суммируется в batchCost', () => {
     const cost = recipeCost(
       { laborMinutes: 30, yieldQty: 4 },
-      [
-        { qtyInBaseUnits: 200, baseUnitPrice: 10, wastePct: 0 },
-        { qtyInBaseUnits: 100, baseUnitPrice: 5, wastePct: 100 },
-      ],
+      [line(10, 200, 0), line(5, 100, 100)],
       { laborRatePerHour: 60_000 },
     );
 
@@ -202,5 +235,33 @@ describe('recommendedPriceForMargin', () => {
     expect(recommendedPriceForMargin(1000, Number.NaN)).toBeNull();
     expect(recommendedPriceForMargin(-1, 30)).toBeNull();
     expect(recommendedPriceForMargin(Number.NaN, 30)).toBeNull();
+  });
+});
+
+describe('приёмочный пример (правка №1 EDIT-6, §3.6)', () => {
+  /** Рецепт: выход 1, труд 0 — себестоимость единицы равна сумме строк. */
+  const ITEMS: RecipeCostItem[] = [
+    // Мука 105 ₽/кг × 900 г.
+    { qtyInBaseUnits: 900, packPrice: 10500, packSize: 1000, wastePct: 0 },
+    // Ванилин 7 ₽/15 г × 5 г.
+    { qtyInBaseUnits: 5, packPrice: 700, packSize: 15, wastePct: 0 },
+    // Молоко 92 ₽/л × 400 мл.
+    { qtyInBaseUnits: 400, packPrice: 9200, packSize: 1000, wastePct: 0 },
+    // Уксус 27 ₽/200 мл × 4 мл.
+    { qtyInBaseUnits: 4, packPrice: 2700, packSize: 200, wastePct: 0 },
+    // Яйцо 115 ₽/10 шт × 3 шт.
+    { qtyInBaseUnits: 3, packPrice: 11500, packSize: 10, wastePct: 0 },
+  ];
+
+  it('строки складываются в 16867 коп = 168,67 ₽', () => {
+    expect(ingredientLineCost(ITEMS[0]!)).toBe(9450); // мука: прежний код дал бы 9900 (99 ₽)
+    expect(ingredientLineCost(ITEMS[1]!)).toBe(233);
+    expect(ingredientLineCost(ITEMS[2]!)).toBe(3680);
+    expect(ingredientLineCost(ITEMS[3]!)).toBe(54);
+    expect(ingredientLineCost(ITEMS[4]!)).toBe(3450);
+
+    const cost = recipeCost({ laborMinutes: 0, yieldQty: 1 }, ITEMS, NO_OPTIONS);
+    expect(cost.ingredientsCost).toBe(16867);
+    expect(cost.unitCost).toBe(16867);
   });
 });

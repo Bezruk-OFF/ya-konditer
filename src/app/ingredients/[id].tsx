@@ -236,7 +236,9 @@ function IngredientContent() {
               </Text>
 
               <View style={styles.priceRow}>
-                <Text style={styles.priceLabel}>Цена за 1 {baseUnitLabel(ingredient.unit)}</Text>
+                <Text style={styles.priceLabel}>
+                  Цена за 1 {baseUnitLabel(ingredient.unit)} (справочно)
+                </Text>
                 <MoneyText value={ingredient.baseUnitPrice} size="title" />
               </View>
 
@@ -254,9 +256,8 @@ function IngredientContent() {
             <Card>
               <Text style={styles.blockTitle}>Изменить цену</Text>
               <Text style={styles.text}>
-                Себестоимость рецептов считается по цене за 1 {baseUnitLabel(ingredient.unit)}.
-                Изменение цены не тронет уже оформленные заказы, но повлияет на рецепты и будущие
-                заказы.
+                Себестоимость рецептов считается по цене упаковки и размеру фасовки. Изменение цены
+                не тронет уже оформленные заказы, но повлияет на рецепты и будущие заказы.
               </Text>
 
               {!editing ? (

@@ -8,10 +8,12 @@
  * Отличается лишь источник данных: репозиторий читает снимки строк, редактор —
  * ещё не сохранённый черновик.
  *
- * Формула (§3.1; упаковка вынесена в затраты заказа — фаза 5.0):
+ * Формула (§3.1; упаковка вынесена в затраты заказа — фаза 5.0; формула
+ * строки пересмотрена правкой №1 EDIT-6 `plans/EDIT-6-COST-PRECISION.md`:
+ * считается из пары «цена/размер упаковки»):
  *
  * ```
- * line_ingredient = round(qty_base × base_unit_price × (1 + waste_pct/100))
+ * line_ingredient = round(pack_price × qty_base × (1 + waste_pct/100) / pack_size)
  * batch           = Σ строк + труд
  * unit_cost       = round(batch / yield_qty)
  * ```
@@ -30,7 +32,7 @@ import type { RecipeDraft, RecipeItemDraft } from './recipeDraft';
 
 /** Стоимость строки черновика; `null` — строка неполна или единица несовместима. */
 export function draftItemLineCost(item: RecipeItemDraft): Kopecks | null {
-  if (item.ingredientId === '' || item.baseUnitPrice === null) return null;
+  if (item.ingredientId === '' || item.packPrice === null || item.packSize === null) return null;
   if (!areUnitsCompatible(item.unit, item.ingredientUnit)) return null;
 
   const qty = parseQuantityInput(item.qty);
@@ -42,7 +44,8 @@ export function draftItemLineCost(item: RecipeItemDraft): Kopecks | null {
 
   return ingredientLineCost({
     qtyInBaseUnits: toBaseUnits(qty, item.unit),
-    baseUnitPrice: item.baseUnitPrice,
+    packPrice: item.packPrice,
+    packSize: item.packSize,
     wastePct,
   });
 }
@@ -51,7 +54,7 @@ export function draftItemLineCost(item: RecipeItemDraft): Kopecks | null {
 export function draftCostItems(items: readonly RecipeItemDraft[]): RecipeCostItem[] {
   const result: RecipeCostItem[] = [];
   for (const item of items) {
-    if (item.ingredientId === '' || item.baseUnitPrice === null) continue;
+    if (item.ingredientId === '' || item.packPrice === null || item.packSize === null) continue;
     if (!areUnitsCompatible(item.unit, item.ingredientUnit)) continue;
 
     const qty = parseQuantityInput(item.qty);
@@ -63,7 +66,8 @@ export function draftCostItems(items: readonly RecipeItemDraft[]): RecipeCostIte
 
     result.push({
       qtyInBaseUnits: toBaseUnits(qty, item.unit),
-      baseUnitPrice: item.baseUnitPrice,
+      packPrice: item.packPrice,
+      packSize: item.packSize,
       wastePct,
     });
   }

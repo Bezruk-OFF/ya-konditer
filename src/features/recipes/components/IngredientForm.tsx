@@ -272,11 +272,11 @@ export function IngredientForm({ ingredientId, onSaved, onLeave }: IngredientFor
               </Card>
 
               <Card muted>
-                <Text style={styles.blockTitle}>Цена за единицу</Text>
+                <Text style={styles.blockTitle}>Цена за единицу (справочно)</Text>
                 {priceUnderstood ? (
                   <View style={styles.pricePreview}>
                     <Text style={styles.pricePreviewLabel}>
-                      Цена за 1 {baseUnitLabel(draft.unit)}
+                      Цена за 1 {baseUnitLabel(draft.unit)} (справочно)
                     </Text>
                     <MoneyText value={evaluation.baseUnitPrice} size="title" />
                   </View>
@@ -286,8 +286,9 @@ export function IngredientForm({ ingredientId, onSaved, onLeave }: IngredientFor
                   </Text>
                 )}
                 <Text style={styles.hint}>
-                  Себестоимость рецепта считается по этой цене. Например, 110 ₽ за упаковку 1 кг —
-                  это 0,11 ₽ за грамм. При изменении цены карточка ингредиента предупредит, какие
+                  Себестоимость рецепта считается по цене упаковки и размеру фасовки. Цена за грамм
+                  (миллилитр, штуку) — только для ориентира: например, 110 ₽ за упаковку 1 кг — это
+                  около 0,11 ₽ за грамм. При изменении цены карточка ингредиента предупредит, какие
                   рецепты затронуты.
                 </Text>
               </Card>

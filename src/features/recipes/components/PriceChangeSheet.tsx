@@ -76,7 +76,9 @@ export function PriceChangeSheet({
         <Text style={styles.name}>{ingredientName}</Text>
 
         <View style={styles.priceRow}>
-          <Text style={styles.priceLabel}>Цена за 1 {baseUnitLabel(unit)}</Text>
+          <Text style={styles.priceLabel}>
+            Цена за 1 {baseUnitLabel(unit)} (справочно)
+          </Text>
           <View style={styles.priceValues}>
             <MoneyText value={oldBaseUnitPrice} tone="muted" />
             <Text style={styles.arrow} accessibilityLabel="изменится на">

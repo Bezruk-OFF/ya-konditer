@@ -316,6 +316,8 @@ describe('денежные колонки', () => {
     ['ingredients', 'base_unit_price'],
     ['recipes', 'packaging_cost'],
     ['recipe_items', 'price_snapshot'],
+    // Правка №1 EDIT-6: снимок цены упаковки строки рецепта — копейки.
+    ['recipe_items', 'pack_price_snapshot'],
   ];
 
   it.each(MONEY_COLUMNS)('%s.%s хранится целым числом', (tableName, columnName) => {
@@ -333,7 +335,8 @@ describe('денежные колонки', () => {
     }
 
     // Дробное значение допустимо только у количеств: 1,5 кг торта — норма,
-    // фасовка 0,5 кг и отход 12,5 % — тоже.
+    // фасовка 0,5 кг и отход 12,5 % — тоже. `pack_size_snapshot` — размер
+    // упаковки строки рецепта, тоже количество (правка №1 EDIT-6).
     expect(realColumns.sort()).toEqual(
       [
         'order_items.qty',
@@ -341,6 +344,7 @@ describe('денежные колонки', () => {
         'recipes.yield_qty',
         'recipe_items.qty',
         'recipe_items.waste_pct',
+        'recipe_items.pack_size_snapshot',
       ].sort(),
     );
   });
@@ -741,9 +745,13 @@ describe('схема этапа 4: ингредиенты и рецепты', ()
     );
   });
 
-  it('recipe_items хранит снимок цены целым и количество дробным', () => {
+  it('recipe_items хранит снимок пары целым/дробным и количество дробным', () => {
     const types = columnTypes(recipeItems);
 
+    // Правка №1 EDIT-6: снимок строки — пара «цена упаковки + размер упаковки».
+    expect(types.get('pack_price_snapshot')).toBe('SQLiteInteger');
+    expect(types.get('pack_size_snapshot')).toBe('SQLiteReal');
+    // Legacy-архив: `price_snapshot` сохранён (миграция аддитивная).
     expect(types.get('price_snapshot')).toBe('SQLiteInteger');
     expect(types.get('qty')).toBe('SQLiteReal');
     expect(types.get('waste_pct')).toBe('SQLiteReal');

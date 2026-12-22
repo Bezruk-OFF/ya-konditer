@@ -10,10 +10,12 @@
  * ингредиента — тем же приёмом, что `lineTotalKopecks()`/`itemsCostKopecks()`.
  *
  * Формула (§3.1; упаковка вынесена в затраты конкретного заказа — фаза 5.0
- * `plans/STAGE-5-FINANCE.md`, решения №21, №27, №28):
+ * `plans/STAGE-5-FINANCE.md`, решения №21, №27, №28; формула строки
+ * пересмотрена правкой №1 EDIT-6 `plans/EDIT-6-COST-PRECISION.md`, §2 §3.1 —
+ * считается из пары «цена/размер упаковки», без промежуточной цены за единицу):
  *
  * ```
- * line_ingredient   = round(qty_base × base_unit_price × (1 + waste_pct/100))
+ * line_ingredient   = round(pack_price × qty_base × (1 + waste_pct/100) / pack_size)
  * batch_ingredients = Σ line_ingredient
  * batch_labor       = labor_rate_per_hour × labor_minutes / 60
  * batch_cost        = batch_ingredients + batch_labor
@@ -33,14 +35,19 @@ import type { Kopecks } from './money';
  *
  * `qtyInBaseUnits` — количество, уже приведённое к базовой единице измерения
  * ингредиента (`g`/`ml`/`pcs`) доменным [`toBaseUnits()`](units.ts). Цена —
- * копейки за базовую единицу. Отход — проценты `0..100` (границы проверяет
- * репозиторий, домен терпит любое конечное значение и отсекает мусор).
+ * пара «копейки за упаковку» и «размер упаковки в базовой единице»: деление
+ * на размер выполняется один раз вместе с умножением на количество, поэтому
+ * потеря точности «цены за единицу» не материализуется. Отход — проценты
+ * `0..100` (границы проверяет репозиторий, домен терпит любое конечное
+ * значение и отсекает мусор).
  */
 export interface RecipeCostItem {
   /** Количество в базовой единице измерения ингредиента. */
   qtyInBaseUnits: number;
-  /** Копейки за базовую единицу. */
-  baseUnitPrice: Kopecks;
+  /** Копейки за упаковку. */
+  packPrice: Kopecks;
+  /** Размер упаковки в базовой единице ингредиента; `> 0`. */
+  packSize: number;
   /** Отход, проценты (`0..100`). */
   wastePct: number;
 }
@@ -75,23 +82,44 @@ export interface RecipeCost {
 }
 
 /**
- * Стоимость строки ингредиента: `round(qty_base × base_unit_price × (1 + waste_pct/100))`.
+ * Стоимость строки ингредиента:
+ * `round(pack_price × qty_base × (1 + waste_pct/100) / pack_size)`.
  *
- * Отход применяется к строке и округляется **один раз** — правило денег.
- * Некорректный вход (не конечное, отрицательное количество/цена, отход `< 0`)
+ * **Единственная точка округления себестоимости строки** (правка №1 EDIT-6):
+ * деление на размер упаковки и умножение на количество выполняются до одного
+ * `roundKopecks()`, промежуточной цены «за единицу» в расчёте нет. Отход
+ * применяется к строке и округляется **один раз** — правило денег.
+ * Некорректный вход (не конечное, отрицательное количество/цена, `packSize <= 0`)
  * сворачивается к нулю строки: расчёт не должен «взрываться» из-за мусора,
  * этим занимается валидация на границе репозитория.
  */
 export function ingredientLineCost(item: RecipeCostItem): Kopecks {
-  const { qtyInBaseUnits, baseUnitPrice, wastePct } = item;
+  const { qtyInBaseUnits, packPrice, packSize, wastePct } = item;
 
   if (!Number.isFinite(qtyInBaseUnits) || qtyInBaseUnits < 0) return 0;
-  if (!Number.isFinite(baseUnitPrice) || baseUnitPrice < 0) return 0;
+  if (!Number.isFinite(packPrice) || packPrice < 0) return 0;
+  if (!Number.isFinite(packSize) || packSize <= 0) return 0;
 
   const safeWaste = Number.isFinite(wastePct) && wastePct > 0 ? wastePct : 0;
-  const withWaste = qtyInBaseUnits * baseUnitPrice * (1 + safeWaste / 100);
+  const withWaste = qtyInBaseUnits * (1 + safeWaste / 100);
 
-  return roundKopecks(withWaste);
+  return roundKopecks((packPrice * withWaste) / packSize);
+}
+
+/**
+ * Стоимость строки из пары «цена/размер упаковки» без сборки объекта.
+ *
+ * Тонкая обёртка над [`ingredientLineCost()`](cost.ts:85), чтобы репозитории
+ * не собирали `RecipeCostItem` вручную: одна и та же формула и одно
+ * округление на строку (правка №1 EDIT-6, §3.1).
+ */
+export function packLineKopecks(
+  packPrice: Kopecks,
+  packSize: number,
+  qtyInBaseUnits: number,
+  wastePct: number,
+): Kopecks {
+  return ingredientLineCost({ qtyInBaseUnits, packPrice, packSize, wastePct });
 }
 
 /**

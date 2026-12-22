@@ -13,13 +13,16 @@
  * - [`ingredients.priceImpact(id, next): Promise<PriceImpact>`](ingredients.ts) —
  *   показ последствий смены цены ДО записи;
  * - [`ingredients.applyPriceChange(id, next): Promise<ApplyPriceResult>`](ingredients.ts) —
- *   единственная запись, меняющая ингредиент и пересобирающая `price_snapshot`
- *   строк активных рецептов **одной транзакцией**.
+ *   единственная запись, меняющая ингредиент и пересобирающая пару снимков
+ *   `pack_price_snapshot`/`pack_size_snapshot` строк активных рецептов **одной
+ *   транзакцией** (правка №1 EDIT-6).
  *
  * `base_unit_price` вычисляет репозиторий, а не форма: цена за базовую единицу
  * — производное от `pack_price`/`pack_size`, и доверять готовому числу из формы
- * нельзя (§5.1 инварианты). Снимки оформленных заказов эта запись НЕ трогает:
- * `orders.cost_snapshot` и `order_items.unit_cost` неприкосновенны (§6, §7).
+ * нельзя (§5.1 инварианты). С правкой №1 EDIT-6 эта величина справочная
+ * (display-only): себестоимость считается по паре «цена/размер упаковки».
+ * Снимки оформленных заказов эта запись НЕ трогает: `orders.cost_snapshot`
+ * и `order_items.unit_cost` неприкосновенны (§6, §7).
  */
 
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
@@ -47,8 +50,12 @@ export interface IngredientOption {
   name: string;
   /** Базовая единица измерения. */
   unit: Unit;
-  /** Копейки за базовую единицу. */
+  /** Копейки за базовую единицу (справочно: показ и сортировка). */
   baseUnitPrice: number;
+  /** Копейки за упаковку: источник для расчёта себестоимости строки. */
+  packPrice: number;
+  /** Размер упаковки в базовой единице: знаменатель расчёта строки. */
+  packSize: number;
 }
 
 /** Ингредиент в объёме справочника. */
@@ -234,12 +241,13 @@ export function createIngredientsRepository(
 
   /**
    * Собирает затронутые активные рецепты и считает себестоимость единицы
-   * до и после смены цены. `newBaseUnitPrice` подставляется вместо снимка
-   * только для изменяемого ингредиента; остальные строки берут свой снимок.
+   * до и после смены цены. Пара `next` («цена упаковки + размер упаковки»)
+   * подставляется вместо снимка только для изменяемого ингредиента; остальные
+   * строки берут свой снимок (правка №1 EDIT-6).
    */
   async function collectImpact(
     ingredientId: string,
-    newBaseUnitPrice: number,
+    next: { packPrice: number; packSize: number },
     costOptions: CostOptions,
   ): Promise<RecipeCostChange[]> {
     // Рецепты, где есть строки этого ингредиента и рецепт активен.
@@ -285,7 +293,8 @@ export function createIngredientsRepository(
           qty: recipeItems.qty,
           unit: recipeItems.unit,
           wastePct: recipeItems.wastePct,
-          priceSnapshot: recipeItems.priceSnapshot,
+          packPriceSnapshot: recipeItems.packPriceSnapshot,
+          packSizeSnapshot: recipeItems.packSizeSnapshot,
         })
         .from(recipeItems)
         .where(eq(recipeItems.recipeId, recipeId))
@@ -295,13 +304,15 @@ export function createIngredientsRepository(
         qty: row.qty,
         unit: row.unit,
         wastePct: row.wastePct,
-        baseUnitPrice: row.priceSnapshot,
+        packPrice: row.packPriceSnapshot,
+        packSize: row.packSizeSnapshot,
       }));
       const newItems: CostItemInput[] = itemRows.map((row) => ({
         qty: row.qty,
         unit: row.unit,
         wastePct: row.wastePct,
-        baseUnitPrice: row.ingredientId === ingredientId ? newBaseUnitPrice : row.priceSnapshot,
+        packPrice: row.ingredientId === ingredientId ? next.packPrice : row.packPriceSnapshot,
+        packSize: row.ingredientId === ingredientId ? next.packSize : row.packSizeSnapshot,
       }));
 
       const recipeInput = {
@@ -332,6 +343,8 @@ export function createIngredientsRepository(
           name: ingredients.name,
           unit: ingredients.unit,
           baseUnitPrice: ingredients.baseUnitPrice,
+          packPrice: ingredients.packPrice,
+          packSize: ingredients.packSize,
         })
         .from(ingredients)
         .where(isNull(ingredients.archivedAt))
@@ -351,6 +364,8 @@ export function createIngredientsRepository(
         name: row.name,
         unit: row.unit,
         baseUnitPrice: row.baseUnitPrice,
+        packPrice: row.packPrice,
+        packSize: row.packSize,
       }));
     },
 
@@ -479,12 +494,15 @@ export function createIngredientsRepository(
         'Некорректные данные цены ингредиента',
       );
       const view = requireIngredient(id);
-      const newBaseUnitPrice = baseUnitPriceKopecks(parsed.packPrice, parsed.packSize);
       const costOptions = await readCostOptions(options.settings);
 
       return {
         ingredient: view,
-        recipes: await collectImpact(id, newBaseUnitPrice, costOptions),
+        recipes: await collectImpact(
+          id,
+          { packPrice: parsed.packPrice, packSize: parsed.packSize },
+          costOptions,
+        ),
       };
     },
 
@@ -497,6 +515,8 @@ export function createIngredientsRepository(
       const current = readRow(id);
       if (current === null) throw notFoundError('Ингредиент не найден');
 
+      // `base_unit_price` остаётся справочным и пересчитывается; себестоимость
+      // считается по паре, поэтому impact строится на паре (§3.3).
       const newBaseUnitPrice = baseUnitPriceKopecks(parsed.packPrice, parsed.packSize);
       const costOptions = await readCostOptions(options.settings);
 
@@ -511,7 +531,11 @@ export function createIngredientsRepository(
         .map((row) => row.recipeId);
       const uniqueRecipeIds = [...new Set(affectedRecipeIds)];
 
-      const affected = await collectImpact(id, newBaseUnitPrice, costOptions);
+      const affected = await collectImpact(
+        id,
+        { packPrice: parsed.packPrice, packSize: parsed.packSize },
+        costOptions,
+      );
 
       const timestamp = deps.now();
 
@@ -531,7 +555,10 @@ export function createIngredientsRepository(
 
           if (uniqueRecipeIds.length > 0) {
             tx.update(recipeItems)
-              .set({ priceSnapshot: newBaseUnitPrice })
+              .set({
+                packPriceSnapshot: parsed.packPrice,
+                packSizeSnapshot: parsed.packSize,
+              })
               .where(
                 and(
                   eq(recipeItems.ingredientId, id),

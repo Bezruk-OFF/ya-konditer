@@ -216,12 +216,26 @@ describe('DDL миграций', () => {
   it('дробными остаются только количества', () => {
     // `real` — это количество: фасовка, количество строки, отход и выход
     // рецепта допускают дробные значения (1,5 кг). Деньги — только `integer`.
+    // Правка №1 EDIT-6: `pack_size_snapshot` строки рецепта — тоже размер
+    // упаковки (количество), поэтому остаётся `real`.
+    //
+    // Учитываем определения колонок из `CREATE TABLE` (строка начинается
+    // с имени колонки в бэктиках) и аддитивные `ALTER TABLE … ADD`.
     const realColumns = DDL.split('\n')
-      .filter((line) => line.includes(' real '))
-      .map((line) => line.trim());
+      .map((line) => line.trim())
+      .filter(
+        (line) =>
+          (line.startsWith('`') || line.startsWith('ALTER TABLE')) && line.includes(' real '),
+      );
 
-    const names = realColumns.map((line) => line.replace(/^`([^`]+)`.*$/, '$1'));
-    expect(names.sort()).toEqual(['pack_size', 'qty', 'qty', 'waste_pct', 'yield_qty'].sort());
+    const names = realColumns.map((line) =>
+      line.startsWith('ALTER TABLE')
+        ? (line.match(/ADD `([^`]+)`/)?.[1] ?? '')
+        : line.replace(/^`([^`]+)`.*$/, '$1'),
+    );
+    expect(names.sort()).toEqual(
+      ['pack_size', 'pack_size_snapshot', 'qty', 'qty', 'waste_pct', 'yield_qty'].sort(),
+    );
   });
 
   it.each([

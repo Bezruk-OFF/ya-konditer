@@ -10,7 +10,7 @@ import { fontSize, palette, radius, spacing } from '@/ui/theme';
 
 import { useIngredientOptions } from '../hooks';
 import { recipesReadError } from '../recipesMessages';
-import { baseUnitLabel } from '../ingredientLabels';
+import { packageLabel } from '../ingredientLabels';
 
 /**
  * Лист выбора ингредиента для строки рецепта (§7.2 `plans/STAGE-4-RECIPES.md`).
@@ -96,7 +96,8 @@ export function IngredientPickerSheet({ visible, onClose, onSelect }: Ingredient
               <Pressable
                 key={option.id}
                 accessibilityRole="button"
-                accessibilityLabel={`${option.name}, ${formatKopecks(option.baseUnitPrice)} за 1 ${baseUnitLabel(
+                accessibilityLabel={`${option.name}, ${formatKopecks(option.packPrice)} за упаковку ${packageLabel(
+                  option.packSize,
                   option.unit,
                 )}`}
                 onPress={() => pick(option)}
@@ -106,7 +107,8 @@ export function IngredientPickerSheet({ visible, onClose, onSelect }: Ingredient
                   {option.name}
                 </Text>
                 <Text style={styles.optionPrice}>
-                  {formatKopecks(option.baseUnitPrice)} за 1 {baseUnitLabel(option.unit)}
+                  {formatKopecks(option.packPrice)} за упаковку{' '}
+                  {packageLabel(option.packSize, option.unit)}
                 </Text>
               </Pressable>
             ))}

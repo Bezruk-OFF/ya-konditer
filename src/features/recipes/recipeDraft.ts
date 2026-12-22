@@ -51,10 +51,15 @@ export interface RecipeItemDraft {
   /** Базовая единица ингредиента: задаёт совместимые единицы строки. */
   ingredientUnit: Unit;
   /**
-   * Копейки за базовую единицу ингредиента для живого предпросмотра.
+   * Копейки за упаковку ингредиента для живого предпросмотра.
    * `null` — цена неизвестна (ингредиент ещё не выбран).
    */
-  baseUnitPrice: number | null;
+  packPrice: number | null;
+  /**
+   * Размер упаковки в базовой единице ингредиента для живого предпросмотра.
+   * `null` — размер неизвестен (ингредиент ещё не выбран).
+   */
+  packSize: number | null;
   /** Количество в единице `unit`. */
   qty: string;
   unit: Unit;
@@ -100,9 +105,10 @@ export function draftFromRecipe(recipe: RecipeView): RecipeDraft {
       ingredientId: item.ingredientId,
       ingredientName: item.ingredientName,
       ingredientUnit: item.ingredientUnit,
-      // Снимок цены строки показывает «цену на момент сохранения»; на живом
+      // Снимок пары строки показывает «цену на момент сохранения»; на живом
       // предпросмотре редактора лучше показать текущую цену ингредиента.
-      baseUnitPrice: item.priceSnapshot,
+      packPrice: item.packPriceSnapshot,
+      packSize: item.packSizeSnapshot,
       qty: formatQuantity(item.qty),
       unit: item.unit,
       wastePct: item.wastePct === 0 ? '' : formatQuantity(item.wastePct),

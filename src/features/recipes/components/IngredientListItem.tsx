@@ -59,7 +59,7 @@ export function IngredientListItem({ ingredient, onPress }: IngredientListItemPr
             value={ingredient.baseUnitPrice}
             tone={ingredient.archived ? 'muted' : 'default'}
           />
-          <Text style={styles.perUnit}>за 1 {base}</Text>
+          <Text style={styles.perUnit}>≈ за 1 {base} (справочно)</Text>
         </View>
       </View>
     </Card>

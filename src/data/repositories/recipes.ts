@@ -20,15 +20,16 @@
  * - `wastePct` в `0..100`; `yieldQty > 0`; `laborMinutes ≥ 0`;
  * - активный рецепт у изделия один (частичный уникальный индекс; повторное
  *   создание — `conflict`);
- * - `priceSnapshot` строки = текущий `base_unit_price` ингредиента на момент
- *   записи;
+ * - снимок строки = пара `packPriceSnapshot`/`packSizeSnapshot` — текущие
+ *   `pack_price`/`pack_size` ингредиента на момент записи (правка №1 EDIT-6);
  * - `lineCost` и `cost` считаются доменом [`cost.ts`](../../domain/cost.ts:1);
  *   вход не принимает готовые суммы.
  *
  * Записи `create`/`update` выполняются одной транзакцией с заранее известными
- * ключами. Себестоимость хранимого рецепта считается по `price_snapshot` строк:
- * снимок держится в актуальном состоянии осознанным `applyPriceChange`
- * ингредиента, а не фоновым пересчётом.
+ * ключами. Себестоимость хранимого рецепта считается по паре снимков
+ * `pack_price_snapshot`/`pack_size_snapshot`: снимок держится в актуальном
+ * состоянии осознанным `applyPriceChange` ингредиента, а не фоновым пересчётом
+ * (правка №1 EDIT-6 `plans/EDIT-6-COST-PRECISION.md`).
  */
 
 import { and, asc, eq, isNull } from 'drizzle-orm';
@@ -67,8 +68,10 @@ export interface RecipeItemView {
   qty: number;
   unit: Unit;
   wastePct: number;
-  /** Снимок цены за базовую единицу на момент записи строки. */
-  priceSnapshot: number;
+  /** Снимок цены упаковки на момент записи строки (копейки). */
+  packPriceSnapshot: number;
+  /** Снимок размера упаковки в базовой единице на момент записи строки. */
+  packSizeSnapshot: number;
   position: number;
   /** Стоимость строки: `ingredientLineCost()` без учёта деления на выход. */
   lineCost: number;
@@ -157,13 +160,14 @@ function parseOrThrow<T>(parse: () => T, message: string): T {
   }
 }
 
-/** Подготовленная к вставке строка рецепта со снимком цены. */
+/** Подготовленная к вставке строка рецепта со снимком пары «цена/размер». */
 interface PreparedItem {
   ingredientId: string;
   qty: number;
   unit: Unit;
   wastePct: number;
-  priceSnapshot: number;
+  packPriceSnapshot: number;
+  packSizeSnapshot: number;
   position: number;
 }
 
@@ -204,7 +208,8 @@ export function createRecipesRepository(
         .select({
           id: ingredients.id,
           unit: ingredients.unit,
-          baseUnitPrice: ingredients.baseUnitPrice,
+          packPrice: ingredients.packPrice,
+          packSize: ingredients.packSize,
           archivedAt: ingredients.archivedAt,
         })
         .from(ingredients)
@@ -229,8 +234,9 @@ export function createRecipesRepository(
         qty: item.qty,
         unit: item.unit,
         wastePct: item.wastePct ?? 0,
-        // Снимок цены — текущий `base_unit_price` на момент записи.
-        priceSnapshot: ingredient.baseUnitPrice,
+        // Снимок — текущая пара «цена/размер упаковки» на момент записи.
+        packPriceSnapshot: ingredient.packPrice,
+        packSizeSnapshot: ingredient.packSize,
         position: index,
       };
     });
@@ -257,7 +263,8 @@ export function createRecipesRepository(
         qty: recipeItems.qty,
         unit: recipeItems.unit,
         wastePct: recipeItems.wastePct,
-        priceSnapshot: recipeItems.priceSnapshot,
+        packPriceSnapshot: recipeItems.packPriceSnapshot,
+        packSizeSnapshot: recipeItems.packSizeSnapshot,
         position: recipeItems.position,
       })
       .from(recipeItems)
@@ -276,13 +283,15 @@ export function createRecipesRepository(
       qty: row.qty,
       unit: row.unit,
       wastePct: row.wastePct,
-      priceSnapshot: row.priceSnapshot,
+      packPriceSnapshot: row.packPriceSnapshot,
+      packSizeSnapshot: row.packSizeSnapshot,
       position: row.position,
       lineCost: computeLineCost({
         qty: row.qty,
         unit: row.unit,
         wastePct: row.wastePct,
-        baseUnitPrice: row.priceSnapshot,
+        packPrice: row.packPriceSnapshot,
+        packSize: row.packSizeSnapshot,
       }),
     }));
 
@@ -290,7 +299,8 @@ export function createRecipesRepository(
       qty: row.qty,
       unit: row.unit,
       wastePct: row.wastePct,
-      baseUnitPrice: row.priceSnapshot,
+      packPrice: row.packPriceSnapshot,
+      packSize: row.packSizeSnapshot,
     }));
 
     const cost = computeRecipeCost(
@@ -416,7 +426,8 @@ export function createRecipesRepository(
               qty: item.qty,
               unit: item.unit,
               wastePct: item.wastePct,
-              priceSnapshot: item.priceSnapshot,
+              packPriceSnapshot: item.packPriceSnapshot,
+              packSizeSnapshot: item.packSizeSnapshot,
               position: item.position,
               createdAt: timestamp,
             })
@@ -472,7 +483,8 @@ export function createRecipesRepository(
                 qty: item.qty,
                 unit: item.unit,
                 wastePct: item.wastePct,
-                priceSnapshot: item.priceSnapshot,
+                packPriceSnapshot: item.packPriceSnapshot,
+                packSizeSnapshot: item.packSizeSnapshot,
                 position: item.position,
                 createdAt: timestamp,
               })
@@ -514,7 +526,8 @@ export function createRecipesRepository(
         const ingredient = db
           .select({
             unit: ingredients.unit,
-            baseUnitPrice: ingredients.baseUnitPrice,
+            packPrice: ingredients.packPrice,
+            packSize: ingredients.packSize,
             archivedAt: ingredients.archivedAt,
           })
           .from(ingredients)
@@ -534,7 +547,8 @@ export function createRecipesRepository(
           qty: item.qty,
           unit: item.unit,
           wastePct: item.wastePct ?? 0,
-          baseUnitPrice: ingredient.baseUnitPrice,
+          packPrice: ingredient.packPrice,
+          packSize: ingredient.packSize,
         };
       });
 
@@ -570,7 +584,8 @@ export function createRecipesRepository(
           qty: recipeItems.qty,
           unit: recipeItems.unit,
           wastePct: recipeItems.wastePct,
-          priceSnapshot: recipeItems.priceSnapshot,
+          packPriceSnapshot: recipeItems.packPriceSnapshot,
+          packSizeSnapshot: recipeItems.packSizeSnapshot,
         })
         .from(recipeItems)
         .where(eq(recipeItems.recipeId, row.id))
@@ -588,7 +603,8 @@ export function createRecipesRepository(
           qty: item.qty,
           unit: item.unit,
           wastePct: item.wastePct,
-          baseUnitPrice: item.priceSnapshot,
+          packPrice: item.packPriceSnapshot,
+          packSize: item.packSizeSnapshot,
         })),
         costOptions,
       );
