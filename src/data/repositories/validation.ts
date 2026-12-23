@@ -353,6 +353,24 @@ export const clientSignificantDateSchema = z.object({
   notificationIds: z.array(z.string().min(1)).optional().default([]),
 });
 
+/**
+ * Дата выходного дня календаря на входе (правка №2 EDIT-7, блок D).
+ *
+ * Схема с обрезкой пробелов: вход нормализуется к каноническому `YYYY-MM-DD`
+ * до проверки существования дня. Это ключ нормализации справочника выходных —
+ * одна и та же дата с разными пробелами не создаёт вторую строку.
+ */
+export const calendarHolidayDateSchema = z
+  .string()
+  .trim()
+  .refine(isDateOnly, { message: 'Некорректная календарная дата' });
+
+/** Выходной день на входе: конкретная дата и необязательная заметка. */
+export const calendarHolidaySchema = z.object({
+  date: calendarHolidayDateSchema,
+  note: nullableText.nullish(),
+});
+
 /** Значимая дата на входе обновления. */
 export const updateClientSignificantDateSchema = z.object({
   title: z.string().trim().min(1, { message: 'Название даты обязательно' }).optional(),

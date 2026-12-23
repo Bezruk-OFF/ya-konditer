@@ -87,6 +87,28 @@ export function calendarQueryKey(month: DateOnly): string {
   return ordersQueryKey(calendarFilters(month), 'calendar');
 }
 
+/**
+ * Диапазон чтения выходных повторяет границы месяца календаря (правка №2
+ * EDIT-7, §2 п. 13): одним запросом подсвечиваются выходные видимого месяца.
+ */
+export function calendarHolidaysRange(month: DateOnly): { from: DateOnly; to: DateOnly } {
+  const first = startOfMonthDateOnly(month);
+  return { from: first, to: endOfMonthDateOnly(first) };
+}
+
+/**
+ * Ключ выборки выходных дней месяца; префикс `holidays|` (правка №2 EDIT-7).
+ * Месяц нормализуется к первому числу, поэтому смена дня внутри месяца не
+ * меняет ключ выборки.
+ */
+export function holidaysQueryKey(month: DateOnly): string {
+  const range = calendarHolidaysRange(month);
+  return `${CALENDAR_HOLIDAYS_KEY_PREFIX}${range.from}|${range.to}`;
+}
+
+/** Префикс ключей выходных — по нему инвалидация находит только эту выборку. */
+export const CALENDAR_HOLIDAYS_KEY_PREFIX = 'holidays|';
+
 /** Ключ выборки обычного списка «Заказы». */
 export function ordersListKey(filters: OrderFilters = {}): string {
   return ordersQueryKey(filters, 'orders');

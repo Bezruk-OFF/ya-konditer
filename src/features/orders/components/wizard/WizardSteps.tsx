@@ -253,6 +253,8 @@ export function WizardDetailsStep({
   addresses,
   addressesLoading,
   reasonSuggestions,
+  isHoliday,
+  holidayLabel,
 }: {
   draft: OrderDraft;
   amounts: OrderDraftEvaluation;
@@ -263,6 +265,13 @@ export function WizardDetailsStep({
   addressesLoading?: boolean;
   /** Подсказки повода из сохранённых вариантов (решение №7). */
   reasonSuggestions: readonly PresetSuggestion[];
+  /**
+   * Дата выдачи попадает на выходной мастерской (правка №2 EDIT-7, §6.6).
+   * Это только предупреждение: сохранение заказа не блокируется.
+   */
+  isHoliday?: boolean;
+  /** Человекочитаемая дата выходного — часть текста предупреждения. */
+  holidayLabel?: string | null;
 }) {
   const { setValue, getValues } = useFormContext<OrderDraft>();
   const hasPayment = !!draft.prepayment.amount.trim();
@@ -284,6 +293,18 @@ export function WizardDetailsStep({
           error={error('dueDate')}
           onChange={(date) => setValue('dueDate', date, { shouldDirty: true })}
         />
+        {/*
+          Предупреждение о выходном дне (§6.6): подсказка, а не запрет.
+          Ровно как у предоплаты — текст информирует, кнопка «Сохранить заказ»
+          не блокируется, `evaluateOrderDraft` не меняется.
+        */}
+        {isHoliday ? (
+          <WizardHint>
+            {holidayLabel
+              ? `${holidayLabel} — выходной день. Заказ всё равно можно сохранить.`
+              : 'Дата на выходном дне. Заказ всё равно можно сохранить.'}
+          </WizardHint>
+        ) : null}
         <DraftTimeField
           name="dueTime"
           label="Время выдачи (необязательно)"

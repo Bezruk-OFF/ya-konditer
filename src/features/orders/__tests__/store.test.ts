@@ -27,6 +27,7 @@ import {
   calendarFilters,
   calendarQueryKey,
   clientsQueryKey,
+  holidaysQueryKey,
   ordersQueryKey,
   productsQueryKey,
   todayFilters,
@@ -49,6 +50,7 @@ function makeStore(ctx: TestContext) {
     recipes: ctx.recipes,
     settings: ctx.settings,
     profile: ctx.profile,
+    calendarHolidays: ctx.calendarHolidays,
   } as OrdersService;
   service.reminders = createOrderReminderService(service);
 
@@ -518,6 +520,69 @@ describe('настройки и справочники', () => {
     // Побеждает свежий (второй) ответ; устаревший отброшен.
     expect(api.getState().droppedReads).toBeGreaterThan(0);
     expect(api.getState().clientOptions[clientsQueryKey('', 20)]).toBeDefined();
+  });
+});
+
+describe('выходные дни календаря (правка №2 EDIT-7)', () => {
+  it('loadHolidays читает и публикует выходные месяца, селектор отдаёт множество', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await ctx.calendarHolidays.add('2026-12-01');
+    await ctx.calendarHolidays.add('2026-12-31');
+
+    await api.loadHolidays('2026-12-15');
+
+    const state = api.getState();
+    // Ключ нормализует месяц к первому числу.
+    expect(holidaysQueryKey('2026-12-15')).toBe(holidaysQueryKey('2026-12-01'));
+    expect(api.selectors.calendarHolidays(state, '2026-12-15')).toEqual(
+      new Set(['2026-12-01', '2026-12-31']),
+    );
+
+    ctx.close();
+  });
+
+  it('setHoliday ставит дату и инвалидирует только выборку выходных', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadOrders({});
+    await api.loadHolidays('2026-12-01');
+    const revisionBefore = api.getState().dataRevision;
+
+    await api.setHoliday('2026-12-25', true);
+
+    const state = api.getState();
+    // Заказы не инвалидируются и ревизия данных не растёт.
+    expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
+    expect(state.dataRevision).toBe(revisionBefore);
+    // Множество выходных содержит новую дату.
+    expect(api.selectors.calendarHolidays(state, '2026-12-01').has('2026-12-25')).toBe(true);
+
+    // Снятие даты также отражается в выборке.
+    await api.setHoliday('2026-12-25', false);
+    expect(api.selectors.calendarHolidays(api.getState(), '2026-12-01').has('2026-12-25')).toBe(
+      false,
+    );
+
+    ctx.close();
+  });
+
+  it('ошибка чтения выходных фиксируется как error', async () => {
+    const ctx = createTestContext();
+    const { api, service } = makeStore(ctx);
+
+    service.calendarHolidays.list = () => Promise.reject(new Error('сбой чтения'));
+
+    await api.loadHolidays('2026-12-01');
+
+    expect(api.selectors.queryMeta(api.getState(), holidaysQueryKey('2026-12-01'))?.status).toBe(
+      'error',
+    );
+
+    ctx.close();
   });
 });
 

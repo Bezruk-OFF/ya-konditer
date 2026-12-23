@@ -9,6 +9,9 @@ import {
   groupCalendarOrders,
   shiftCalendarMonth,
   stepCalendarWeek,
+  VERTICAL_SWIPE_ACTIVATION_OFFSET,
+  VERTICAL_SWIPE_HORIZONTAL_FAIL,
+  verticalSwipeIntent,
 } from '../calendar';
 import { useCalendarState } from '../calendarState';
 import { today } from '@/lib/dates';
@@ -381,5 +384,38 @@ describe('«Календарь»: выключенный дневной лими
       category: null,
       freePlaces: null,
     });
+  });
+});
+
+describe('«Календарь»: намерение вертикального свайпа (правка №2, §3)', () => {
+  it('уверенный свайп вверх раскрывает неделю, вниз — возвращает месяц', () => {
+    expect(verticalSwipeIntent(-60, 0, true)).toBe('expand');
+    expect(verticalSwipeIntent(60, 0, true)).toBe('collapse');
+  });
+
+  it('мелкое движение не меняет вид: дельта в пределах порога', () => {
+    expect(verticalSwipeIntent(-39, 0, true)).toBeNull();
+    expect(verticalSwipeIntent(39, 0, true)).toBeNull();
+    expect(verticalSwipeIntent(0, 0, true)).toBeNull();
+  });
+
+  it('при выключенном гейте жест не срабатывает даже при уверенном движении', () => {
+    expect(verticalSwipeIntent(-80, 0, false)).toBeNull();
+    expect(verticalSwipeIntent(80, 0, false)).toBeNull();
+  });
+
+  it('явно горизонтальное движение отдаётся переходу месяца/недели', () => {
+    expect(verticalSwipeIntent(-60, 60, true)).toBeNull();
+    expect(verticalSwipeIntent(60, -60, true)).toBeNull();
+  });
+
+  it('пороги отказа по X и активации по Y согласованы — «мёртвой зоны» нет (РЕВИЗИЯ 2)', () => {
+    // Порог отказа по горизонтали не меньше вертикального порога активации (Р3).
+    expect(VERTICAL_SWIPE_HORIZONTAL_FAIL).toBeGreaterThanOrEqual(VERTICAL_SWIPE_ACTIVATION_OFFSET);
+    // Диагональ на границе активации (|Δx| == порог) ещё не считается отказом:
+    // |Δx| строго больше порога — только тогда жест отдаётся горизонтали.
+    const atBoundary = VERTICAL_SWIPE_ACTIVATION_OFFSET;
+    expect(verticalSwipeIntent(-60, atBoundary, true)).toBe('expand');
+    expect(verticalSwipeIntent(-60, atBoundary + 1, true)).toBeNull();
   });
 });

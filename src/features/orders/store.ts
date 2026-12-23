@@ -30,6 +30,7 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import { calculateOrderBalance } from '@/domain/balance';
 import type { OrderBalance } from '@/domain/balance';
+import { startOfMonthDateOnly } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 
 import type { ClientOption, CreateClientInput } from '@/data/repositories/clients';
@@ -47,10 +48,13 @@ import type { CreateProductInput, ProductOption } from '@/data/repositories/prod
 import type { SettingsKey, SettingsValues } from '@/data/settings';
 
 import {
+  CALENDAR_HOLIDAYS_KEY_PREFIX,
   calendarFilters,
+  calendarHolidaysRange,
   calendarQueryKey,
   clientsQueryKey,
   DEFAULT_OPTION_LIMIT,
+  holidaysQueryKey,
   ordersQueryKey,
   productsQueryKey,
   TODAY_KEY_PREFIX,
@@ -93,6 +97,8 @@ export interface OrdersStoreState {
   settings: SettingsValues;
   /** Загружен ли штатный снимок настроек. */
   settingsLoaded: boolean;
+  /** Выходные дни календаря по ключу выборки: отсортированные даты месяца. */
+  holidays: Record<string, DateOnly[]>;
   /** Один локальный сегодняшний день для всех селекторов. */
   today: DateOnly;
   /** Растёт на каждой публикации данных: маркер актуальной ревизии. */
@@ -109,6 +115,8 @@ export interface OrdersSelectors {
   orderList(state: OrdersStoreState, filters?: OrderFilters): OrderSummary[];
   /** Строки месячной выборки календаря. */
   calendarOrders(state: OrdersStoreState, month: DateOnly): OrderSummary[];
+  /** Множество выходных дней месяца для подсветки сетки. */
+  calendarHolidays(state: OrdersStoreState, month: DateOnly): ReadonlySet<DateOnly>;
   /** Сводка заказа по ID из общего снимка. */
   orderSummary(state: OrdersStoreState, id: string): OrderSummary | undefined;
   /** Полная карточка по ID, если она загружена. */
@@ -148,6 +156,10 @@ export interface OrdersStoreActions {
   createProduct(input: CreateProductInput): Promise<ProductOption>;
   /** Загружает штатный снимок настроек. */
   loadSettings(options?: { force?: boolean }): Promise<void>;
+  /** Загружает выходные дни месяца видимой сетки календаря. */
+  loadHolidays(month: DateOnly, options?: { force?: boolean }): Promise<void>;
+  /** Ставит или снимает выходной день; инвалидирует только выборку выходных. */
+  setHoliday(date: DateOnly, isHoliday: boolean): Promise<void>;
 
   /** Создаёт заказ и публикует факт и детали одним обновлением. */
   createOrder(input: CreateOrderInput): Promise<OrderDetail>;
@@ -248,6 +260,7 @@ export function createOrdersStore(service: OrdersService): OrdersStoreApi {
     productOptions: {},
     settings: {} as SettingsValues,
     settingsLoaded: false,
+    holidays: {},
     today: '',
     dataRevision: 0,
     droppedReads: 0,
@@ -407,6 +420,10 @@ export function createOrdersStore(service: OrdersService): OrdersStoreApi {
         .map((id) => current.summaries[id] ?? detailSummary(current, id))
         .filter((row): row is OrderSummary => row !== undefined);
     },
+    calendarHolidays(current, month) {
+      const dates = current.holidays[holidaysQueryKey(month)] ?? [];
+      return new Set(dates);
+    },
     orderSummary(current, id) {
       return current.summaries[id] ?? detailSummary(current, id);
     },
@@ -560,6 +577,64 @@ export function createOrdersStore(service: OrdersService): OrdersStoreApi {
     // зависимые представления, без перечитывания заказов.
     const snapshot = await service.settings.readSnapshot();
     store.setState({ settings: snapshot.values, settingsLoaded: true });
+  };
+
+  /** Общая загрузка выходных месяца: дедупликация, устаревание, публикация. */
+  async function loadHolidaysImpl(month: DateOnly, options: { force?: boolean }): Promise<void> {
+    const key = holidaysQueryKey(month);
+    const meta = queryMeta(key);
+    const stale = meta?.stale === true;
+    const hasData = state().holidays[key] !== undefined;
+
+    if (meta?.status === 'loading' && options.force !== true) return;
+    if (hasData && !stale && options.force !== true) return;
+
+    const requestId = nextRequestId();
+    setQuery(key, { status: 'loading', stale: false, requestId });
+
+    let dates: DateOnly[];
+    try {
+      dates = await service.calendarHolidays.list(calendarHolidaysRange(month));
+    } catch (error) {
+      setQuery(key, { status: 'error', stale: true, error, requestId });
+      return;
+    }
+
+    // Ответ прежней ревизии после мутации не применяется: ключ помечен
+    // устаревшим, активный экран перечитает выборку.
+    if (queryMeta(key)?.stale === true) {
+      setQuery(key, { status: 'ready', stale: true, requestId });
+      markDropped();
+      return;
+    }
+
+    store.setState((prev) => ({
+      holidays: { ...prev.holidays, [key]: dates },
+      queries: { ...prev.queries, [key]: { status: 'ready', stale: false, requestId } },
+    }));
+  }
+
+  api.loadHolidays = (month, options = {}) => loadHolidaysImpl(month, options);
+
+  api.setHoliday = async (date, isHoliday) => {
+    if (isHoliday) {
+      await service.calendarHolidays.add(date);
+    } else {
+      await service.calendarHolidays.remove(date);
+    }
+
+    // Инвалидируется только выборка выходных (§6.4): заказы и настройки не
+    // перечитываются. Все загруженные месяцы помечаются устаревшими, а месяц
+    // изменённой даты перечитывается сразу, если он уже в кэше.
+    store.setState((prev) => ({
+      queries: invalidateByPrefixes(prev.queries, [CALENDAR_HOLIDAYS_KEY_PREFIX]),
+    }));
+
+    const month = startOfMonthDateOnly(date);
+    const monthKey = holidaysQueryKey(month);
+    if (state().holidays[monthKey] !== undefined || queryMeta(monthKey) !== undefined) {
+      await loadHolidaysImpl(month, { force: true });
+    }
   };
 
   api.createOrder = async (input) => {

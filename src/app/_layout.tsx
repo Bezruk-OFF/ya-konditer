@@ -78,6 +78,13 @@ export default function RootLayout() {
             и не должны отнимать место у ежедневных действий.
           */}
           <Stack.Screen name="profile" />
+          {/*
+            «Настройки календаря» (правка №2 EDIT-7, §2 п. 7) — тоже сосед
+            вкладок в корневом стеке, а не шестая вкладка: лимит, значимые даты
+            и выходные правят редко. Регистрация в корневом STACK нужна, чтобы
+            переход из шапки календаря не вёл в 404.
+          */}
+          <Stack.Screen name="calendar-settings" />
         </Stack>
       </SafeAreaProvider>
     </GestureHandlerRootView>

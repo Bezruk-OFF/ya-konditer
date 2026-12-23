@@ -101,6 +101,8 @@ describe('readDatabaseStatus', () => {
       'order_reason_presets',
       'date_title_presets',
       'confectioner_profile',
+      // Правка №2 EDIT-7: справочник выходных дней календаря.
+      'calendar_holidays',
     ]);
   });
 
@@ -177,7 +179,8 @@ describe('readDatabaseStatus', () => {
     expect(status.migrationsTableExists).toBe(false);
     expect(status.appliedMigrations).toEqual([]);
     // Схема при этом на месте — читается остальное состояние.
-    expect(status.tables).toHaveLength(17);
+    // 18 таблиц: 17 этапов 1–5 плюс справочник выходных дней (правка №2 EDIT-7).
+    expect(status.tables).toHaveLength(18);
   });
 
   it('не скрывает отсутствующую таблицу схемы', () => {

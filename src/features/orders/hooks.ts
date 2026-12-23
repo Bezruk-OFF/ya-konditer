@@ -36,7 +36,7 @@ import type { CreateProductInput, ProductOption } from '@/data/repositories/prod
 import type { SettingsKey, SettingsValues } from '@/data/settings';
 
 import { useOrdersService, useOrdersStore } from './CompositionProvider';
-import { calendarQueryKey, ordersQueryKey, todayQueryKey } from './keys';
+import { calendarQueryKey, holidaysQueryKey, ordersQueryKey, todayQueryKey } from './keys';
 import type { OrdersStoreState } from './store';
 
 /** Метаданные ключа запроса плюс удобные флаги для экрана. */
@@ -145,6 +145,31 @@ export function useCalendarOrders(month: DateOnly) {
     ...queryInfo(state, key),
     reload,
   };
+}
+
+/**
+ * Выходные дни месяца видимой сетки календаря (правка №2 EDIT-7, §6.4).
+ *
+ * Возвращает готовое множество дат для подсветки — `ReadonlySet<DateOnly>`,
+ * как слой значимых дат. Чтение идёт по месяцу сетки; при монтировании выборка
+ * загружается, при мутации `useToggleCalendarHoliday` помечается устаревшей и
+ * перечитывается стором.
+ */
+export function useCalendarHolidays(month: DateOnly): ReadonlySet<DateOnly> {
+  const api = useOrdersStore();
+  const state = useStore(api, (current) => current);
+  const key = holidaysQueryKey(month);
+
+  useEffect(() => {
+    void api.loadHolidays(month);
+  }, [api, month]);
+
+  // Мемоизация зависит от ключа выборки: смена дня внутри месяца ключ не меняет.
+  return useMemo(
+    () => api.selectors.calendarHolidays(state, month),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, state, key],
+  );
 }
 
 /** Список «Заказы» по фильтрам; в ключ входят фильтры и страница. */
@@ -267,6 +292,16 @@ export function useUpdateOrder() {
   const api = useOrdersStore();
   const run = useCallback(
     (orderId: string, input: UpdateOrderInput) => api.updateOrder(orderId, input),
+    [api],
+  );
+  return useMutation(run);
+}
+
+/** Пометка/снятие выходного дня: инвалидирует только выборку выходных. */
+export function useToggleCalendarHoliday() {
+  const api = useOrdersStore();
+  const run = useCallback(
+    (date: DateOnly, isHoliday: boolean) => api.setHoliday(date, isHoliday),
     [api],
   );
   return useMutation(run);

@@ -33,6 +33,8 @@ import * as schema from '@/data/schema';
 import type { AppDatabase } from '@/data/DatabaseProvider';
 import { createAddressesRepository } from '@/data/repositories/addresses';
 import type { AddressesRepository } from '@/data/repositories/addresses';
+import { createCalendarHolidaysRepository } from '@/data/repositories/calendarHolidays';
+import type { CalendarHolidaysRepository } from '@/data/repositories/calendarHolidays';
 import { createClientsRepository } from '@/data/repositories/clients';
 import type { ClientsRepository } from '@/data/repositories/clients';
 import { createExpensesRepository } from '@/data/repositories/expenses';
@@ -129,6 +131,8 @@ export interface TestContext {
   orders: OrdersRepository;
   clients: ClientsRepository;
   addresses: AddressesRepository;
+  /** Справочник выходных дней календаря (правка №2 EDIT-7). */
+  calendarHolidays: CalendarHolidaysRepository;
   presets: PresetsRepository;
   payments: PaymentsRepository;
   products: ProductsRepository;
@@ -208,6 +212,7 @@ export function createTestContext(options: string | TestContextOptions = {}): Te
     orders: createOrdersRepository(db, deps),
     clients: createClientsRepository(db, deps),
     addresses: createAddressesRepository(db, deps),
+    calendarHolidays: createCalendarHolidaysRepository(db, deps),
     presets: createPresetsRepository(db, deps),
     payments: createPaymentsRepository(db, deps),
     products: createProductsRepository(db, deps),

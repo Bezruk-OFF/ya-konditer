@@ -112,6 +112,7 @@ describe('применение миграций', () => {
     const database = createMigratedDatabase();
 
     expect(tableNames(database)).toEqual([
+      'calendar_holidays',
       'client_addresses',
       'client_phones',
       'client_significant_dates',

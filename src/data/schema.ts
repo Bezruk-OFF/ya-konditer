@@ -696,6 +696,30 @@ export const expenses = sqliteTable(
 );
 
 /**
+ * Выходные дни мастерской (правка №2 EDIT-7, блок D). Выходной — конкретная
+ * дата `YYYY-MM-DD`, а не день недели: повторяющихся правил нет. Дата уникальна,
+ * поэтому повторное добавление не плодит строки (ключ нормализации — сама
+ * каноническая дата `DateOnly`). Справочник ведётся в настройках календаря.
+ *
+ * Внешних ключей и связей нет — таблица самодостаточна. Дата хранится тем же
+ * календарным форматом `YYYY-MM-DD`, что у `orders.due_date` и
+ * `client_significant_dates.date`.
+ */
+export const calendarHolidays = sqliteTable(
+  'calendar_holidays',
+  {
+    id: text('id').primaryKey(),
+    /** Конкретная дата выходного, `YYYY-MM-DD`; уникальна. */
+    date: text('date').notNull(),
+    /** Необязательная заметка: почему день выходной. */
+    note: text('note'),
+    createdAt: text('created_at').notNull().$defaultFn(nowIso),
+    updatedAt: text('updated_at').notNull().$defaultFn(nowIso),
+  },
+  (table) => [uniqueIndex('idx_calendar_holidays_date').on(table.date)],
+);
+
+/**
  * Настройки: пары «ключ — значение».
  *
  * Отдельная таблица вместо строки с типизированными колонками: новый параметр
@@ -881,6 +905,8 @@ export const ALL_TABLES = {
   orderReasonPresets,
   dateTitlePresets,
   confectionerProfile,
+  // Правка №2 EDIT-7: справочник выходных дней календаря.
+  calendarHolidays,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -940,3 +966,6 @@ export type NewSetting = typeof settings.$inferInsert;
 
 export type ConfectionerProfileRow = typeof confectionerProfile.$inferSelect;
 export type NewConfectionerProfileRow = typeof confectionerProfile.$inferInsert;
+
+export type CalendarHoliday = typeof calendarHolidays.$inferSelect;
+export type NewCalendarHoliday = typeof calendarHolidays.$inferInsert;

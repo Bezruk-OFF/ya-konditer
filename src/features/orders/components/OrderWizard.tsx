@@ -27,8 +27,9 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
 import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { formatLongDate, startOfMonthDateOnly } from '@/lib/dates';
 import { useOrdersService } from '../CompositionProvider';
-import { useCreateOrder, useSettings, useToday } from '../hooks';
+import { useCalendarHolidays, useCreateOrder, useSettings, useToday } from '../hooks';
 import {
   changeDraftClient,
   evaluateOrderDraft,
@@ -94,6 +95,12 @@ export function OrderWizard({
   const amounts = evaluateOrderDraft(draft, today, prepaymentThreshold);
   const isDirty = form.formState.isDirty;
   const saving = busy || quickBusy;
+
+  // Выходные дни мастерской (правка №2 EDIT-7, §6.6): читаем тот же контракт,
+  // что и календарь. Это ПОДСКАЗКА, а не запрет: `evaluateOrderDraft` и кнопка
+  // «Сохранить заказ» не меняются, заказ на выходной сохраняется как обычно.
+  const holidayDays = useCalendarHolidays(startOfMonthDateOnly(draft.dueDate));
+  const isHoliday = holidayDays.has(draft.dueDate);
 
   // Клиент из маршрута может появиться уже после первого кадра (варианты ещё
   // не прочитаны). Тогда подставляем его один раз и открываем шаг изделий —
@@ -323,6 +330,8 @@ export function OrderWizard({
                   addresses={addresses}
                   addressesLoading={addressesLoading}
                   reasonSuggestions={reasonSuggestions}
+                  isHoliday={isHoliday}
+                  holidayLabel={isHoliday ? formatLongDate(draft.dueDate) : null}
                 />
                 {settings.isError ? (
                   <Card muted>

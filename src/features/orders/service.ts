@@ -17,6 +17,8 @@
 import { createId } from '@/lib/ids';
 
 import type { AppDatabase } from '@/data/DatabaseProvider';
+import { createCalendarHolidaysRepository } from '@/data/repositories/calendarHolidays';
+import type { CalendarHolidaysRepository } from '@/data/repositories/calendarHolidays';
 import { createClientsRepository } from '@/data/repositories/clients';
 import type { ClientsRepository } from '@/data/repositories/clients';
 import { createExpensesRepository } from '@/data/repositories/expenses';
@@ -48,6 +50,8 @@ export interface OrdersService {
   clients: ClientsRepository;
   payments: PaymentsRepository;
   products: ProductsRepository;
+  /** Справочник выходных дней календаря (правка №2 EDIT-7, блок D). */
+  calendarHolidays: CalendarHolidaysRepository;
   /** Расходы: общие за период и затраты заказа (этап 5). */
   expenses: ExpensesRepository;
   /** Справочник ингредиентов (этап 4). */
@@ -96,6 +100,7 @@ export function createOrdersService(
     clients: createClientsRepository(db, deps),
     payments: createPaymentsRepository(db, deps),
     products: createProductsRepository(db, deps),
+    calendarHolidays: createCalendarHolidaysRepository(db, deps),
     expenses: createExpensesRepository(db, deps),
     ingredients: createIngredientsRepository(db, deps, { settings }),
     recipes: createRecipesRepository(db, deps, { settings }),

@@ -1,7 +1,17 @@
-import { FlashList } from '@shopify/flash-list';
+import { Ionicons } from '@expo/vector-icons';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { router, useFocusEffect, useSitemap, type Href } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Switch, Text, View } from 'react-native';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
 
@@ -24,9 +34,11 @@ import {
 } from '@/features/orders/calendar';
 import { useCalendarState } from '@/features/orders/calendarState';
 import { CalendarMonth } from '@/features/orders/components/CalendarMonth';
+import { LOAD_LEGEND_ON_CALENDAR } from '@/features/orders/components/CalendarLoadLegend';
 import { TodayOrderRow } from '@/features/orders/components/TodayOrderRow';
 import { useOrdersStore } from '@/features/orders/CompositionProvider';
 import {
+  useCalendarHolidays,
   useCalendarOrders,
   useOrderBalance,
   useSetting,
@@ -39,7 +51,7 @@ import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
 import { WheelDatePicker } from '@/ui/WheelDatePicker';
 
 const NO_ORDERS: OrderSummary[] = [];
@@ -49,6 +61,10 @@ const UNAVAILABLE_LOADS = {};
 const NEW_ORDER_ROUTE = '/order/new';
 const ORDER_DETAIL_ROUTE = '/order/[id]';
 const CLIENT_DETAIL_ROUTE = '/client/[id]';
+const CALENDAR_SETTINGS_ROUTE = '/calendar-settings';
+
+/** Единственная точка развилки R1 (§8): см. `LOAD_LEGEND_ON_CALENDAR`. */
+const showLoadLegend = LOAD_LEGEND_ON_CALENDAR;
 
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
 
@@ -110,8 +126,6 @@ function CalendarContent() {
   } = useCalendarState();
   const today = useToday();
   const [wheelVisible, setWheelVisible] = useState(false);
-  const [significantBusy, setSignificantBusy] = useState(false);
-  const [significantError, setSignificantError] = useState<string | null>(null);
   const { rows, isLoading, isStale, isError, error, reload } = useCalendarOrders(month);
   const settings = useSettings();
   const significantDatesEnabled = useSetting('calendar_significant_dates_enabled');
@@ -122,6 +136,28 @@ function CalendarContent() {
   const canCreate = hasRoute(sitemap, NEW_ORDER_ROUTE);
   const canOpen = hasRoute(sitemap, ORDER_DETAIL_ROUTE);
   const canOpenClient = hasRoute(sitemap, CLIENT_DETAIL_ROUTE);
+  const canOpenSettings = hasRoute(sitemap, CALENDAR_SETTINGS_ROUTE);
+
+  // Гейт вертикального свайпа (§3.2): переключение вида доступно только когда
+  // список заказов в самом верху. Пока он прокручен, вертикальный жест выключен
+  // и прокрутка списка остаётся неприкосновенной (§3.3).
+  const listRef = useRef<FlashListRef<OrderSummary>>(null);
+  const [atTop, setAtTop] = useState(true);
+  const onListScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = event.nativeEvent.contentOffset.y <= 0;
+    // Не дёргаем состояние на каждое событие прокрутки: значение меняется редко.
+    setAtTop((current) => (current === next ? current : next));
+  }, []);
+
+  /**
+   * Нативный жест вертикального скролла списка (РЕВИЗИЯ 2, §3.2). Список
+   * заказов обёрнут `GestureDetector`; вертикальный свайп сетки связывается с
+   * этим жестом через `simultaneousWithExternalGesture`, получая валидный
+   * `handlerTag`. Это снимает Р1: нативный скролл на Android больше не гасит
+   * вертикальный жест RNGH. Прежнее `.blocksExternalGesture(<ref FlashList>)`
+   * (Р2) не работало — у `FlashListRef` нет `handlerTag`.
+   */
+  const nativeScrollGesture = useMemo(() => Gesture.Native(), []);
 
   useFocusEffect(
     useCallback(() => {
@@ -184,20 +220,9 @@ function CalendarContent() {
     return significantDateEventsForDay(significant.entries, selectedDate);
   }, [significantDatesEnabled, significant.entries, selectedDate]);
 
-  // Запись флага — как у соседних булевых настроек: оптимистичной подмены нет,
-  // значения берутся из общего снимка после успешной записи.
-  const toggleSignificantDates = async (next: boolean) => {
-    if (significantBusy) return;
-    setSignificantBusy(true);
-    setSignificantError(null);
-    try {
-      await api.setSetting('calendar_significant_dates_enabled', next);
-    } catch {
-      setSignificantError('Не удалось изменить переключатель. Попробуйте ещё раз.');
-    } finally {
-      setSignificantBusy(false);
-    }
-  };
+  // Выходные дни мастерской (правка №2, блок D): готовый контракт данных —
+  // хук читает выборку месяца видимой сетки и отдаёт множество для подсветки.
+  const holidayDays = useCalendarHolidays(month);
 
   // Мастер и карточка подключаются своими подзадачами. Пока маршрутов нет, не ведём на 404.
   const createOrder = () => {
@@ -210,158 +235,184 @@ function CalendarContent() {
   const openClient = (id: string) => {
     if (canOpenClient) router.push({ pathname: CLIENT_DETAIL_ROUTE, params: { id } } as Href);
   };
+  const openSettings = () => {
+    if (canOpenSettings) router.push(CALENDAR_SETTINGS_ROUTE as Href);
+  };
 
   return (
     <View style={styles.screen}>
-      <FlashList
-        data={selectedOrders}
-        keyExtractor={(order) => order.id}
-        contentContainerStyle={styles.content}
-        ItemSeparatorComponent={OrderSeparator}
-        renderItem={({ item }) => (
-          <CalendarOrderRow order={item} today={today} onPress={canOpen ? openOrder : undefined} />
-        )}
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <Text accessibilityRole="header" style={styles.title}>
-              Календарь
-            </Text>
-            <CalendarMonth
-              month={month}
-              selectedDate={selectedDate}
+      {/*
+        Нативный скролл списка обёрнут RNGH-жестом `Gesture.Native()` (§3.2,
+        РЕВИЗИЯ 2): в отличие от `FlashListRef`, у этого жеста есть валидный
+        `handlerTag`, поэтому external-relation вертикального свайпа сетки
+        регистрируется нативно и Android-скролл не гасит жест (находка Р1).
+        Выбран именно `Gesture.Native()`, а не переход на `Animated.ScrollView`:
+        FlashList ~2.3.2 экспортирует `getNativeScrollRef()`, host instance
+        находится, виртуализация и производительность на бюджетных Android
+        сохраняются.
+      */}
+      <GestureDetector gesture={nativeScrollGesture}>
+        <FlashList
+          ref={listRef}
+          data={selectedOrders}
+          keyExtractor={(order) => order.id}
+          contentContainerStyle={styles.content}
+          onScroll={onListScroll}
+          scrollEventThrottle={16}
+          ItemSeparatorComponent={OrderSeparator}
+          renderItem={({ item }) => (
+            <CalendarOrderRow
+              order={item}
               today={today}
-              dayLoads={grouping?.dayLoads ?? UNAVAILABLE_LOADS}
-              onSelectDate={selectDate}
-              onMonthChange={changeMonth}
-              onOpenDatePicker={() => setWheelVisible(true)}
-              onTodayPress={() => setDate(wheelToday())}
-              viewMode={viewMode}
-              weekIndex={weekIndex}
-              onExpandWeek={expandWeek}
-              onCollapseWeek={collapseToMonth}
-              onShiftWeek={shiftWeek}
-              significantDateDays={significantDays}
-              showSignificantDates={significantDatesEnabled}
+              onPress={canOpen ? openOrder : undefined}
             />
-            <Card>
-              <View style={styles.switchRow}>
-                <View style={styles.switchTextBlock}>
-                  <Text style={styles.switchLabel}>Значимые даты</Text>
-                  <Text style={styles.switchHint}>
-                    {significantDatesEnabled
-                      ? 'Включено: в календаре видны дни со значимыми датами клиентов.'
-                      : 'Выключено: календарь показывает только заказы.'}
-                  </Text>
-                </View>
-                <Switch
-                  accessibilityLabel="Значимые даты клиентов в календаре"
-                  accessibilityHint="Включает подсветку дней со значимыми датами и список дат выбранного дня"
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: significantDatesEnabled, busy: significantBusy }}
-                  disabled={significantBusy}
-                  value={significantDatesEnabled}
-                  onValueChange={(next) => void toggleSignificantDates(next)}
-                  trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-                  thumbColor={significantDatesEnabled ? palette.caramel : palette.surface}
-                />
-              </View>
-              {significantError !== null ? (
-                <Text accessibilityRole="alert" style={styles.switchError}>
-                  {significantError}
+          )}
+          ListHeaderComponent={
+            <View style={styles.header}>
+              <View style={styles.headerRow}>
+                <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+                  Календарь
                 </Text>
-              ) : null}
-            </Card>
-            <Text accessibilityRole="header" style={styles.sectionTitle}>
-              {title}
-            </Text>
-            {isError || settings.isError ? (
-              <Card muted>
-                <View style={styles.state}>
-                  <Text accessibilityRole="alert" style={styles.sectionTitle}>
-                    {isError ? 'Не удалось загрузить заказы' : 'Не удалось загрузить лимит заказов'}
-                  </Text>
-                  <Text style={styles.text}>
-                    {readErrorDescription(isError ? error : settings.error)}
-                  </Text>
-                  <Button
-                    title="Повторить загрузку"
-                    variant="secondary"
-                    onPress={() => {
-                      if (isError && api.getState().queries[key]?.status === 'error') void reload();
-                      if (settings.isError && api.getState().queries.settings?.status === 'error') {
-                        void settings.reload();
-                      }
-                    }}
+                {/*
+                Иконочная кнопка БЕЗ текста (§4.3): вход в «Настройки календаря».
+                `accessibilityLabel` обязателен — иконка сама по себе не озвучивается.
+                Зона нажатия не меньше `hitSlopSize`.
+              */}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Настройки календаря"
+                  accessibilityHint="Дневной лимит, значимые даты и выходные дни"
+                  onPress={openSettings}
+                  disabled={!canOpenSettings}
+                  hitSlop={hitSlopSize / 4}
+                  style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}
+                >
+                  <Ionicons
+                    name="settings-outline"
+                    size={fontSize.title}
+                    color={palette.cocoa700}
                   />
-                </View>
-              </Card>
-            ) : selectedLoad === undefined ? (
-              <View style={styles.loading}>
-                <ActivityIndicator color={palette.cocoa500} />
-                <Text accessibilityLiveRegion="polite" style={styles.text}>
-                  {isUpdating ? 'Обновляем календарь…' : 'Загружаем календарь…'}
-                </Text>
+                </Pressable>
               </View>
-            ) : (
-              <>
+              <CalendarMonth
+                month={month}
+                selectedDate={selectedDate}
+                today={today}
+                dayLoads={grouping?.dayLoads ?? UNAVAILABLE_LOADS}
+                onSelectDate={selectDate}
+                onMonthChange={changeMonth}
+                onOpenDatePicker={() => setWheelVisible(true)}
+                onTodayPress={() => setDate(wheelToday())}
+                viewMode={viewMode}
+                weekIndex={weekIndex}
+                onExpandWeek={expandWeek}
+                onCollapseWeek={collapseToMonth}
+                onShiftWeek={shiftWeek}
+                significantDateDays={significantDays}
+                showSignificantDates={significantDatesEnabled}
+                holidayDays={holidayDays}
+                verticalSwipeEnabled={atTop}
+                externalScrollGesture={nativeScrollGesture}
+                showLoadLegend={showLoadLegend}
+              />
+              <Text accessibilityRole="header" style={styles.sectionTitle}>
+                {title}
+              </Text>
+              {isError || settings.isError ? (
                 <Card muted>
                   <View style={styles.state}>
-                    {selectedLoad.category !== null && selectedLoad.freePlaces !== null ? (
-                      <>
-                        <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
-                          {CALENDAR_LOAD_LABELS[selectedLoad.category]}
-                        </Text>
-                        <Text style={styles.text}>
-                          Заказов: {selectedLoad.count} · Свободных мест: {selectedLoad.freePlaces}
-                        </Text>
-                        <Text style={styles.text}>
-                          Дневной лимит: {limit}. Новые заказы можно добавлять при любой загрузке.
-                        </Text>
-                      </>
-                    ) : (
-                      <>
+                    <Text accessibilityRole="alert" style={styles.sectionTitle}>
+                      {isError
+                        ? 'Не удалось загрузить заказы'
+                        : 'Не удалось загрузить лимит заказов'}
+                    </Text>
+                    <Text style={styles.text}>
+                      {readErrorDescription(isError ? error : settings.error)}
+                    </Text>
+                    <Button
+                      title="Повторить загрузку"
+                      variant="secondary"
+                      onPress={() => {
+                        if (isError && api.getState().queries[key]?.status === 'error')
+                          void reload();
+                        if (
+                          settings.isError &&
+                          api.getState().queries.settings?.status === 'error'
+                        ) {
+                          void settings.reload();
+                        }
+                      }}
+                    />
+                  </View>
+                </Card>
+              ) : selectedLoad === undefined ? (
+                <View style={styles.loading}>
+                  <ActivityIndicator color={palette.cocoa500} />
+                  <Text accessibilityLiveRegion="polite" style={styles.text}>
+                    {isUpdating ? 'Обновляем календарь…' : 'Загружаем календарь…'}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <Card muted>
+                    <View style={styles.state}>
+                      {selectedLoad.category !== null && selectedLoad.freePlaces !== null ? (
+                        <>
+                          <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
+                            {CALENDAR_LOAD_LABELS[selectedLoad.category]}
+                          </Text>
+                          <Text style={styles.text}>
+                            Заказов: {selectedLoad.count} · Свободных мест:{' '}
+                            {selectedLoad.freePlaces}
+                          </Text>
+                        </>
+                      ) : (
                         <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
                           Заказов: {selectedLoad.count}
                         </Text>
-                        <Text style={styles.text}>
-                          Дневной лимит выключен. Число заказов показано без категорий и свободных
-                          мест.
-                        </Text>
-                      </>
-                    )}
-                  </View>
-                </Card>
-                {selectedLoad.count === 0 ? (
-                  <EmptyState
-                    title="На этот день заказов нет"
-                    description={
-                      canCreate
-                        ? 'Можно создать заказ на выбранную дату — он появится здесь.'
-                        : 'Можно выбрать другой день, чтобы посмотреть его заказы.'
-                    }
-                    actionTitle={canCreate ? 'Новый заказ' : undefined}
-                    onAction={canCreate ? createOrder : undefined}
-                  />
-                ) : null}
-                <View style={styles.state}>
-                  <Button
-                    title="Новый заказ"
-                    onPress={createOrder}
-                    disabled={!canCreate}
-                    fullWidth
-                  />
-                  {!canCreate ? (
-                    <Text style={styles.text}>Создание заказов пока недоступно.</Text>
+                      )}
+                      {/*
+                      Подсказки о дневном лимите переехали в «Настройки календаря»
+                      (§5, блок 4): на экране дня остаётся только фактическая
+                      загрузка выбранного дня.
+                    */}
+                    </View>
+                  </Card>
+                  {selectedLoad.count === 0 ? (
+                    <EmptyState
+                      title="На этот день заказов нет"
+                      description={
+                        canCreate
+                          ? 'Можно создать заказ на выбранную дату — он появится здесь.'
+                          : 'Можно выбрать другой день, чтобы посмотреть его заказы.'
+                      }
+                      actionTitle={canCreate ? 'Новый заказ' : undefined}
+                      onAction={canCreate ? createOrder : undefined}
+                    />
                   ) : null}
-                </View>
-                {significantDatesEnabled ? (
-                  <CalendarSignificantDates events={significantEvents} onOpenClient={openClient} />
-                ) : null}
-              </>
-            )}
-          </View>
-        }
-      />
+                  <View style={styles.state}>
+                    <Button
+                      title="Новый заказ"
+                      onPress={createOrder}
+                      disabled={!canCreate}
+                      fullWidth
+                    />
+                    {!canCreate ? (
+                      <Text style={styles.text}>Создание заказов пока недоступно.</Text>
+                    ) : null}
+                  </View>
+                  {significantDatesEnabled ? (
+                    <CalendarSignificantDates
+                      events={significantEvents}
+                      onOpenClient={openClient}
+                    />
+                  ) : null}
+                </>
+              )}
+            </View>
+          }
+        />
+      </GestureDetector>
       {/*
         Пикер вынесен из FlashList сознательно. Раньше он рендерился через
         ListFooterComponent, то есть ВНУТРИ вертикального FlashList, а его
@@ -413,21 +464,25 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
   content: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
   header: { gap: spacing.md, paddingBottom: spacing.md },
-  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
-  sectionTitle: { color: palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '600' },
-  text: { color: palette.cocoa700, fontSize: fontSize.body },
-  state: { gap: spacing.sm },
-  loading: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },
-  separator: { height: spacing.sm },
-  switchRow: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
     minHeight: hitSlopSize,
   },
-  switchTextBlock: { flexShrink: 1 },
-  switchLabel: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  switchHint: { marginTop: spacing.xs, fontSize: fontSize.small, color: palette.textMuted },
-  switchError: { marginTop: spacing.sm, fontSize: fontSize.small, color: palette.danger },
+  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700', flexShrink: 1 },
+  settingsButton: {
+    minWidth: hitSlopSize,
+    minHeight: hitSlopSize,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+  },
+  pressed: { opacity: 0.7 },
+  sectionTitle: { color: palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '600' },
+  text: { color: palette.cocoa700, fontSize: fontSize.body },
+  state: { gap: spacing.sm },
+  loading: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },
+  separator: { height: spacing.sm },
 });

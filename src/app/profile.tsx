@@ -83,21 +83,14 @@ interface SettingsMessage {
   tone: 'success' | 'danger';
 }
 
-/**
- * Разбирает ввод дневного лимита.
- *
- * Лимит — положительное безопасное целое (`positiveIntegerSchema` в реестре
- * настроек). Принимаем только цифры без знака: «3» — да, «3.5», «-1» и «много»
- * — нет. Возвращаем `null`, чтобы форма показала понятную подсказку, а не
- * отправила мусор в базу.
+/*
+ * ПЕРЕСМОТР (правка №2 EDIT-7, §5 блок 1). Разбор ввода дневного лимита
+ * `parseDailyLimit()` и сам блок лимита переехали в «Настройки календаря»
+ * [`calendar-settings.tsx`](calendar-settings.tsx:1). Правило не изменилось
+ * и не удалено: положительное безопасное целое, только цифры без знака.
+ * Вторая копия правила здесь не заводится (§8 п. 8: «перенос без второго
+ * источника правды»).
  */
-function parseDailyLimit(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value <= 0) return null;
-  return value;
-}
 
 /** Понятное сообщение об ошибке записи, различая её по коду репозитория. */
 function writeErrorMessage(error: unknown, fallback: string): string {
@@ -159,7 +152,13 @@ function ProfileContent() {
         </Text>
         <Text style={styles.subtitle}>Настройки мастерской и данные о вас</Text>
 
-        <SettingsSection settings={settings} api={api} />
+        {/*
+          ПЕРЕСМОТР (правка №2 EDIT-7, §5 блок 1): блок «Настройки приложения»
+          (дневной лимит) удалён из профиля и перенесён на экран
+          [`calendar-settings`](calendar-settings.tsx:1). Сам раздел не
+          потерян — он живёт на новом экране вместе с остальными настройками
+          календаря.
+        */}
         <RemindersSection />
         <FinanceSettingsSection settings={settings} api={api} />
         <TaxSettingsSection settings={settings} api={api} />
@@ -191,153 +190,14 @@ function ProfileContent() {
   );
 }
 
-/** Раздел «Настройки приложения»: дневной лимит (число и переключатель). */
-function SettingsSection({
-  settings,
-  api,
-}: {
-  settings: ReturnType<typeof useSettings>;
-  api: ReturnType<typeof useOrdersStore>;
-}) {
-  // Черновик поля лимита: `null` — «пользователь ещё не правил», тогда
-  // показывается значение из общего снимка настроек. Производное значение
-  // вместо синхронизации эффектом: `setState` в теле эффекта ведёт
-  // к каскадным рендерам и запрещён правилом `react-hooks/set-state-in-effect`.
-  const [editedLimit, setEditedLimit] = useState<string | null>(null);
-  const [limitError, setLimitError] = useState<string | null>(null);
-  const [message, setMessage] = useState<SettingsMessage | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const limit = settings.values.daily_order_limit;
-  const enabled = settings.values.daily_order_limit_enabled;
-  const limitDraft = editedLimit ?? String(limit);
-
-  const saveLimit = async () => {
-    if (busy) return;
-    const parsed = parseDailyLimit(limitDraft);
-    if (parsed === null) {
-      setLimitError('Введите целое число больше нуля — например, 3.');
-      setMessage(null);
-      return;
-    }
-    setLimitError(null);
-    setBusy(true);
-    try {
-      await api.setSetting('daily_order_limit', parsed);
-      // Сбрасываем черновик: поле снова показывает значение из снимка.
-      setEditedLimit(null);
-      setMessage({ text: 'Дневной лимит сохранён.', tone: 'success' });
-    } catch (caught) {
-      setMessage({
-        text: writeErrorMessage(caught, 'Не удалось сохранить лимит. Попробуйте ещё раз.'),
-        tone: 'danger',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggleEnabled = async (next: boolean) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await api.setSetting('daily_order_limit_enabled', next);
-      setMessage({
-        text: next
-          ? 'Дневной лимит включён: календарь показывает категории и свободные места.'
-          : 'Дневной лимит выключен: календарь показывает только число заказов.',
-        tone: 'success',
-      });
-    } catch (caught) {
-      setMessage({
-        text: writeErrorMessage(caught, 'Не удалось изменить переключатель. Попробуйте ещё раз.'),
-        tone: 'danger',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Section title="Настройки приложения">
-      {settings.isError ? (
-        <Card muted>
-          <Text accessibilityRole="alert" style={styles.errorTitle}>
-            Не удалось загрузить настройки
-          </Text>
-          <Text style={styles.body}>
-            Локальная база не ответила. Проверьте устройство и повторите чтение.
-          </Text>
-          <Button
-            title="Повторить загрузку"
-            variant="secondary"
-            onPress={() => void settings.reload()}
-            style={styles.inlineAction}
-          />
-        </Card>
-      ) : !settings.loaded ? (
-        <Card muted>
-          <Text style={styles.body}>Загружаем настройки…</Text>
-        </Card>
-      ) : (
-        <Card>
-          <Field
-            label="Дневной лимит заказов"
-            value={limitDraft}
-            onChangeText={(text) => {
-              setEditedLimit(text);
-              if (limitError !== null) setLimitError(null);
-            }}
-            keyboardType="number-pad"
-            error={limitError ?? undefined}
-            hint="Сколько заказов в день вы считаете комфортной загрузкой. Лимит только подсказывает — он не запрещает сохранять заказы."
-            disabled={busy}
-            placeholder="Например, 3"
-          />
-          <Button
-            title="Сохранить лимит"
-            onPress={() => void saveLimit()}
-            loading={busy}
-            fullWidth
-            style={styles.inlineAction}
-          />
-
-          <View style={styles.switchRow}>
-            <View style={styles.switchTextBlock}>
-              <Text style={styles.switchLabel}>Показывать лимит в календаре</Text>
-              <Text style={styles.switchHint}>
-                {enabled
-                  ? 'Включено: категории загрузки и свободные места.'
-                  : 'Выключено: только число заказов. Значение лимита сохраняется.'}
-              </Text>
-            </View>
-            <Switch
-              accessibilityLabel="Дневной лимит в календаре"
-              accessibilityHint="Включение показывает категории загрузки и свободные места"
-              accessibilityRole="switch"
-              accessibilityState={{ checked: enabled, busy }}
-              disabled={busy}
-              value={enabled}
-              onValueChange={(next) => void toggleEnabled(next)}
-              trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-              thumbColor={enabled ? palette.caramel : palette.surface}
-            />
-          </View>
-
-          {message !== null ? (
-            <Text
-              accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
-              accessibilityLiveRegion="polite"
-              style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
-            >
-              {message.text}
-            </Text>
-          ) : null}
-        </Card>
-      )}
-    </Section>
-  );
-}
+/*
+ * ПЕРЕСМОТР (правка №2 EDIT-7, §5 блок 1). Раздел «Настройки приложения»
+ * (`SettingsSection`) с дневным лимитом УДАЛЁН из профиля и целиком перенесён
+ * на экран [`calendar-settings`](calendar-settings.tsx:1) — туда же, где живут
+ * значимые даты и выходные дни. Записи через `api.setSetting('daily_order_limit')`
+ * и `'daily_order_limit_enabled'` и реестр настроек не изменились: второго
+ * источника правды не появилось, поведение переехало без потерь.
+ */
 
 /**
  * Раздел «Напоминания»: **разрешение ОС** на уведомления (правка №6).

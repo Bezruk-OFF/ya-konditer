@@ -18,6 +18,7 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 
 import {
   ADDRESS_LABELS,
+  ALL_TABLES,
   CUSTOMER_TYPES,
   EXPENSE_CATEGORIES,
   FULFILLMENTS,
@@ -27,6 +28,7 @@ import {
   SETTINGS_KEYS,
   TAX_MODES,
   UNITS,
+  calendarHolidays,
   clientAddresses,
   clientPhones,
   clientSignificantDates,
@@ -75,6 +77,8 @@ const TABLES: (readonly [string, SQLiteTable])[] = [
   ['ingredients', ingredients],
   ['recipes', recipes],
   ['recipe_items', recipeItems],
+  // Правка №2 EDIT-7: справочник выходных дней календаря.
+  ['calendar_holidays', calendarHolidays],
 ];
 
 const TABLE_BY_NAME = new Map<string, SQLiteTable>(TABLES);
@@ -159,6 +163,7 @@ describe('состав схемы', () => {
       'ingredients',
       'recipes',
       'recipe_items',
+      'calendar_holidays',
     ]);
   });
 
@@ -186,6 +191,8 @@ describe('состав схемы', () => {
       'expenses',
       'order_reason_presets',
       'date_title_presets',
+      // Правка №2 EDIT-7: выходные дни тоже с UUID-ключом строки.
+      'calendar_holidays',
     ];
 
     for (const name of uuidTables) {
@@ -795,5 +802,44 @@ describe('схема этапа 5: расходы', () => {
     expect(category?.enumValues).toEqual([...EXPENSE_CATEGORIES]);
     // Общий расход периода живёт без заказа: ссылка nullable.
     expect(orderId?.notNull).toBe(false);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Правка №2 EDIT-7: выходные дни календаря
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('схема правки №2 EDIT-7: выходные дни календаря', () => {
+  it('таблица calendar_holidays зарегистрирована в ALL_TABLES', () => {
+    // Забытая в ALL_TABLES таблица молча пропускает проверки диагностики
+    // и бэкапа, поэтому фиксируем её присутствие явно.
+    const names = Object.values(ALL_TABLES).map((target) => sqlName(target));
+    expect(names).toContain('calendar_holidays');
+  });
+
+  it('дата выходного — text NOT NULL, заметка необязательна, PK — id', () => {
+    const config = getTableConfig(calendarHolidays);
+    const types = new Map(config.columns.map((column) => [column.name, column.columnType]));
+    const date = config.columns.find((column) => column.name === 'date');
+    const note = config.columns.find((column) => column.name === 'note');
+
+    expect(types.get('date')).toBe('SQLiteText');
+    expect(date?.notNull).toBe(true);
+    expect(note?.notNull).toBe(false);
+    expect(config.columns.filter((column) => column.primary).map((column) => column.name)).toEqual([
+      'id',
+    ]);
+  });
+
+  it('уникальный индекс по дате — ключ нормализации справочника', () => {
+    const config = getTableConfig(calendarHolidays);
+    const unique = config.indexes.find(
+      (index) => index.config.name === 'idx_calendar_holidays_date',
+    );
+
+    expect(unique?.config.unique).toBe(true);
+    // Индекс — ровно по одной колонке (дате).
+    expect(unique?.config.columns).toHaveLength(1);
+    expect(indexNames(calendarHolidays)).toContain('idx_calendar_holidays_date');
   });
 });
