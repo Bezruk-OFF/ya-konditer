@@ -2,6 +2,7 @@ import type { OrderSummary } from '@/data/repositories/shared';
 
 import {
   buildCalendarWeeks,
+  CALENDAR_LOAD_LABELS,
   calculateCalendarDayLoad,
   calendarWeekBounds,
   calendarWeekCount,
@@ -14,6 +15,7 @@ import {
   verticalSwipeIntent,
 } from '../calendar';
 import { useCalendarState } from '../calendarState';
+import { formatDayCount, LEGEND_LOAD_CATEGORIES } from '../components/CalendarLoadLegend';
 import { today } from '@/lib/dates';
 
 function order(id: string, dueDate: string, fields: Partial<OrderSummary> = {}): OrderSummary {
@@ -417,5 +419,53 @@ describe('«Календарь»: намерение вертикального 
     const atBoundary = VERTICAL_SWIPE_ACTIVATION_OFFSET;
     expect(verticalSwipeIntent(-60, atBoundary, true)).toBe('expand');
     expect(verticalSwipeIntent(-60, atBoundary + 1, true)).toBeNull();
+  });
+});
+
+describe('«Календарь»: состав легенды загрузки (РЕВИЗИЯ 3, A1)', () => {
+  it('содержит ровно три категории — available, full, overloaded', () => {
+    expect([...LEGEND_LOAD_CATEGORIES]).toEqual(['available', 'full', 'overloaded']);
+  });
+
+  it('категория «нет заказов» (empty) в набор легенды не входит', () => {
+    expect(LEGEND_LOAD_CATEGORIES).not.toContain('empty');
+  });
+
+  it('подписи легенды берутся из домена CALENDAR_LOAD_LABELS и без слов «Нет заказов»', () => {
+    // Текст подписи не дублируется в компоненте — источник один, домен.
+    expect(LEGEND_LOAD_CATEGORIES.map((category) => CALENDAR_LOAD_LABELS[category])).toEqual([
+      'Есть место',
+      'Плотно',
+      'Перегруз',
+    ]);
+    for (const category of LEGEND_LOAD_CATEGORIES) {
+      expect(CALENDAR_LOAD_LABELS[category]).not.toBe('Нет заказов');
+    }
+  });
+
+  it('домен сохраняет категорию empty и её подпись для заголовка дня и a11y', () => {
+    // Уборка «нет заказов» — только в легенде; домен не меняется (A2, §2 п. 2).
+    expect(CALENDAR_LOAD_LABELS.empty).toBe('Нет заказов');
+  });
+});
+
+describe('«Календарь»: подпись числа под датой (РЕВИЗИЯ 3, A2)', () => {
+  it('неизвестная загрузка обозначается многоточием', () => {
+    expect(formatDayCount(undefined)).toBe('…');
+  });
+
+  it('пустой день даёт ровно «0» без метки — и при категории empty, и при null', () => {
+    expect(formatDayCount({ count: 0, category: 'empty', freePlaces: 3 })).toBe('0');
+    expect(formatDayCount({ count: 0, category: null, freePlaces: null })).toBe('0');
+  });
+
+  it('при включённом лимите метка категории сохраняется', () => {
+    expect(formatDayCount({ count: 1, category: 'available', freePlaces: 2 })).toBe('• 1');
+    expect(formatDayCount({ count: 2, category: 'full', freePlaces: 0 })).toBe('◆ 2');
+    expect(formatDayCount({ count: 3, category: 'overloaded', freePlaces: 0 })).toBe('! 3');
+  });
+
+  it('при выключенном лимите показывается только число', () => {
+    expect(formatDayCount({ count: 4, category: null, freePlaces: null })).toBe('4');
   });
 });

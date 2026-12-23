@@ -20,7 +20,7 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
 
-import { CalendarLoadLegend, LOAD_COLORS, LOAD_MARKS } from './CalendarLoadLegend';
+import { CalendarLoadLegend, formatDayCount, LOAD_COLORS } from './CalendarLoadLegend';
 
 const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
@@ -221,11 +221,14 @@ export function CalendarMonth({
   const withLoad =
     loads.length === 0 || loads.some((load) => load !== undefined && load.category !== null);
 
-  /** Число заказов, с отметкой загрузки только при включённом лимите. */
-  const countLabel = (load: CalendarDayLoad | undefined): string => {
-    if (load === undefined) return '…';
-    return load.category === null ? `${load.count}` : `${LOAD_MARKS[load.category]} ${load.count}`;
-  };
+  /**
+   * Число заказов под датой. Правило живёт в
+   * [`formatDayCount`](./CalendarLoadLegend.tsx:1) рядом с метками загрузки:
+   * пустой день — ровно `'0'` без значка категории (РЕВИЗИЯ 3, A2),
+   * при `count > 0` отметка сохраняется. Здесь только псевдоним, чтобы
+   * разметка сетки и списка дней осталась читаемой.
+   */
+  const countLabel = formatDayCount;
 
   const dayLabel = (date: DateOnly) => {
     const load = dayLoads[date];

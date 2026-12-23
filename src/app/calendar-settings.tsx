@@ -39,8 +39,18 @@ import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
  *    готовым контрактом `useCalendarHolidays` / `useToggleCalendarHoliday`,
  *    новых запросов экран не заводит;
  * 4. **подсказки о лимите** — перенесённый текст с экрана календаря;
- * 5. **легенда загрузки** — точка развилки R1 (§8): здесь живёт «вариант 1»,
- *    компактный «вариант 2» сохранён под сеткой календаря.
+ * 5. **легенда загрузки** — точка развилки R1 (§8).
+ *
+ *    **ПЕРЕСМОТРЕНО (РЕВИЗИЯ 3, требование B4).** Прежнее решение «легенда —
+ *    самостоятельная секция `LoadLegendSection` с заголовком» не удалено молча,
+ *    а заменено: содержимое легенды перенесено ВНУТРЬ секции «Дневной лимит» и
+ *    присоединено внизу блока — сразу под переключателем «Показывать лимит в
+ *    календаре». Отдельной секции «Обозначения загрузки» больше нет. Оба варианта
+ *    R1 сохранены структурно: тот же компонент [`CalendarLoadLegend`] стоит здесь
+ *    в полном виде (`variant="full"`), а компактный «вариант 2» по-прежнему
+ *    показывается под сеткой календаря по [`LOAD_LEGEND_ON_CALENDAR`].
+ *    Видимость — по значению `daily_order_limit_enabled` (B5): легенда скрыта,
+ *    когда лимит выключен, и появляется, когда включён.
  *
  * Логика денег, баланса и статусов здесь не считается: экран только пишет
  * настройки и справочник выходных.
@@ -131,7 +141,6 @@ function CalendarSettingsContent() {
         <SignificantDatesSection settings={settings} api={api} />
         <HolidaysSection />
         <LimitHintsSection settings={settings} />
-        <LoadLegendSection />
       </ScrollView>
     </SafeAreaView>
   );
@@ -275,6 +284,31 @@ function DailyLimitSection({
             >
               {message.text}
             </Text>
+          ) : null}
+
+          {/*
+            Легенда загрузки — внутри блока «Дневной лимит» (B4, РЕВИЗИЯ 3),
+            сразу под переключателем «Показывать лимит в календаре».
+            Видимость — по тому же значению `daily_order_limit_enabled`, что и у
+            переключателя (B5): при выключенном лимите легенда скрыта, потому что
+            календарь тогда показывает только число заказов без категорий.
+          */}
+          {enabled ? (
+            <View style={styles.legendBlock}>
+              <Text style={styles.body}>
+                Метки под датой показывают, сколько заказов уже стоит на день и есть ли свободные
+                места.
+              </Text>
+              <View style={styles.legendRow}>
+                <CalendarLoadLegend variant="full" />
+              </View>
+              <View style={styles.preview}>
+                <CalendarLoadSwatch category="full" />
+                <Text style={styles.previewCaption}>
+                  Пример: «◆» — день заполнен под лимит, свободных мест нет.
+                </Text>
+              </View>
+            </View>
           ) : null}
         </Card>
       )}
@@ -489,32 +523,17 @@ function LimitHintsSection({ settings }: { settings: ReturnType<typeof useSettin
 }
 
 /**
- * Легенда загрузки — РАЗВИЛКА R1 (§8), «вариант 1»: расшифровка категорий
- * целиком живёт здесь. «Вариант 2» (компактная легенда под сеткой календаря)
- * сохранён в [`CalendarMonth`](../features/orders/components/CalendarMonth.tsx:1)
- * и включается одним значением `LOAD_LEGEND_ON_CALENDAR`. Ни один из рендеров
- * не удаляется до решения по показу на телефоне (§8.3).
+ * Раньше легенда загрузки жила здесь отдельной секцией «Обозначения загрузки
+ * в календаре» (`LoadLegendSection`) — «вариант 1» развилки R1 (§8).
+ *
+ * **ПЕРЕСМОТРЕНО (РЕВИЗИЯ 3, требование B4).** Отдельная секция удалена, а её
+ * содержимое перенесено ВНУТРЬ блока «Дневной лимит» — внизу, сразу под
+ * переключателем «Показывать лимит в календаре» (см. [`DailyLimitSection`]).
+ * «Вариант 2» (компактная легенда под сеткой) сохранён в
+ * [`CalendarMonth`](../features/orders/components/CalendarMonth.tsx:1) и
+ * включается одним значением `LOAD_LEGEND_ON_CALENDAR`. Структура R1 «один
+ * компонент, две точки показа» не изменилась — изменилось только место вызова.
  */
-function LoadLegendSection() {
-  return (
-    <Section title="Обозначения загрузки в календаре">
-      <Card>
-        <Text style={styles.body}>
-          Метки под датой показывают, сколько заказов уже стоит на день и есть ли свободные места.
-        </Text>
-        <View style={styles.legendRow}>
-          <CalendarLoadLegend variant="full" />
-        </View>
-        <View style={styles.preview}>
-          <CalendarLoadSwatch category="full" />
-          <Text style={styles.previewCaption}>
-            Пример: «◆» — день заполнен под лимит, свободных мест нет.
-          </Text>
-        </View>
-      </Card>
-    </Section>
-  );
-}
 
 /** Кнопка стрелки месяца: та же форма, что у стрелок недели в сетке календаря. */
 function MonthNavButton({
@@ -648,5 +667,7 @@ const styles = StyleSheet.create({
     borderColor: palette.holiday,
   },
   holidayDate: { flex: 1, fontSize: fontSize.body, color: palette.cocoa900 },
-  legendRow: { marginTop: spacing.lg },
+  /** Легенда внутри блока лимита (B4): отделена от переключателя отступом. */
+  legendBlock: { marginTop: spacing.lg, gap: spacing.sm },
+  legendRow: { marginTop: spacing.sm },
 });

@@ -16,11 +16,27 @@
  * лишь место вызова. Метки и цвета объявлены здесь и экспортируются, чтобы
  * примеры-ячейки в настройках и подписи загрузки в сетке брали ровно те же
  * токены, а не вторую копию значений.
+ *
+ * **ПЕРЕСМОТРЕНО (РЕВИЗИЯ 3, [plans/EDIT-7-R1-LEGEND.md](../../../../plans/EDIT-7-R1-LEGEND.md)).**
+ * Прежнее решение «легенда строится из всех ключей `CALENDAR_LOAD_LABELS`»
+ * уточнено, но не удалено: набор подсказок легенды теперь задаёт отдельный
+ * [`LEGEND_LOAD_CATEGORIES`](#legend_load_categories) — ровно три категории
+ * `available`/`full`/`overloaded`. Категория `empty` («нет заказов») из легенды
+ * исключена: пустой день читается одним числом `0` под датой (A2), а не значком
+ * `○` в легенде (A1). Домен `CALENDAR_LOAD_LABELS` при этом НЕ меняется —
+ * `empty` и подпись «Нет заказов» остаются для заголовка карточки дня и
+ * a11y-подписи ячейки (§2 п. 2 ревизии). Оба варианта R1 (показ в настройках и
+ * компактно под сеткой) сохранены: переключение по-прежнему одно значение
+ * [`LOAD_LEGEND_ON_CALENDAR`](#load_legend_on_calendar).
  */
 
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
-import { CALENDAR_LOAD_LABELS, type CalendarLoadCategory } from '@/features/orders/calendar';
+import {
+  CALENDAR_LOAD_LABELS,
+  type CalendarDayLoad,
+  type CalendarLoadCategory,
+} from '@/features/orders/calendar';
 import { fontSize, palette, radius, spacing } from '@/ui/theme';
 
 /** Символьные метки категорий загрузки: компактнее слов в узкой ячейке. */
@@ -30,6 +46,28 @@ export const LOAD_MARKS: Record<CalendarLoadCategory, string> = {
   full: '◆',
   overloaded: '!',
 };
+
+/**
+ * Категории, которые показывает ЛЕГЕНДА (A1, РЕВИЗИЯ 3).
+ *
+ * Категория `empty` («нет заказов») исключена сознательно: пустой день
+ * передаётся в календаре только одним числом `0` под датой без значка
+ * (A2), а не отдельной подсказкой легенды. Поэтому в легенде ровно три
+ * строки — «Есть место», «Плотно», «Перегруз». Домен при этом сохраняет
+ * `empty` и подпись «Нет заказов»: они нужны заголовку карточки дня и
+ * a11y-подписи ячейки (§2 п. 2 ревизии), поэтому набор задаётся здесь,
+ * а не удалением ключа из `CALENDAR_LOAD_LABELS`.
+ *
+ * Порядок категорий — как в домене (`available → full → overloaded`), чтобы
+ * подписи не дублировались: текст берётся из `CALENDAR_LOAD_LABELS[category]`.
+ * [`LOAD_MARKS`](#load_marks) обязан оставаться полным `Record`, поэтому
+ * значение `empty` в нём сохраняется — оно просто не попадает в легенду.
+ */
+export const LEGEND_LOAD_CATEGORIES: readonly CalendarLoadCategory[] = [
+  'available',
+  'full',
+  'overloaded',
+];
 
 /** Мягкие фоновые тона категорий загрузки. Не пересекаются с выходными. */
 export const LOAD_COLORS: Record<CalendarLoadCategory, string> = {
@@ -65,6 +103,26 @@ export interface CalendarLoadLegendProps {
   style?: ViewStyle;
 }
 
+/**
+ * Число заказов, подписанное под датой в сетке календаря.
+ *
+ * **ПЕРЕСМОТРЕНО (РЕВИЗИЯ 3, требование A2).** Раньше пустой день при
+ * включённом лимите давал `○ 0`: значок категории `empty` дублировал ноль и
+ * вводил в заблуждение. Теперь при `count === 0` возвращается ровно `'0'` —
+ * без значка категории, одинаково и при включённом лимите
+ * (`category === 'empty'`), и при выключенном (`category === null`).
+ * Для `count > 0` правило прежнее: при включённом лимите — `метка число`,
+ * при выключенном — только число.
+ *
+ * Функция живёт рядом с [`LOAD_MARKS`](#load_marks) и экспортируется, чтобы
+ * сетка календаря и юнит-тесты использовали одно правило — без тест-рендера.
+ */
+export function formatDayCount(load: CalendarDayLoad | undefined): string {
+  if (load === undefined) return '…';
+  if (load.count === 0) return '0';
+  return load.category === null ? `${load.count}` : `${LOAD_MARKS[load.category]} ${load.count}`;
+}
+
 /** Цветной образец метки загрузки — общий для легенды и примеров в настройках. */
 export function CalendarLoadSwatch({ category }: { category: CalendarLoadCategory }) {
   return (
@@ -77,18 +135,19 @@ export function CalendarLoadSwatch({ category }: { category: CalendarLoadCategor
 }
 
 /**
- * Читаемая расшифровка категорий загрузки. Порядок — как в `CALENDAR_LOAD_LABELS`,
- * а не как удобно этому компоненту: порядок принадлежит домену календаря.
+ * Читаемая расшифровка категорий загрузки. Порядок и состав подсказок —
+ * из [`LEGEND_LOAD_CATEGORIES`](#legend_load_categories): ровно три категории
+ * «Есть место», «Плотно», «Перегруз», без `empty` (A1, РЕВИЗИЯ 3). Текст
+ * подписи берётся из домена `CALENDAR_LOAD_LABELS`, чтобы формулировки не
+ * дублировались.
  */
 export function CalendarLoadLegend({ variant = 'compact', style }: CalendarLoadLegendProps) {
-  const categories = Object.keys(CALENDAR_LOAD_LABELS) as CalendarLoadCategory[];
-
   return (
     <View
-      style={[styles.legend, variant === 'full' && styles.legendFull, style]}
+      style={[styles.legend, variant === 'full' ? styles.legendFull : styles.legendCompact, style]}
       accessibilityRole="summary"
     >
-      {categories.map((category) => (
+      {LEGEND_LOAD_CATEGORIES.map((category) => (
         <View key={category} style={styles.item}>
           <CalendarLoadSwatch category={category} />
           <Text style={[styles.text, variant === 'full' && styles.textFull]}>
@@ -103,8 +162,19 @@ export function CalendarLoadLegend({ variant = 'compact', style }: CalendarLoadL
 }
 
 const styles = StyleSheet.create({
-  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  legendFull: { gap: spacing.lg },
+  legend: { flexDirection: 'row', gap: spacing.md },
+  /**
+   * Полный вариант (настройки календаря): широкая карточка, подсказки могут
+   * переноситься на вторую строку — это допустимо.
+   */
+  legendFull: { flexWrap: 'wrap', gap: spacing.lg },
+  /**
+   * Компактный вариант (под сеткой календаря): A3, РЕВИЗИЯ 3 — легенда должна
+   * укладываться ровно в одну строку. После сокращения до трёх подсказок (A1)
+   * и отказа от запрета переноса она помещается целиком; `nowrap` гарантирует
+   * одна строку даже при крупном системном шрифте.
+   */
+  legendCompact: { flexWrap: 'nowrap' },
   item: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
   text: { color: palette.cocoa700, fontSize: fontSize.small, flexShrink: 1 },
   textFull: { color: palette.cocoa900, fontSize: fontSize.body },
