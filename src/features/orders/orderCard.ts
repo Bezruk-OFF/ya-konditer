@@ -344,7 +344,7 @@ export function orderStatusLabel(status: OrderStatus): string {
  * ───────────────────────────────────────────────────────────────────────── */
 
 /** Состояние блока напоминаний в карточке. */
-export type OrderReminderState = 'active' | 'disabled' | 'needs_permission' | 'finished' | 'past';
+export type OrderReminderState = 'active' | 'disabled' | 'finished' | 'past';
 
 /** Готовая модель блока напоминаний: состояние и тексты. */
 export interface OrderReminderView {
@@ -378,11 +378,6 @@ export interface OrderReminderViewOptions {
    * Управляется из карточки, а не глобальным ключом профиля.
    */
   enabled: boolean;
-  /**
-   * Состояние разрешения ОС: `null` — ещё не проверяли, `true`/`false` —
-   * разрешено/запрещено. Отказ честно показывается как «Нужно разрешение».
-   */
-  permissionGranted?: boolean | null;
 }
 
 /** Подпись блока по виду и настройке заказа (правка №6). */
@@ -403,9 +398,8 @@ function joinPhrases(phrases: readonly string[]): string {
  * Порядок состояний отражает приоритет сообщения:
  * 1. выключенный флаг заказа (`disabled`) — понятно и без расчёта;
  * 2. завершённый заказ (`finished`) — напоминаний нет и не будет;
- * 3. нет разрешения ОС (`needs_permission`) — напоминания не придут;
- * 4. прошедший срок (`past`) — планировать нечего;
- * 5. иначе — `active` с перечнем видов, которые придут.
+ * 3. прошедший срок (`past`) — планировать нечего;
+ * 4. иначе — `active` с перечнем видов, которые придут.
  *
  * Ручного действия «Обновить напоминания» больше нет (правка №2): пересборку
  * выполняет системный `syncOrder` после осмысленных изменений.
@@ -435,14 +429,6 @@ export function orderReminderView(
         order.status === 'delivered'
           ? 'Заказ выдан — напоминания о сроке сняты.'
           : 'Заказ отменён — напоминания о сроке сняты.',
-    };
-  }
-
-  if (options.permissionGranted === false) {
-    return {
-      state: 'needs_permission',
-      title: 'Нужно разрешение на уведомления',
-      detail: 'Разрешите уведомления в профиле, чтобы получать напоминания о сроке.',
     };
   }
 

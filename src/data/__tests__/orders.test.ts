@@ -1152,10 +1152,11 @@ describe('этап 6: идентификаторы напоминаний', () =
     const byId = new Map(rows.map((row) => [row.id, row]));
 
     // Терминальный статус включён в выборку: решение о напоминании — за доменом.
+    // Новый заказ создаётся с выключенным напоминанием (правка №9, EDIT-9 §4).
     expect(byId.get(delivered.id)).toMatchObject({
       status: 'delivered',
       clientName: 'Мария Петрова',
-      reminderEnabled: true,
+      reminderEnabled: false,
       reminderDaysBefore: 1,
     });
 
@@ -1164,7 +1165,7 @@ describe('этап 6: идентификаторы напоминаний', () =
       dueDate: '2026-12-22',
       dueTime: '14:00',
       clientName: 'Анна Смирнова',
-      reminderEnabled: true,
+      reminderEnabled: false,
       reminderDaysBefore: 3,
       notificationIds: ['n-1', 'n-0'],
     });
@@ -1464,8 +1465,10 @@ describe('редактирование заказа (правка №1)', () => 
     const { order } = await seedOrder(ctx);
     const before = await ctx.orders.getById(order.id);
 
-    // Новые заказы получают дефолты реестра через схему.
-    expect(before?.reminderEnabled).toBe(true);
+    // Новый заказ создаётся с выключенным напоминанием (правка №9, EDIT-9 §4):
+    // репозиторий пишет явное `false`, не полагаясь на SQL-дефолт 0008. Число
+    // дней берётся из SQL-дефолта `1`.
+    expect(before?.reminderEnabled).toBe(false);
     expect(before?.reminderDaysBefore).toBe(1);
 
     const updated = await ctx.orders.update(order.id, {

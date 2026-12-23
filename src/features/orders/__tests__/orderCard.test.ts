@@ -395,9 +395,9 @@ describe('блок «Напоминания» карточки (правка №
     };
   }
 
-  /** Параметры блока по умолчанию: напоминание включено, разрешение неизвестно. */
+  /** Параметры блока по умолчанию: напоминание включено. */
   function options(overrides: Partial<OrderReminderViewOptions> = {}): OrderReminderViewOptions {
-    return { today: TODAY, enabled: true, permissionGranted: null, ...overrides };
+    return { today: TODAY, enabled: true, ...overrides };
   }
 
   it('для заказа в работе перечисляет «за день» и «в день выдачи»', () => {
@@ -429,9 +429,12 @@ describe('блок «Напоминания» карточки (правка №
     expect(view.state).toBe('disabled');
   });
 
-  it('отказ в разрешении читается как «нужно разрешение», а не как сбой', () => {
-    const view = orderReminderView(reminderOrder(), options({ permissionGranted: false }));
-    expect(view.state).toBe('needs_permission');
+  it('состояние разрешения ОС в модель не входит (EDIT-9 РЕВИЗИЯ 2)', () => {
+    // `needs_permission` удалено: разрешение — побочный эффект включения, а не
+    // состояние модели. Включённый флаг даёт обычный расчёт.
+    const view = orderReminderView(reminderOrder(), options());
+    expect(view.state).toBe('active');
+    expect(view).not.toHaveProperty('permissionGranted');
   });
 
   it('выданный и отменённый заказы сообщают, что напоминания не нужны', () => {

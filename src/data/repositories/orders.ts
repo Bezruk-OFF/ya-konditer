@@ -317,6 +317,10 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
             costSnapshot,
             // Снимок типа клиента — фиксируется при оформлении.
             customerType: client.customerType,
+            // Напоминание нового заказа — выключено (правка №9, EDIT-9 §4):
+            // пишем явное `false`, не полагаясь на SQL-дефолт `true` миграции
+            // 0008. Напоминание — осознанное действие и включается в карточке.
+            reminderEnabled: false,
             // Необязательный снимок повода на момент оформления (решение №7);
             // пустое значение схема сводит к `null`.
             reason: parsed.reason ?? null,

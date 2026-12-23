@@ -11,12 +11,7 @@ import { formatKopecks } from '@/domain/money';
 import { THEME_MODES, THEME_SCHEMES } from '@/domain/theme';
 import type { ThemeMode, ThemeScheme } from '@/domain/theme';
 import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
-import {
-  useOrderReminders,
-  useSettings,
-  useSetTheme,
-  useThemeSettings,
-} from '@/features/orders/hooks';
+import { useSettings, useSetTheme, useThemeSettings } from '@/features/orders/hooks';
 import {
   parseLaborRateToKopecks,
   parsePercentInput,
@@ -201,7 +196,6 @@ function ProfileContent() {
           потерян — он живёт на новом экране вместе с остальными настройками
           календаря.
         */}
-        <RemindersSection />
         <FinanceSettingsSection settings={settings} api={api} />
         {/*
           Раздел «Оформление» (правка №3, EDIT-8 §4.4): режим темы и светлая схема.
@@ -246,74 +240,6 @@ function ProfileContent() {
  * и `'daily_order_limit_enabled'` и реестр настроек не изменились: второго
  * источника правды не появилось, поведение переехало без потерь.
  */
-
-/**
- * Раздел «Напоминания»: **разрешение ОС** на уведомления (правка №6).
- *
- * Глобального переключателя `order_reminders_enabled` больше нет — напоминание
- * настраивается в каждом заказе (флаг + число дней до срока). Здесь остаётся
- * только запрос системного разрешения: `requestPermission()` и запись флага
- * `order_reminders_prompted`. Состояние разрешения читается текстом, а не
- * только цветом (§9.4).
- */
-function RemindersSection() {
-  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
-  const styles = useThemedStyles(createStyles);
-  const reminders = useOrderReminders();
-  const [message, setMessage] = useState<SettingsMessage | null>(null);
-
-  const requestPermission = async () => {
-    if (reminders.busy) return;
-    setMessage(null);
-    try {
-      const granted = await reminders.requestPermission();
-      setMessage({
-        text: granted
-          ? 'Разрешение на уведомления выдано. Напоминания о сроках придут.'
-          : 'Разрешение не выдано. Уведомления можно включить в настройках системы.',
-        tone: granted ? 'success' : 'danger',
-      });
-    } catch (caught) {
-      setMessage({
-        text: writeErrorMessage(caught, 'Не удалось запросить разрешение. Попробуйте ещё раз.'),
-        tone: 'danger',
-      });
-    }
-  };
-
-  const permissionHint =
-    reminders.permissionGranted === false
-      ? 'Разрешение на уведомления не выдано. Его можно включить в настройках системы.'
-      : 'Напоминания настраиваются в каждом заказе; здесь — разрешение на уведомления. Уведомления работают без интернета.';
-
-  return (
-    <Section title="Напоминания">
-      <Card>
-        <Text style={styles.switchLabel}>Разрешение на уведомления</Text>
-        <Text style={styles.switchHint}>{permissionHint}</Text>
-
-        <Button
-          title="Разрешить уведомления"
-          variant="secondary"
-          onPress={() => void requestPermission()}
-          loading={reminders.busy}
-          fullWidth
-          style={styles.inlineAction}
-        />
-
-        {message !== null ? (
-          <Text
-            accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
-            accessibilityLiveRegion="polite"
-            style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
-          >
-            {message.text}
-          </Text>
-        ) : null}
-      </Card>
-    </Section>
-  );
-}
 
 /**
  * Раздел «Финансы»: база выручки и порог предоплаты.

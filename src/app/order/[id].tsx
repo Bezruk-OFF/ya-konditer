@@ -221,6 +221,14 @@ function OrderContent() {
    * Пишет per-order настройку напоминаний через `orders.update` (правка №6)
    * и пересобирает уведомления системным `syncOrder`. Сбой ОС запись не
    * откатывает: `notification_ids` пишутся вне транзакции заказа.
+   *
+   * ПЕРЕСМОТР (правка №9, EDIT-9 РЕВИЗИЯ 2, §5). Разрешение ОС запрашивается
+   * **в контексте первого включения** напоминания в карточке (как в клиентском
+   * образце `enableReminder`): при включении флага сначала идёт
+   * `requestPermission()`, затем запись флага `order_reminders_prompted` и
+   * `orders.update`. Отказ ненавязчив — включение не откатывается (флаг остаётся
+   * `true`): уведомления не придут, пока разрешение не выдадут в настройках
+   * системы. Выключение запрос не делает.
    */
   const runReminderUpdate = async (input: {
     reminderEnabled?: boolean;
@@ -229,6 +237,10 @@ function OrderContent() {
     if (id === undefined) return;
     setReminderError(null);
     try {
+      if (input.reminderEnabled === true) {
+        await service.reminders.requestPermission();
+        await api.setSetting('order_reminders_prompted', true);
+      }
       await updateOrder.submit(id, input);
       await syncReminders();
     } catch (caught) {
@@ -247,7 +259,9 @@ function OrderContent() {
 
   // Модель блока «Напоминания» (§9.1): считает чистая функция по домену, а не
   // экран. Источник `enabled` — per-order флаг заказа (правка №6), а не
-  // глобальная настройка профиля. Разрешение известно только после `null`.
+  // глобальная настройка профиля. Состояние разрешения ОС в модели не живёт
+  // (правка №9, EDIT-9 РЕВИЗИЯ 2 §5): запрос разрешения — побочный эффект
+  // включения напоминания, а не отдельная UI-сущность.
   const reminder =
     detail === undefined
       ? undefined
@@ -264,7 +278,6 @@ function OrderContent() {
           {
             today,
             enabled: detail.reminderEnabled,
-            permissionGranted: null,
           },
         );
 

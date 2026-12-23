@@ -404,31 +404,36 @@ export function useProductOptions() {
 }
 
 /**
- * Разрешение ОС на напоминания о заказах (этап 6, §8.4; правка №6).
+ * Запрос разрешения ОС на напоминания о заказах (этап 6, §8.4; правка №6).
  *
- * Глобального переключателя `order_reminders_enabled` больше нет: пер-order
- * настройка живёт в карточке заказа. Хук отвечает только за **разрешение ОС**:
- * `permissionGranted` равен `null`, пока разрешение не проверялось, — тогда
- * экран покажет «Нужно разрешение», не выдавая «да» за «ещё не спрашивали».
- * Запрос разрешения фиксирует `order_reminders_prompted` (отличает «отклонил
- * ранее» от «ещё не спрашивали»).
+ * Глобального переключателя `order_reminders_enabled` больше нет: per-order
+ * настройка живёт в карточке заказа. Хук отдаёт **императивный** запрос
+ * разрешения без хранения его состояния: состояние ОС не читается заранее
+ * (правка №9, EDIT-9 §3 п. 1). Разрешение запрашивается в момент первого
+ * включения напоминания в карточке; повторные включения ОС гасит сама.
+ * Запрос фиксирует `order_reminders_prompted` (отличает «отклонил ранее» от
+ * «ещё не спрашивали»).
+ *
+ * ПЕРЕСМОТР (правка №9, EDIT-9 РЕВИЗИЯ 2, §3.5, §6.3). РЕВИЗИЯ 1 добавляла
+ * чтение фактического состояния при монтировании (`getPermissionState`) и
+ * поле `permissionGranted`. Решение откачено: состояние разрешения — не
+ * отдельная UI-сущность, а побочный эффект включения напоминания. Возврат к
+ * контракту этапа 6: императивный `requestPermission` и запись флага
+ * `order_reminders_prompted`.
  */
 export function useOrderReminders(): {
-  permissionGranted: boolean | null;
   busy: boolean;
   requestPermission: () => Promise<boolean>;
 } {
   const service = useOrdersService();
   const api = useOrdersStore();
-  const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
   const requestPermission = useCallback(async (): Promise<boolean> => {
     setBusy(true);
     try {
       const granted = await service.reminders.requestPermission();
-      setPermissionGranted(granted);
-      // Флаг «разрешение запрашивалось» сохраняется на экране профиля.
+      // Флаг «разрешение запрашивалось» сохраняется при первом включении.
       await api.setSetting('order_reminders_prompted', true);
       return granted;
     } finally {
@@ -436,5 +441,5 @@ export function useOrderReminders(): {
     }
   }, [api, service]);
 
-  return { permissionGranted, busy, requestPermission };
+  return { busy, requestPermission };
 }

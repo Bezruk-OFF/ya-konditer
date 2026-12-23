@@ -68,7 +68,11 @@ function makeService(
   });
 }
 
-/** Создаёт клиента и заказ без предоплаты; возвращает ID заказа. */
+/**
+ * Создаёт клиента и заказ; **включает** напоминание, чтобы проверять
+ * планирование. Новый заказ создаётся выключенным (правка №9, EDIT-9 §4),
+ * поэтому тесты syncOrder явно включают флаг.
+ */
 async function seedOrder(
   ctx: TestContext,
   overrides: { dueDate?: string; prepayment?: number } = {},
@@ -84,6 +88,7 @@ async function seedOrder(
         ? null
         : { amount: overrides.prepayment, paidAt: '2026-06-10T09:00:00.000Z', method: 'sbp' },
   });
+  await ctx.orders.update(order.id, { reminderEnabled: true });
   return order.id;
 }
 
@@ -174,6 +179,61 @@ describe('сервис напоминаний заказов: syncOrder', () => 
 
     expect(fake.cancelled).toEqual(['n-1', 'n-2']);
     expect(await idsOf(ctx, orderId)).toEqual([]);
+
+    ctx.close();
+  });
+});
+
+describe('сервис напоминаний заказов: requestPermission', () => {
+  it('возвращает состояние разрешения от адаптера, ничего не планируя', async () => {
+    const ctx = createTestContext();
+    const fake = createFakeAdapter({ granted: true });
+    const service = makeService(ctx, fake);
+
+    expect(await service.requestPermission()).toBe(true);
+    // Запрос разрешения только спрашивает ОС: уведомления не трогаются.
+    expect(fake.plans).toEqual([]);
+    expect(fake.cancelled).toEqual([]);
+
+    ctx.close();
+  });
+
+  it('при отказе возвращает false', async () => {
+    const ctx = createTestContext();
+    const fake = createFakeAdapter({ granted: false });
+    const service = makeService(ctx, fake);
+
+    expect(await service.requestPermission()).toBe(false);
+
+    ctx.close();
+  });
+
+  it('возвращает false, когда адаптер недоступен (web/Expo Go)', async () => {
+    const ctx = createTestContext();
+    const service = createOrderReminderService(
+      { orders: ctx.orders, settings: ctx.settings } as OrdersService,
+      { loadAdapter: async () => null },
+    );
+
+    expect(await service.requestPermission()).toBe(false);
+
+    ctx.close();
+  });
+
+  it('возвращает false, когда запрос падает', async () => {
+    const ctx = createTestContext();
+    const throwing = {
+      ...createFakeAdapter().adapter,
+      async requestPermission(): Promise<boolean> {
+        throw new Error('нативный модуль недоступен');
+      },
+    } as SystemNotificationsAdapter;
+    const service = createOrderReminderService(
+      { orders: ctx.orders, settings: ctx.settings } as OrdersService,
+      { loadAdapter: async () => throwing },
+    );
+
+    expect(await service.requestPermission()).toBe(false);
 
     ctx.close();
   });

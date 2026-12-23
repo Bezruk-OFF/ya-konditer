@@ -26,7 +26,7 @@ import { orderReminderPlans, planOrderReconciliation, sameOrderReminderIds } fro
 import type { OrderReminderIndex } from './reminders';
 
 /**
- * Публичный интерфейс сервиса — им пользуются UI-экраны заказов и профиль.
+ * Публичный интерфейс сервиса — им пользуются UI-экраны заказов.
  *
  * Семантика вызовов:
  * - [`requestPermission`](#) — нативный запрос разрешения (в контексте первого
