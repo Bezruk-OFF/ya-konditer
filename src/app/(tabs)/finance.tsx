@@ -34,6 +34,7 @@ import { useThemedStyles } from '@/ui/useThemedStyles';
 import {
   useFinanceSummary,
   useFinanceTops,
+  useProfitSeries,
   useRevenueSeries,
   useSaveExpense,
 } from '@/features/finance/hooks';
@@ -44,7 +45,7 @@ import { ExpenseFormSheet } from '@/features/finance/components/ExpenseFormSheet
 import { ExportBlock } from '@/features/finance/components/ExportBlock';
 import { PeriodSelector } from '@/features/finance/components/PeriodSelector';
 import { ProfitBlock } from '@/features/finance/components/ProfitBlock';
-import { RevenueChart } from '@/features/finance/components/RevenueChart';
+import { RevenueChart, type RevenueChartMode } from '@/features/finance/components/RevenueChart';
 import { SummaryBlock } from '@/features/finance/components/SummaryBlock';
 import { TopsBlock } from '@/features/finance/components/TopsBlock';
 import { FINANCE_DEFAULT_TOP_LIMIT } from '@/features/finance/keys';
@@ -85,6 +86,10 @@ function FinanceContent() {
   const [anchor, setAnchor] = useState<DateOnly>(today);
   const [customFrom, setCustomFrom] = useState<DateOnly>(() => addDaysToDateOnly(today, -29));
   const [customTo, setCustomTo] = useState<DateOnly>(today);
+  // ПЕРЕСМОТР (правка №7, EDIT-12 §6.3): режим графика — ВРЕМЕННОЕ состояние
+  // экрана, а не сохранённая настройка; по умолчанию «Выручка» сохраняет
+  // прежнее поведение (§10, п. 2).
+  const [chartMode, setChartMode] = useState<RevenueChartMode>('revenue');
 
   // Границы периода нормализует домен: экран не повторяет это правило.
   const period = useMemo(
@@ -98,6 +103,9 @@ function FinanceContent() {
 
   const summaryQuery = useFinanceSummary(period, basis);
   const seriesQuery = useRevenueSeries(period, basis);
+  // ПЕРЕСМОТР (правка №7, EDIT-12 §6.3): второй ряд — чистая прибыль по месяцам;
+  // хук ничего не считает, данные приходят готовыми из домена через стор.
+  const profitQuery = useProfitSeries(period, basis);
   const topsQuery = useFinanceTops(period, FINANCE_DEFAULT_TOP_LIMIT, basis);
   const general = useGeneralExpenses(period);
   const save = useSaveExpense();
@@ -215,7 +223,13 @@ function FinanceContent() {
 
             <SummaryBlock summary={summary} />
 
-            <RevenueChart points={seriesQuery.points} onChangePeriod={() => setKind('year')} />
+            <RevenueChart
+              points={seriesQuery.points}
+              profitPoints={profitQuery.points}
+              mode={chartMode}
+              onSelectMode={setChartMode}
+              onChangePeriod={() => setKind('year')}
+            />
 
             <TopsBlock
               products={topsQuery.products}

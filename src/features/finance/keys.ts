@@ -10,6 +10,9 @@
  * - `finance|summary|<период>|<база>` — сводка периода (выручка, получено,
  *   остаток, средний чек, расходы, налог, прибыль);
  * - `finance|series|<период>|<база>` — ряд выручки по месяцам;
+ * - `finance|series|<период>|<база>|profit` — ряд чистой прибыли по месяцам
+ *   (правка №7, EDIT-12): отдельный ключ рядом с выручкой, под тем же префиксом,
+ *   чтобы инвалидация ряда покрывала обе выборки;
  * - `finance|tops|<период>|<лимит>` — топ изделий и клиентов;
  * - `expenses|order|<orderId>` — затраты конкретного заказа (блок карточки).
  *
@@ -72,6 +75,18 @@ export function financeSummaryKey(period: FinancePeriod, basis: RevenueBasis): s
 /** Ключ ряда выручки по месяцам периода. */
 export function financeSeriesKey(period: FinancePeriod, basis: RevenueBasis): string {
   return `${FINANCE_SERIES_PREFIX}${canonicalPeriod(period)}|${basis}`;
+}
+
+/**
+ * Ключ ряда чистой прибыли по месяцам периода (правка №7, EDIT-12).
+ *
+ * Отдельный ключ под тем же [`FINANCE_SERIES_PREFIX`](keys.ts:34): значения
+ * различаются (выручка vs чистая прибыль), а инвалидация адресует префикс —
+ * обе выборки устаревают согласованно. База и период включены в ключ, как у
+ * ряда выручки.
+ */
+export function financeProfitSeriesKey(period: FinancePeriod, basis: RevenueBasis): string {
+  return `${FINANCE_SERIES_PREFIX}${canonicalPeriod(period)}|${basis}|profit`;
 }
 
 /** Ключ топов изделий и клиентов периода. */

@@ -15,6 +15,7 @@ import {
   REVENUE_BASES as SCHEMA_REVENUE_BASES,
 } from '@/data/schema';
 import { DEFAULT_TAX_RATES } from '@/domain/tax';
+import type { TaxSettings } from '@/domain/tax';
 import {
   EXPENSE_CATEGORIES,
   REVENUE_BASES,
@@ -23,9 +24,11 @@ import {
   financeSummary,
   isFinanceCountedOrder,
   isWithinPeriod,
+  monthlyProfitSeries,
   monthlyRevenueSeries,
   normalizePeriod,
   orderRevenueKopecks,
+  splitInputsByMonth,
   summarizeRevenue,
   topClients,
   topProducts,
@@ -33,9 +36,12 @@ import {
 } from '@/domain/finance';
 import type {
   ExpenseLike,
+  ExpenseWithDate,
   FinanceOrder,
   FinanceOrderItem,
   FinancePeriod,
+  FinanceSummaryInputWithMonthSource,
+  RevenueBasis,
   RevenuePayment,
 } from '@/domain/finance';
 
@@ -77,6 +83,41 @@ function payment(orderId: string, amount: number, paidAt: string): RevenuePaymen
 /** Расход категории с суммой. */
 function expense(category: ExpenseLike['category'], amount: number): ExpenseLike {
   return { category, amount };
+}
+
+/**
+ * Вход домена с «источниками месяцев» для `splitInputsByMonth`/`monthlyProfitSeries`.
+ *
+ * Собирает [`FinanceSummaryInputWithMonthSource`] из тех же данных, что и
+ * `financeSummary`, плюс снимки себестоимости по заказам и расходы с датой.
+ * Сумма `cost` считается из `costByOrder`, а `expenses` — из `expenseRows`,
+ * чтобы полный период и месяцы были согласованы по построению.
+ */
+function inputWithMonths(params: {
+  orders: readonly FinanceOrder[];
+  payments?: readonly RevenuePayment[];
+  expenseRows?: readonly ExpenseWithDate[];
+  costByOrder?: Readonly<Record<string, number>>;
+  period: FinancePeriod;
+  basis?: RevenueBasis;
+  taxSettings?: TaxSettings;
+  taxInNetProfit?: boolean;
+}): FinanceSummaryInputWithMonthSource {
+  const expenseRows = [...(params.expenseRows ?? [])];
+  const costByOrder = { ...(params.costByOrder ?? {}) };
+
+  return {
+    orders: [...params.orders],
+    payments: [...(params.payments ?? [])],
+    expenses: expenseRows.map((row) => ({ category: row.category, amount: row.amount })),
+    period: params.period,
+    basis: params.basis ?? 'due_date',
+    cost: Object.values(costByOrder).reduce((sum, value) => sum + value, 0),
+    taxSettings: params.taxSettings ?? NPD,
+    taxInNetProfit: params.taxInNetProfit ?? true,
+    costByOrder,
+    expenseRows,
+  };
 }
 
 describe('normalizePeriod', () => {
@@ -493,6 +534,283 @@ describe('monthlyRevenueSeries', () => {
 
     expect(series).toHaveLength(12);
     expect(series.every((point) => point.revenue === 0)).toBe(true);
+  });
+});
+
+/**
+ * Правка №7 (EDIT-12), §3.3: разбиение входа домена по месяцам — общий источник
+ * и для ряда прибыли, и (задел) для пирога EDIT-13. Проверяем границы месяцев,
+ * привязку заказов по базе и отнесение расходов по дате.
+ */
+describe('splitInputsByMonth', () => {
+  const year = normalizePeriod({ kind: 'year', anchor: '2026-06-15' }, '2026-06-15');
+
+  it('даёт по одному входу на каждый месяц периода, включая пустые', () => {
+    const input = inputWithMonths({
+      orders: [order({ id: '1', dueDate: '2026-12-05', itemsAmount: 10_000 })],
+      costByOrder: { '1': 4_000 },
+      period: year,
+    });
+
+    const months = splitInputsByMonth(input, year, 'due_date');
+
+    expect(months).toHaveLength(12);
+    expect(months[0]!.month).toBe('2026-01-01');
+    expect(months[11]!.month).toBe('2026-12-01');
+    // Пустой месяц — полный вход с нулями, а не пропуск.
+    expect(months[0]!.input.orders).toHaveLength(0);
+    expect(months[0]!.input.cost).toBe(0);
+    expect(months[0]!.input.expenses).toHaveLength(0);
+  });
+
+  it('привязывает заказ и его себестоимость к месяцу по базе due_date', () => {
+    const input = inputWithMonths({
+      orders: [
+        order({ id: '1', dueDate: '2026-12-05', itemsAmount: 10_000 }),
+        order({ id: '2', dueDate: '2026-11-10', itemsAmount: 5_000 }),
+      ],
+      costByOrder: { '1': 4_000, '2': 2_000 },
+      period: year,
+    });
+
+    const months = splitInputsByMonth(input, year, 'due_date');
+    const november = months.find((entry) => entry.month === '2026-11-01');
+    const december = months.find((entry) => entry.month === '2026-12-01');
+
+    expect(november?.input.orders.map((o) => o.id)).toEqual(['2']);
+    expect(november?.input.cost).toBe(2_000);
+    expect(december?.input.orders.map((o) => o.id)).toEqual(['1']);
+    expect(december?.input.cost).toBe(4_000);
+  });
+
+  it('привязывает заказ к месяцу оплаты при базе payment_date (вариант 1)', () => {
+    const input = inputWithMonths({
+      orders: [
+        order({
+          id: '1',
+          dueDate: '2026-12-05',
+          paidOn: '2026-11-01',
+          itemsAmount: 10_000,
+        }),
+      ],
+      costByOrder: { '1': 4_000 },
+      period: year,
+      basis: 'payment_date',
+    });
+
+    const months = splitInputsByMonth(input, year, 'payment_date');
+    const november = months.find((entry) => entry.month === '2026-11-01');
+    const december = months.find((entry) => entry.month === '2026-12-01');
+
+    // Себестоимость «уходит» в месяц оплаты вместе с выручкой (вариант 1).
+    expect(november?.input.orders.map((o) => o.id)).toEqual(['1']);
+    expect(november?.input.cost).toBe(4_000);
+    expect(december?.input.orders).toHaveLength(0);
+    expect(december?.input.cost).toBe(0);
+  });
+
+  it('относит расход к месяцу по его дате, а не заказа', () => {
+    const input = inputWithMonths({
+      orders: [order({ id: '1', dueDate: '2026-12-05', itemsAmount: 10_000 })],
+      costByOrder: { '1': 0 },
+      expenseRows: [
+        { category: 'rent', amount: 7_000, date: '2026-11-20' },
+        { category: 'packaging', amount: 3_000, date: '2026-12-02' },
+      ],
+      period: year,
+    });
+
+    const months = splitInputsByMonth(input, year, 'due_date');
+    const november = months.find((entry) => entry.month === '2026-11-01');
+    const december = months.find((entry) => entry.month === '2026-12-01');
+
+    expect(november?.input.expenses).toEqual([{ category: 'rent', amount: 7_000 }]);
+    expect(december?.input.expenses).toEqual([{ category: 'packaging', amount: 3_000 }]);
+  });
+
+  it('границы месяца включительны: расход 1-го и последнего числа попадает в свой месяц', () => {
+    const december = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+    const input = inputWithMonths({
+      orders: [],
+      expenseRows: [
+        { category: 'rent', amount: 1_000, date: '2026-12-01' },
+        { category: 'rent', amount: 2_000, date: '2026-12-31' },
+      ],
+      period: december,
+    });
+
+    const month = splitInputsByMonth(input, december, 'due_date')[0]!;
+    expect(month.month).toBe('2026-12-01');
+    expect(month.input.period).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+    expect(month.input.expenses).toHaveLength(2);
+  });
+
+  it('отменённый заказ не попадает ни в один месяц', () => {
+    const input = inputWithMonths({
+      orders: [
+        order({ id: 'X', dueDate: '2026-12-05', itemsAmount: 100_000, status: 'cancelled' }),
+        order({ id: 'D', dueDate: '2026-12-06', itemsAmount: 50_000, status: 'delivered' }),
+      ],
+      costByOrder: { X: 99_000, D: 20_000 },
+      period: year,
+    });
+
+    const months = splitInputsByMonth(input, year, 'due_date');
+    const totalCost = months.reduce((sum, entry) => sum + entry.input.cost, 0);
+    const allOrders = months.flatMap((entry) => entry.input.orders.map((o) => o.id));
+
+    expect(allOrders).toEqual(['D']);
+    expect(totalCost).toBe(20_000);
+  });
+
+  it('платежи передаются целиком — домен сам отбирает их по базе и границам', () => {
+    const input = inputWithMonths({
+      orders: [order({ id: '1', dueDate: '2026-12-05', itemsAmount: 10_000 })],
+      payments: [payment('1', 10_000, '2026-12-04')],
+      period: year,
+    });
+
+    const months = splitInputsByMonth(input, year, 'due_date');
+    // Один и тот же набор платежей в каждом месяце: отбор — внутри сводки.
+    expect(months.every((entry) => entry.input.payments.length === 1)).toBe(true);
+  });
+});
+
+/**
+ * Правка №7 (EDIT-12), §3.2: месячный ряд прибыли — разложение того же входа
+ * через существующий `financeSummary()`. Проверяем согласованность суммы
+ * месяцев с итогом периода, сохранение убытка и поведение пустого периода.
+ */
+describe('monthlyProfitSeries', () => {
+  const december = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+
+  it('сумма месяцев согласована с financeSummary за тот же период (due_date)', () => {
+    const period = normalizePeriod({ kind: 'year', anchor: '2026-06-15' }, '2026-06-15');
+    const orders = [
+      order({
+        id: '1',
+        dueDate: '2026-12-05',
+        paidOn: '2026-12-04',
+        itemsAmount: 100_000,
+        customerType: 'individual',
+      }),
+      order({
+        id: '2',
+        dueDate: '2026-11-10',
+        paidOn: '2026-11-09',
+        itemsAmount: 50_000,
+        customerType: 'individual',
+      }),
+    ];
+    const payments = [payment('1', 100_000, '2026-12-04'), payment('2', 50_000, '2026-11-09')];
+    const expenseRows: ExpenseWithDate[] = [
+      { category: 'rent', amount: 20_000, date: '2026-11-15' },
+      { category: 'packaging', amount: 5_000, date: '2026-12-10' },
+    ];
+    const costByOrder = { '1': 40_000, '2': 20_000 };
+
+    const input = inputWithMonths({
+      orders,
+      payments,
+      expenseRows,
+      costByOrder,
+      period,
+      basis: 'due_date',
+    });
+
+    const total = financeSummary(input);
+    const series = monthlyProfitSeries(input, period, 'due_date');
+    const monthsSum = series.reduce((sum, point) => sum + point.profit, 0);
+
+    // Каждый заказ попадает ровно в один месяц, поэтому сумма месяцев равна
+    // итогу периода — и это та же единственная формула (financeSummary).
+    expect(series).toHaveLength(12);
+    expect(monthsSum).toBe(total.profit.netProfit);
+  });
+
+  it('месяц без данных даёт нулевую точку, а breakdown.netProfit равен profit', () => {
+    const input = inputWithMonths({
+      orders: [
+        order({ id: '1', dueDate: '2026-12-05', itemsAmount: 10_000, paidOn: '2026-12-05' }),
+      ],
+      payments: [payment('1', 10_000, '2026-12-05')],
+      costByOrder: { '1': 0 },
+      period: december,
+    });
+
+    const point = monthlyProfitSeries(input, december, 'due_date')[0]!;
+
+    expect(point.month).toBe('2026-12-01');
+    expect(point.profit).toBe(point.breakdown.netProfit);
+  });
+
+  it('месяц-убыток сохраняет отрицательную прибыль, а не ноль', () => {
+    // Получено 10 000, себестоимость 30 000, расходы 0 → прибыль отрицательна.
+    const input = inputWithMonths({
+      orders: [
+        order({ id: '1', dueDate: '2026-12-05', itemsAmount: 30_000, paidOn: '2026-12-05' }),
+      ],
+      payments: [payment('1', 10_000, '2026-12-05')],
+      costByOrder: { '1': 30_000 },
+      period: december,
+      taxInNetProfit: false,
+    });
+
+    const point = monthlyProfitSeries(input, december, 'due_date')[0]!;
+
+    expect(point.profit).toBe(10_000 - 30_000);
+    expect(point.profit).toBeLessThan(0);
+  });
+
+  it('пустой период даёт нулевые точки', () => {
+    const input = inputWithMonths({ orders: [], period: december });
+
+    const series = monthlyProfitSeries(input, december, 'due_date');
+
+    expect(series).toHaveLength(1);
+    expect(series[0]).toMatchObject({ month: '2026-12-01', profit: 0 });
+  });
+
+  it('при payment_date прибыль попадает в месяц оплаты', () => {
+    const period = normalizePeriod({ kind: 'year', anchor: '2026-06-15' }, '2026-06-15');
+    const input = inputWithMonths({
+      orders: [
+        order({
+          id: '1',
+          dueDate: '2026-12-05',
+          paidOn: '2026-11-01',
+          itemsAmount: 10_000,
+          customerType: 'individual',
+        }),
+      ],
+      payments: [payment('1', 10_000, '2026-11-01')],
+      costByOrder: { '1': 4_000 },
+      period,
+      basis: 'payment_date',
+    });
+
+    const series = monthlyProfitSeries(input, period, 'payment_date');
+    const november = series.find((point) => point.month === '2026-11-01');
+    const december = series.find((point) => point.month === '2026-12-01');
+
+    // 10 000 − 4 000 − налог 400 (4 % от 10 000) = 5 600.
+    expect(november?.profit).toBe(5_600);
+    expect(december?.profit).toBe(0);
+  });
+
+  it('отменённый заказ не создаёт вклад ни в один месяц', () => {
+    const period = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+    const input = inputWithMonths({
+      orders: [
+        order({ id: 'X', dueDate: '2026-12-05', itemsAmount: 100_000, status: 'cancelled' }),
+      ],
+      costByOrder: { X: 99_000 },
+      period,
+    });
+
+    const point = monthlyProfitSeries(input, period, 'due_date')[0]!;
+
+    expect(point.profit).toBe(0);
   });
 });
 

@@ -19,7 +19,7 @@ import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 import { financeSummary } from '@/domain/finance';
 
 import type { FinanceService } from '../service';
-import { readFinanceInputs, selectPeriodOrders } from '../service';
+import { profitSeriesFromInputs, readFinanceInputs, selectPeriodOrders } from '../service';
 
 /** Период месяца декабрь 2026. */
 const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
@@ -149,5 +149,88 @@ describe('readFinanceInputs: развилка A — расходы отменё�
     // Расход отменённого заказа отсеян; общий расход периода остался.
     expect(inputs.expenses).toHaveLength(1);
     expect(inputs.expenses[0]).toMatchObject({ category: 'rent', amount: 20_000 });
+  });
+});
+
+/**
+ * Правка №7 (EDIT-12), §4.1: одно чтение входа отдаёт `costByOrder` (снимок
+ * себестоимости по каждому заказу) и `expenseRows` (расходы с датой), а
+ * `profitSeriesFromInputs` лишь адаптирует вход к домену — вторая формула не
+ * создаётся, расчёт целиком в [`monthlyProfitSeries`](../../domain/finance.ts:1).
+ */
+describe('readFinanceInputs: costByOrder и expenseRows (EDIT-12)', () => {
+  it('отдаёт себестоимость каждого заказа из снимка и итог периода', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const order = await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000, unitCost: 40_000 }],
+      dueDate: '2026-12-15',
+      fulfillment: 'pickup',
+    });
+
+    const service = makeService(ctx);
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+
+    expect(inputs.costByOrder[order.id]).toBe(40_000);
+    // Итог периода согласован со снимком того же заказа.
+    expect(inputs.cost).toBe(40_000);
+  });
+
+  it('отдаёт расходы с датой, сохраняя месяц расхода', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await makeOrderWithPrepayment(ctx, clientId);
+    await ctx.expenses.create({ date: '2026-12-05', category: 'rent', amount: 20_000 });
+
+    const service = makeService(ctx);
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+
+    expect(inputs.expenseRows).toHaveLength(1);
+    expect(inputs.expenseRows[0]).toMatchObject({
+      category: 'rent',
+      amount: 20_000,
+      date: '2026-12-05',
+    });
+  });
+
+  it('profitSeriesFromInputs распределяет себестоимость и расходы по месяцам согласованно', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    // Декабрьский и ноябрьский заказы с разной себестоимостью.
+    await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000, unitCost: 40_000 }],
+      dueDate: '2026-12-15',
+      fulfillment: 'pickup',
+    });
+    await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Пирожное', qty: 1, unit: 'pcs', unitPrice: 50_000, unitCost: 20_000 }],
+      dueDate: '2026-11-10',
+      fulfillment: 'pickup',
+    });
+    // Расходы в разных месяцах — разложение по дате расхода.
+    await ctx.expenses.create({ date: '2026-11-15', category: 'rent', amount: 7_000 });
+    await ctx.expenses.create({ date: '2026-12-10', category: 'rent', amount: 3_000 });
+
+    const service = makeService(ctx);
+    const year = { from: '2026-01-01', to: '2026-12-31' };
+    const inputs = await readFinanceInputs(service, year, 'due_date');
+
+    const series = profitSeriesFromInputs(inputs, year, 'due_date');
+    const total = financeSummary({ ...inputs, period: year, basis: 'due_date' });
+    const monthsSum = series.reduce((sum, point) => sum + point.profit, 0);
+
+    // Сумма месяцев равна прибыли периода: сервис лишь раздаёт домену
+    // подмножества входа, формула остаётся единственной (financeSummary).
+    expect(series).toHaveLength(12);
+    expect(monthsSum).toBe(total.profit.netProfit);
+
+    const december = series.find((point) => point.month === '2026-12-01');
+    // Себестоимость декабря — снимок декабрьского заказа (вариант 1).
+    expect(december?.breakdown.cost).toBe(40_000);
+    // Расходы декабря — только декабрьский расход.
+    expect(december?.breakdown.expenses).toBe(3_000);
   });
 });

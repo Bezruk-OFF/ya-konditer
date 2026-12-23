@@ -9,7 +9,7 @@
  */
 
 import { financeSummary } from '@/domain/finance';
-import type { FinanceOrder, RevenuePayment } from '@/domain/finance';
+import type { FinanceOrder, MonthlyProfitPoint, RevenuePayment } from '@/domain/finance';
 import type { TaxSettings } from '@/domain/tax';
 import type { OrderExpenseLike } from '../orderExpenses';
 import { orderExpensesModel } from '../orderExpenses';
@@ -21,6 +21,7 @@ import {
   expenseCategoryRows,
   formatQuantityView,
   generalExpenses,
+  hasProfit,
   hasRevenue,
   itemsCountLabel,
   monthShortLabel,
@@ -28,6 +29,9 @@ import {
   ordersCountLabel,
   periodOptionLabel,
   periodRangeLabel,
+  profitChartMaxValue,
+  profitChartMinValue,
+  profitChartPoints,
   profitLines,
   profitMarginText,
   revenueChartPoints,
@@ -158,6 +162,55 @@ describe('график выручки по месяцам', () => {
   it('короткая подпись месяца устойчива к мусору', () => {
     expect(monthShortLabel('2026-12-01')).toBe('дек');
     expect(monthShortLabel('')).toBe('');
+  });
+});
+
+describe('график прибыли по месяцам (EDIT-12 §6.1)', () => {
+  /** Точка ряда прибыли с минимальным разложением: важно только значение. */
+  function profitPoint(month: string, profit: number): MonthlyProfitPoint {
+    return {
+      month,
+      profit,
+      breakdown: { paid: 0, cost: 0, expenses: 0, tax: 0, netProfit: profit, marginPercent: 0 },
+    };
+  }
+
+  it('переводит копейки в рубли и подписывает точки', () => {
+    const points = profitChartPoints([profitPoint('2026-12-01', 120_000)]);
+
+    expect(points[0]?.value).toBe(1200);
+    expect(points[0]?.label).toBe('дек');
+    expect(points[0]?.accessibilityLabel).toContain('Декабрь 2026');
+    expect(points[0]?.isLoss).toBe(false);
+  });
+
+  it('сохраняет знак убытка: подпись «−», флаг убытка, минимум шкалы', () => {
+    const points = profitChartPoints([
+      profitPoint('2026-11-01', 50_000),
+      profitPoint('2026-12-01', -30_000),
+    ]);
+
+    expect(points[1]?.profit).toBe(-30_000);
+    expect(points[1]?.value).toBe(-300);
+    expect(points[1]?.isLoss).toBe(true);
+    expect(points[1]?.accessibilityLabel).toContain('−');
+    expect(profitChartMinValue(points)).toBe(-300);
+    expect(profitChartMaxValue(points)).toBe(500);
+  });
+
+  it('нулевая прибыль — не убыток и не наличие данных', () => {
+    const points = profitChartPoints([profitPoint('2026-12-01', 0)]);
+
+    expect(points[0]?.isLoss).toBe(false);
+    expect(points[0]?.value).toBe(0);
+    expect(hasProfit(points)).toBe(false);
+    expect(profitChartMaxValue(points)).toBe(0);
+    expect(profitChartMinValue(points)).toBe(0);
+  });
+
+  it('распознаёт наличие прибыли и убытка', () => {
+    expect(hasProfit(profitChartPoints([profitPoint('2026-12-01', 1)]))).toBe(true);
+    expect(hasProfit(profitChartPoints([profitPoint('2026-12-01', -1)]))).toBe(true);
   });
 });
 

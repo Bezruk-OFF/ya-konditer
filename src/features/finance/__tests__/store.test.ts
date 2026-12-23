@@ -19,6 +19,7 @@ import { ingredientKey } from '@/features/recipes/keys';
 import {
   EXPENSES_PREFIX,
   FINANCE_PREFIX,
+  financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
   financeTopsKey,
@@ -90,6 +91,46 @@ describe('чтение выборок финансов', () => {
     expect(state.series[financeSeriesKey(DECEMBER, 'due_date')]).toHaveLength(1);
   });
 
+  it('кладёт ряд прибыли под отдельный ключ (EDIT-12), рядом с рядом выручки', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await makeOrder(ctx, clientId);
+    const { api } = makeStore(ctx);
+
+    await api.loadSeries(DECEMBER, 'due_date');
+    await api.loadProfitSeries(DECEMBER, 'due_date');
+
+    const state = api.getState();
+    const seriesKey = financeSeriesKey(DECEMBER, 'due_date');
+    const profitKey = financeProfitSeriesKey(DECEMBER, 'due_date');
+
+    expect(profitKey).not.toBe(seriesKey);
+    expect(state.queries[profitKey]?.status).toBe('ready');
+    expect(state.profitSeries[profitKey]).toHaveLength(1);
+    // Ряд выручки не затирается рядом прибыли.
+    expect(state.series[seriesKey]).toHaveLength(1);
+  });
+
+  it('дедуплицирует одновременные чтения ряда прибыли по одному ключу', async () => {
+    const ctx = createTestContext();
+    const { api, service } = makeStore(ctx);
+
+    let calls = 0;
+    const original = service.orders.list;
+    service.orders.list = (filters) => {
+      calls += 1;
+      return original(filters);
+    };
+
+    await Promise.all([
+      api.loadProfitSeries(DECEMBER, 'due_date'),
+      api.loadProfitSeries(DECEMBER, 'due_date'),
+      api.loadProfitSeries(DECEMBER, 'due_date'),
+    ]);
+
+    expect(calls).toBe(1);
+  });
+
   it('читает затраты заказа по ключу `expenses|order|<id>`', async () => {
     const ctx = createTestContext();
     const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
@@ -119,11 +160,13 @@ describe('инвалидация при мутации расхода', () => {
 
     await api.loadSummary(DECEMBER, 'due_date');
     await api.loadSeries(DECEMBER, 'due_date');
+    await api.loadProfitSeries(DECEMBER, 'due_date');
     await api.loadTops(DECEMBER, 5);
     await api.loadOrderExpenses(order.id);
 
     const summaryKey = financeSummaryKey(DECEMBER, 'due_date');
     const seriesKey = financeSeriesKey(DECEMBER, 'due_date');
+    const profitKey = financeProfitSeriesKey(DECEMBER, 'due_date');
     const topsKey = financeTopsKey(DECEMBER, 5);
     const orderKey = orderExpensesKey(order.id);
     expect(api.getState().queries[summaryKey]?.stale).toBe(false);
@@ -138,6 +181,7 @@ describe('инвалидация при мутации расхода', () => {
     const state = api.getState();
     expect(state.queries[summaryKey]?.stale).toBe(true);
     expect(state.queries[seriesKey]?.stale).toBe(true);
+    expect(state.queries[profitKey]?.stale).toBe(true);
     expect(state.queries[topsKey]?.stale).toBe(true);
     expect(state.queries[orderKey]?.stale).toBe(true);
   });
@@ -187,6 +231,7 @@ describe('инвалидация при записи заказа или пла�
 
     await api.loadSummary(DECEMBER, 'due_date');
     await api.loadSeries(DECEMBER, 'due_date');
+    await api.loadProfitSeries(DECEMBER, 'due_date');
     await api.loadTops(DECEMBER, 5);
     await api.loadOrderExpenses(order.id);
 
@@ -195,6 +240,8 @@ describe('инвалидация при записи заказа или пла�
     const state = api.getState();
     expect(state.queries[financeSummaryKey(DECEMBER, 'due_date')]?.stale).toBe(true);
     expect(state.queries[financeSeriesKey(DECEMBER, 'due_date')]?.stale).toBe(true);
+    // Ряд прибыли лежит под префиксом ряда — инвалидация помечает и его (EDIT-12).
+    expect(state.queries[financeProfitSeriesKey(DECEMBER, 'due_date')]?.stale).toBe(true);
     // Топы и затраты заказа от записи заказа/платежа не меняются.
     expect(state.queries[financeTopsKey(DECEMBER, 5)]?.stale).toBe(false);
     expect(state.queries[orderExpensesKey(order.id)]?.stale).toBe(false);

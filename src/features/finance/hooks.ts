@@ -26,6 +26,7 @@ import type { DateOnly } from '@/lib/dates';
 import { useFinanceStore } from './CompositionProvider';
 import {
   FINANCE_DEFAULT_TOP_LIMIT,
+  financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
   financeTopsKey,
@@ -105,6 +106,46 @@ export function useRevenueSeries(period: FinancePeriod, basis: RevenueBasis) {
 
   const load = useCallback(
     (force: boolean) => api.loadSeries(period, basis, { force }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, key],
+  );
+
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+
+  useEffect(() => {
+    if (info.isStale) void load(true);
+  }, [info.isStale, load]);
+
+  const reload = useCallback(() => load(true), [load]);
+
+  return {
+    points: points ?? [],
+    settled: points !== undefined && !info.isLoading,
+    ...info,
+    reload,
+  };
+}
+
+/**
+ * Месячный ряд чистой прибыли для графика (правка №7, EDIT-12).
+ *
+ * Точная копия [`useRevenueSeries`](hooks.ts:99) на новом ключе
+ * ([`financeProfitSeriesKey`](keys.ts:1)) и действии
+ * [`loadProfitSeries`](store.ts:1): тот же жизненный цикл React — чтение в
+ * `useEffect`, перечитывание устаревшей выборки, `reload`. Прибыль приходит
+ * готовой из домена через стор; хук ничего не считает.
+ */
+export function useProfitSeries(period: FinancePeriod, basis: RevenueBasis) {
+  const api = useFinanceStore();
+  const state = useStore(api, (current) => current);
+  const key = financeProfitSeriesKey(period, basis);
+  const points = state.profitSeries[key];
+  const info = queryInfo(state, key);
+
+  const load = useCallback(
+    (force: boolean) => api.loadProfitSeries(period, basis, { force }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, key],
   );

@@ -26,6 +26,7 @@ import {
   type FinancePeriod,
   type FinancePeriodKind,
   type FinanceSummary,
+  type MonthlyProfitPoint,
   type MonthlyRevenuePoint,
   type RevenueBasis,
   type TopClient,
@@ -277,6 +278,72 @@ export function chartMaxValue(points: readonly RevenueChartPoint[]): number {
 /** Есть ли в ряду хоть одна ненулевая точка: иначе график бессмысленен. */
 export function hasRevenue(points: readonly RevenueChartPoint[]): boolean {
   return points.some((point) => point.revenue > 0);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * График прибыли по месяцам (правка №7, EDIT-12 §6.1)
+ *
+ * Тот же ряд месяцев, что и у выручки, но со знаком: месяц-убыток не
+ * прячется (§2, п. 7). Рубрики подписи со знаком «−» даёт [`formatKopecks`].
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Точка графика прибыли в рублях: значение и подписи.
+ *
+ * В отличие от [`RevenueChartPoint`](financeView.ts:237), значение МОЖЕТ быть
+ * отрицательным: месяц-убыток показывается, а не приводится к нулю.
+ */
+export interface ProfitChartPoint {
+  month: DateOnly;
+  /** Чистая прибыль месяца в копейках — как пришла из домена (знак сохранён). */
+  profit: Kopecks;
+  /** Значение для графика в рублях (библиотека работает в единицах столбца). */
+  value: number;
+  /** Короткая подпись оси: «дек». */
+  label: string;
+  /** Полная подпись для доступности: «Декабрь 2026: 12 000 ₽» или «…: −3 000 ₽». */
+  accessibilityLabel: string;
+  /** Месяц-убыток: столбец рисуется смысловым тоном `danger` (§10, п. 3). */
+  isLoss: boolean;
+}
+
+/**
+ * Точки графика прибыли.
+ *
+ * Значения в рублях — [`kopecksToRubles()`](../../domain/money.ts:48) (та же
+ * единица столбца, что у выручки), подписи — [`monthShortLabel`](financeView.ts:267)
+ * и [`formatMonthTitle`](../../lib/dates.ts:1) + [`formatKopecks`](../../domain/money.ts:85).
+ * Знак убытка сохраняется: ноль — «прибыли не было», минус — «месяц в убытке».
+ */
+export function profitChartPoints(points: readonly MonthlyProfitPoint[]): ProfitChartPoint[] {
+  return points.map((point) => ({
+    month: point.month,
+    profit: point.profit,
+    value: kopecksToRubles(point.profit),
+    label: monthShortLabel(point.month),
+    accessibilityLabel: `${formatMonthTitle(point.month)}: ${formatKopecks(point.profit)}`,
+    isLoss: point.profit < 0,
+  }));
+}
+
+/**
+ * Верх шкалы графика прибыли: максимальная положительная прибыль месяца или 0.
+ *
+ * Если максимум нулевой (только убытки), график всё равно рисуется по нижней
+ * границе: см. [`profitChartMinValue`](financeView.ts:1) и `mostNegativeValue`.
+ */
+export function profitChartMaxValue(points: readonly ProfitChartPoint[]): number {
+  return points.reduce((max, point) => (point.value > max ? point.value : max), 0);
+}
+
+/** Нижняя граница графика прибыли: минимальная (самая отрицательная) прибыль или 0. */
+export function profitChartMinValue(points: readonly ProfitChartPoint[]): number {
+  return points.reduce((min, point) => (point.value < min ? point.value : min), 0);
+}
+
+/** Есть ли в ряду прибыли хоть одна ненулевая точка: иначе график бессмысленен. */
+export function hasProfit(points: readonly ProfitChartPoint[]): boolean {
+  return points.some((point) => point.profit !== 0);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

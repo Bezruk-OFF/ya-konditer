@@ -16,12 +16,15 @@
 
 import type {
   ExpenseLike,
+  ExpenseWithDate,
   FinanceOrder,
   FinancePeriod,
+  FinanceSummaryInputWithMonthSource,
+  MonthlyProfitPoint,
   RevenueBasis,
   RevenuePayment,
 } from '@/domain/finance';
-import { isFinanceCountedOrder, isWithinPeriod } from '@/domain/finance';
+import { isFinanceCountedOrder, isWithinPeriod, monthlyProfitSeries } from '@/domain/finance';
 import type { Kopecks } from '@/domain/money';
 import { sumKopecks } from '@/domain/money';
 import type { TaxSettings } from '@/domain/tax';
@@ -50,7 +53,14 @@ export function createFinanceService(service: OrdersService): FinanceService {
   return { orders: service.orders, expenses: service.expenses, settings: service.settings };
 }
 
-/** Вход домена: заказы, платежи, расходы, себестоимость и настройки налога. */
+/**
+ * Вход домена: заказы, платежи, расходы, себестоимость и настройки налога.
+ *
+ * Правка №7 (EDIT-12) расширяет вход **аддитивно** двумя полями — «источниками
+ * месяцев» для ряда прибыли ([`costByOrder`](service.ts:1), [`expenseRows`](service.ts:1)):
+ * существующие потребители (сводка, ряд выручки, топы) их не читают, а одно
+ * чтение обслуживает оба ряда (выручку и прибыль), без второго доступа к БД.
+ */
 export interface FinanceInputs {
   /** Заказы во всём объёме, нужном домену (он сам отбирает период). */
   orders: FinanceOrder[];
@@ -64,6 +74,17 @@ export interface FinanceInputs {
   taxSettings: TaxSettings;
   /** Вычитать ли налог в чистой прибыли. */
   taxInNetProfit: boolean;
+  /**
+   * НОВОЕ (EDIT-12): себестоимость каждого заказа (снимок) — источник
+   * себестоимости для разложения по месяцам. Собирается в `assembleInputs`
+   * локально; наружу экспонируется тем же чтением.
+   */
+  costByOrder: Record<string, Kopecks>;
+  /**
+   * НОВОЕ (EDIT-12): расходы с датой — те же строки `expenses.list({ from, to })`
+   * до преобразования в [`ExpenseLike`](service.ts:1); нужны месяц расхода.
+   */
+  expenseRows: ExpenseWithDate[];
 }
 
 /** Момент получения денег (ISO) в календарную дату `YYYY-MM-DD`. */
@@ -185,18 +206,62 @@ function assembleInputs(
   // упаковка и прочее приходят расходами, §3.5).
   const cost = sumKopecks(periodOrders.map((order) => costByOrder.get(order.id) ?? 0));
 
+  // Отсев расходов отменённых заказов (развилка A): общие расходы периода
+  // (`orderId === null`) сохраняются, затраты отменённого заказа — нет.
+  // Отбор применяется один раз и обслуживает оба представления: `expenses`
+  // (сумма для сводки) и `expenseRows` (с датой — для разложения по месяцам).
+  // Иначе сумма месячной прибыли разошлась бы с прибылью периода.
+  const keptExpenses = expenses.filter(
+    (expense) => expense.orderId === null || !cancelledOrderIds.has(expense.orderId),
+  );
+
   return {
     orders,
     payments,
-    expenses: expenses
-      // Отсев расходов отменённых заказов (развилка A): общие расходы периода
-      // (`orderId === null`) сохраняются, затраты отменённого заказа — нет.
-      .filter((expense) => expense.orderId === null || !cancelledOrderIds.has(expense.orderId))
-      .map((expense) => ({ category: expense.category, amount: expense.amount })),
+    expenses: keptExpenses.map((expense) => ({
+      category: expense.category,
+      amount: expense.amount,
+    })),
+    // Себестоимость по каждому заказу — наружу из того же чтения (EDIT-12).
+    costByOrder: Object.fromEntries(costByOrder),
+    // Расходы с датой — источник месяца расхода для разложения (EDIT-12).
+    expenseRows: keptExpenses.map((expense) => ({
+      category: expense.category,
+      amount: expense.amount,
+      date: expense.date,
+    })),
     cost,
     taxSettings,
     taxInNetProfit,
   };
+}
+
+/**
+ * Месячный ряд прибыли за период: разложение ТОГО ЖЕ входа финансов по
+ * месяцам (`financeSummary` на каждый месяц). Никакой второй формулы:
+ * арифметика целиком в домене ([`finance.ts`](../../domain/finance.ts:1)),
+ * сервис лишь адаптирует [`FinanceInputs`](service.ts:1) к входу домена
+ * [`FinanceSummaryInputWithMonthSource`](../../domain/finance.ts:1).
+ */
+export function profitSeriesFromInputs(
+  inputs: FinanceInputs,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): MonthlyProfitPoint[] {
+  const input: FinanceSummaryInputWithMonthSource = {
+    orders: inputs.orders,
+    payments: inputs.payments,
+    expenses: inputs.expenses,
+    period,
+    basis,
+    cost: inputs.cost,
+    taxSettings: inputs.taxSettings,
+    taxInNetProfit: inputs.taxInNetProfit,
+    costByOrder: inputs.costByOrder,
+    expenseRows: inputs.expenseRows,
+  };
+
+  return monthlyProfitSeries(input, period, basis);
 }
 
 /**

@@ -580,6 +580,167 @@ export function monthlyRevenueSeries(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Ряд чистой прибыли по месяцам
+//
+// Правило модуля «нет второй формулы» (см. заголовок) распространяется и на
+// месячный ряд прибыли: он НЕ считает прибыль сам. Вход домена разрезается по
+// месяцам (`splitInputsByMonth`), и для каждого месяца вызывается существующий
+// `financeSummary()` — единственная точка, где живёт `calculateNetProfit()`.
+// Месяцы отличаются только подмножеством входа (заказы, себестоимость их
+// снимков, расходы по дате); «получено», налог и прибыль считаются теми же
+// правилами, что и для любого периода.
+//
+// Развилка правки №7 (EDIT-12), выбран ВАРИАНТ 1: себестоимость заказа
+// относится к тому же месяцу, по которому заказ попал в ряд выручки (при базе
+// `payment_date` — месяц `paidOn`, при `due_date` — месяц `dueDate`). Так
+// выручка и себестоимость заказа остаются в одном месяце, и график прибыли
+// согласован с графиком выручки по одной и той же `revenue_basis`.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Точка ряда чистой прибыли: месяц и его разложение. */
+export interface MonthlyProfitPoint {
+  /** Первое число месяца, `YYYY-MM-01`. */
+  month: DateOnly;
+  /**
+   * Чистая прибыль месяца, копейки. Может быть отрицательной: месяц-убыток
+   * показывается, а не приводится к нулю (см. `calculateNetProfit()` §3.4).
+   */
+  profit: Kopecks;
+  /**
+   * Полное разложение месяца (`paid`, `cost`, `expenses`, `tax`, `netProfit`,
+   * `marginPercent`). Задел для EDIT-13: пирог разложения берёт те же
+   * составляющие, а не считает финансы заново.
+   */
+  breakdown: ProfitBreakdown;
+}
+
+/**
+ * Расход с календарной датой — «источник месяца» для разложения.
+ *
+ * Доменный минимум: [`ExpenseLike`](finance.ts:224) содержит только категорию
+ * и сумму, а для разложения по месяцам нужен месяц расхода. Полная модель
+ * чтения [`ExpenseView`](../data/repositories/expenses.ts:41) структурно
+ * совместима с этим типом, поэтому сервис передаёт строки без преобразования.
+ */
+export interface ExpenseWithDate extends ExpenseLike {
+  /** Дата расхода, `YYYY-MM-DD`: по ней расход попадает в месяц. */
+  date: DateOnly;
+}
+
+/**
+ * Вход домена с «источниками месяцев»: расширение [`FinanceSummaryInput`](finance.ts:595)
+ * ровно двумя полями, которых нет в сводке.
+ *
+ * - `costByOrder` — себестоимость каждого заказа (снимок `cost_snapshot`): в
+ *   сводке `cost` приходит одной суммой, а разложению нужен вклад каждого заказа;
+ * - `expenseRows` — расходы с датой: `ExpenseLike` не содержит даты, а месяц
+ *   расхода для разложения обязателен.
+ *
+ * Оба поля аддитивны: существующие потребители `FinanceSummaryInput` их не
+ * видят (расширяющий тип), а `financeSummary()` их просто игнорирует.
+ */
+export interface FinanceSummaryInputWithMonthSource extends FinanceSummaryInput {
+  /** Себестоимость каждого заказа по `id` (снимок), копейки. */
+  costByOrder: Readonly<Record<string, Kopecks>>;
+  /** Расходы с датой — источник месяца расхода для разложения. */
+  expenseRows: readonly ExpenseWithDate[];
+}
+
+/**
+ * Вход домена, разрезанный по месяцам: для каждого месяца — свой
+ * [`FinanceSummaryInput`](finance.ts:595).
+ *
+ * Единый источник финансовых данных — общий и для ряда прибыли, и (задел) для
+ * разложения пирога EDIT-13. Разбиение — чистая функция: никакой арифметики
+ * прибыли, только отбор подмножества уже готового входа.
+ *
+ * Правила отбора (развилка №7, вариант 1):
+ *
+ * - первый/последний месяц — как в [`monthlyRevenueSeries`](finance.ts:555);
+ *   месяцы без данных дают полный вход с нулями, а не пропуск;
+ * - `orders` месяца — заказы, чей месяц привязки по базе равен месяцу (`due_date`
+ *   — месяц `dueDate`; `payment_date` — месяц `paidOn`), отменённые исключены
+ *   доменным [`isFinanceCountedOrder`](finance.ts:248);
+ * - `cost` — сумма снимков себестоимости именно этих заказов (вариант 1:
+ *   себестоимость в месяце привязки заказа, как у выручки);
+ * - `expenses` — расходы, чья `date` попадает в границы месяца;
+ * - `payments` — передаются ЦЕЛИКОМ: [`summarizeRevenue`](finance.ts:304) и
+ *   `taxableIncomeFor()` внутри `financeSummary()` сами отбирают выплаты по
+ *   базе и границам месяца — «получено» и налог считаются теми же правилами;
+ * - `taxSettings` / `taxInNetProfit` — без изменений.
+ */
+export function splitInputsByMonth(
+  input: FinanceSummaryInputWithMonthSource,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): { month: DateOnly; input: FinanceSummaryInput }[] {
+  const firstMonth = startOfMonthDateOnly(period.from);
+  const lastMonth = startOfMonthDateOnly(period.to);
+
+  const countedOrders = input.orders.filter((order) => isFinanceCountedOrder(order));
+
+  // Месяц привязки каждого заказа по базе выручки — ЕДИНСТВЕННОЕ правило,
+  // тем же выражением, что и в `monthlyRevenueSeries` (§5, вариант 1).
+  const orderMonth = new Map<string, DateOnly>();
+  for (const order of countedOrders) {
+    const sourceDate = basis === 'payment_date' ? order.paidOn : order.dueDate;
+    if (sourceDate === null || !isWithinPeriod(sourceDate, period)) continue;
+    orderMonth.set(order.id, startOfMonthDateOnly(sourceDate));
+  }
+
+  const result: { month: DateOnly; input: FinanceSummaryInput }[] = [];
+
+  for (let month = firstMonth; month <= lastMonth; month = addMonthsToDateOnly(month, 1)) {
+    const monthPeriod: FinancePeriod = { from: month, to: endOfMonthDateOnly(month) };
+
+    const monthOrders = countedOrders.filter((order) => orderMonth.get(order.id) === month);
+
+    // Себестоимость месяца — сумма снимков ровно этих заказов (вариант 1).
+    const cost = sumKopecks(monthOrders.map((order) => input.costByOrder[order.id] ?? 0));
+
+    // Расходы месяца — по дате расхода, границы включительны.
+    const monthExpenses = input.expenseRows.filter((row) => isWithinPeriod(row.date, monthPeriod));
+
+    result.push({
+      month,
+      input: {
+        orders: monthOrders,
+        // Платежи целиком: домен сам отбирает их по базе и границам месяца.
+        payments: input.payments,
+        expenses: monthExpenses.map((row) => ({ category: row.category, amount: row.amount })),
+        period: monthPeriod,
+        basis,
+        cost,
+        taxSettings: input.taxSettings,
+        taxInNetProfit: input.taxInNetProfit,
+      },
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Ряд чистой прибыли по месяцам.
+ *
+ * Реализован ЧЕРЕЗ [`splitInputsByMonth`](finance.ts:1): собственной
+ * группировки нет, и для каждого месяца вызывается существующий
+ * [`financeSummary()`](finance.ts:639), из результата берётся `profit`. Вторая
+ * формула прибыли не создаётся — `netProfit` считает `calculateNetProfit()`
+ * внутри сводки (инвариант заголовка модуля).
+ */
+export function monthlyProfitSeries(
+  input: FinanceSummaryInputWithMonthSource,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): MonthlyProfitPoint[] {
+  return splitInputsByMonth(input, period, basis).map(({ month, input: monthInput }) => {
+    const summary = financeSummary(monthInput);
+    return { month, profit: summary.profit.netProfit, breakdown: summary.profit };
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Итоговая сводка
 // ─────────────────────────────────────────────────────────────────────────────
 

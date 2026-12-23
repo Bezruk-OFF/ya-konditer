@@ -25,6 +25,7 @@ import {
   FINANCE_SERIES_PREFIX,
   FINANCE_SUMMARY_PREFIX,
   FINANCE_TOPS_PREFIX,
+  financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
   financeTopsKey,
@@ -53,6 +54,23 @@ describe('ключи финансов', () => {
       `finance|tops|2026-12-01..2026-12-31|${FINANCE_DEFAULT_TOP_LIMIT}`,
     );
     expect(financeTopsKey(DECEMBER, 3)).toBe('finance|tops|2026-12-01..2026-12-31|3');
+  });
+
+  it('строит ключ ряда прибыли под префиксом ряда, отличая его от выручки', () => {
+    const profitKey = financeProfitSeriesKey(DECEMBER, 'due_date');
+    expect(profitKey).toBe('finance|series|2026-12-01..2026-12-31|due_date|profit');
+    expect(profitKey.startsWith(FINANCE_SERIES_PREFIX)).toBe(true);
+    // Ключ прибыли не совпадает с ключом выручки при тех же периоде и базе.
+    expect(profitKey).not.toBe(financeSeriesKey(DECEMBER, 'due_date'));
+  });
+
+  it('ключ прибыли включает базу и канонизирует перевёрнутый период', () => {
+    expect(financeProfitSeriesKey(DECEMBER, 'due_date')).not.toBe(
+      financeProfitSeriesKey(DECEMBER, 'payment_date'),
+    );
+    expect(financeProfitSeriesKey({ from: '2026-12-31', to: '2026-12-01' }, 'due_date')).toBe(
+      financeProfitSeriesKey(DECEMBER, 'due_date'),
+    );
   });
 
   it('строит ключ затрат заказа', () => {

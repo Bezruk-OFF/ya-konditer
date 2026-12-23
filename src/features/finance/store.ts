@@ -31,6 +31,7 @@ import { financeSummary, monthlyRevenueSeries, topClients, topProducts } from '@
 import type {
   FinancePeriod,
   FinanceSummary,
+  MonthlyProfitPoint,
   MonthlyRevenuePoint,
   RevenueBasis,
   TopClient,
@@ -49,12 +50,13 @@ import {
   FINANCE_PREFIX,
   FINANCE_SERIES_PREFIX,
   FINANCE_SUMMARY_PREFIX,
+  financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
   financeTopsKey,
   orderExpensesKey,
 } from './keys';
-import { readFinanceInputs, selectPeriodOrders } from './service';
+import { profitSeriesFromInputs, readFinanceInputs, selectPeriodOrders } from './service';
 import type { FinanceInputs, FinanceService } from './service';
 
 /** Состояние ключа запроса. */
@@ -89,6 +91,8 @@ export interface FinanceStoreState {
   summaries: Record<string, FinanceSummary>;
   /** Ряды выручки по ключу `finance|series|<период>|<база>`. */
   series: Record<string, MonthlyRevenuePoint[]>;
+  /** Ряды чистой прибыли по ключу `finance|series|<период>|<база>|profit` (EDIT-12). */
+  profitSeries: Record<string, MonthlyProfitPoint[]>;
   /** Топы по ключу `finance|tops|<период>|<лимит>`. */
   tops: Record<string, FinanceTops>;
   /** Затраты заказов по ключу `expenses|order|<orderId>`. */
@@ -107,6 +111,12 @@ export interface FinanceStoreActions {
     options?: { force?: boolean },
   ): Promise<void>;
   loadSeries(
+    period: FinancePeriod,
+    basis: RevenueBasis,
+    options?: { force?: boolean },
+  ): Promise<void>;
+  /** Месячный ряд прибыли (EDIT-12): разложение того же входа через домен. */
+  loadProfitSeries(
     period: FinancePeriod,
     basis: RevenueBasis,
     options?: { force?: boolean },
@@ -152,6 +162,7 @@ export function createFinanceStore(service: FinanceService): FinanceStoreApi {
   const store = createStore<FinanceStoreState>(() => ({
     summaries: {},
     series: {},
+    profitSeries: {},
     tops: {},
     orderExpenses: {},
     queries: {},
@@ -233,6 +244,35 @@ export function createFinanceStore(service: FinanceService): FinanceStoreApi {
         return monthlyRevenueSeries(inputs.orders, period, basis);
       },
       (points) => store.setState((prev) => ({ series: { ...prev.series, [key]: points } })),
+    );
+  };
+
+  /**
+   * Месячный ряд прибыли (правка №7, EDIT-12).
+   *
+   * По образцу [`loadSeries`](store.ts:222): ТО ЖЕ чтение входа домена
+   * ([`readFinanceInputs`](service.ts:210)) обслуживает оба ряда — выручку и
+   * прибыль, второй доступ к базе ради графика не создаётся. Запись — через
+   * общий `run(...)` и `skip(...)` (дедупликация и защита от гонки ревизии).
+   * Кэшируется под отдельным ключом [`financeProfitSeriesKey`](keys.ts:1) под
+   * тем же [`FINANCE_SERIES_PREFIX`](keys.ts:34), поэтому существующая
+   * инвалидация ряда помечает и ряд прибыли устаревшим.
+   */
+  api.loadProfitSeries = async (period, basis, options = {}) => {
+    const key = financeProfitSeriesKey(period, basis);
+    const hasData = state().profitSeries[key] !== undefined;
+    if (skip(key, hasData, options.force === true)) return;
+
+    setQuery(key, { status: 'loading', stale: false });
+    await run(
+      key,
+      state().dataRevision,
+      async () => {
+        const inputs = await readFinanceInputs(service, period, basis);
+        return profitSeriesFromInputs(inputs, period, basis);
+      },
+      (points) =>
+        store.setState((prev) => ({ profitSeries: { ...prev.profitSeries, [key]: points } })),
     );
   };
 
