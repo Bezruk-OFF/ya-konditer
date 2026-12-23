@@ -12,13 +12,20 @@ import { useStore } from 'zustand';
 
 import type {
   CatalogFilters,
+  CategoryOperationResult,
   CreateProductInput,
   ProductView,
   UpdateProductInput,
 } from '@/data/repositories/products';
 
 import { useCatalogStore } from './CompositionProvider';
-import { CATALOG_CATEGORIES_KEY, catalogListKey, catalogProductKey } from './keys';
+import {
+  CATALOG_CATEGORIES_KEY,
+  CATALOG_CATEGORY_ROWS_KEY,
+  catalogListKey,
+  catalogProductKey,
+} from './keys';
+import type { CategoryRow } from './service';
 import type { CatalogStoreState } from './store';
 
 /** Метаданные ключа запроса, приведённые к флагам экрана. */
@@ -99,6 +106,39 @@ export function useCatalogCategories() {
   }, [api, info.isStale]);
 
   return { categories: state.categories, ...info };
+}
+
+/**
+ * Строки управления категориями: имя + число изделий (правка №5 EDIT-10).
+ *
+ * Чтение идёт по ключу `catalog|category-rows`; после операций над категорией
+ * выборка помечается устаревшей и перечитывается — как у категорий-подсказок.
+ */
+export function useCatalogCategoryRows() {
+  const api = useCatalogStore();
+  const state = useStore(api, (current) => current);
+  const info = queryInfo(state, CATALOG_CATEGORY_ROWS_KEY);
+
+  useEffect(() => {
+    void api.loadCategoryRows();
+  }, [api]);
+
+  // После мутации строки устарели: перечитываем, сохраняя прежние значения.
+  useEffect(() => {
+    if (info.isStale) void api.loadCategoryRows({ force: true });
+  }, [api, info.isStale]);
+
+  const reload = useCallback(() => api.loadCategoryRows({ force: true }), [api]);
+
+  const settled = state.queries[CATALOG_CATEGORY_ROWS_KEY]?.status === 'ready';
+
+  return {
+    rows: state.categoryRows as CategoryRow[],
+    /** Чтение завершилось: можно отличать «нет данных» от «ещё грузим». */
+    settled,
+    ...info,
+    reload,
+  };
 }
 
 /**
@@ -191,4 +231,47 @@ export function useRestoreProduct() {
   const api = useCatalogStore();
   const run = useCallback((id: string) => api.restoreProduct(id), [api]);
   return useMutation(run);
+}
+
+/**
+ * Операции над категориями для экрана управления (правка №5 EDIT-10, вариант A).
+ *
+ * Каждая операция защищена от повторного submit ([`useMutation`](hooks.ts)) и
+ * после успеха помечает выборки каталога устаревшими — подсказки формы, фильтр
+ * и строки управления перечитываются. В варианте A `create` — идемпотентный
+ * no-op (§6): категория производна от изделий.
+ */
+export function useCategoryMutations() {
+  const api = useCatalogStore();
+
+  const renameRun = useCallback(
+    (from: string, to: string): Promise<CategoryOperationResult> => api.renameCategory(from, to),
+    [api],
+  );
+  const deleteRun = useCallback(
+    (
+      name: string,
+      options?: { onNonEmpty?: 'clear' | 'block' },
+    ): Promise<CategoryOperationResult> => api.deleteCategory(name, options),
+    [api],
+  );
+  const createRun = useCallback(
+    (name: string): Promise<CategoryOperationResult> => api.createCategory(name),
+    [api],
+  );
+
+  const rename = useMutation(renameRun);
+  const remove = useMutation(deleteRun);
+  const create = useMutation(createRun);
+
+  return {
+    /** Переименование категории (слияние при совпадении имён). */
+    rename: rename.submit,
+    /** Удаление категории (изделия → «без категории» по умолчанию). */
+    remove: remove.submit,
+    /** Создание «впрок»: в варианте A — no-op. */
+    create: create.submit,
+    /** Идёт ли запись: для блокировки кнопок. */
+    busy: rename.busy || remove.busy || create.busy,
+  };
 }

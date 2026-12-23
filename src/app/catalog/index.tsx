@@ -57,6 +57,8 @@ const PRODUCT_DETAIL_ROUTE = '/catalog/[id]';
 const NEW_PRODUCT_ROUTE = '/catalog/new';
 /** Справочник ингредиентов — соседний раздел; вход из шапки каталога (§7.2). */
 const INGREDIENTS_ROUTE = '/ingredients';
+/** Управление категориями — соседний маршрут стека каталога (§8.2 EDIT-10). */
+const CATEGORIES_ROUTE = '/catalog/categories';
 const SEARCH_DEBOUNCE_MS = 300;
 
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
@@ -99,6 +101,7 @@ function CatalogContent() {
   const canOpen = hasRoute(sitemap, PRODUCT_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_PRODUCT_ROUTE);
   const canOpenIngredients = hasRoute(sitemap, INGREDIENTS_ROUTE);
+  const canOpenCategories = hasRoute(sitemap, CATEGORIES_ROUTE);
 
   // Поле поиска живёт в локальном состоянии, а в кэш строка попадает с
   // задержкой: список не перечитывается на каждую букву, но ввод не «лагает».
@@ -171,6 +174,16 @@ function CatalogContent() {
             Каталог
           </Text>
           <View style={styles.titleActions}>
+            {canOpenCategories ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Открыть управление категориями каталога"
+                hitSlop={8}
+                onPress={() => router.push(CATEGORIES_ROUTE as Href)}
+              >
+                <Text style={styles.headerLink}>Категории</Text>
+              </Pressable>
+            ) : null}
             {canOpenIngredients ? (
               <Pressable
                 accessibilityRole="button"

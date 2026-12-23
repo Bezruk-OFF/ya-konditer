@@ -6,7 +6,15 @@ import { Stack } from 'expo-router';
  * Список, карточка, создание и редактирование живут вне таб-бара — так же, как
  * клиенты и заказы: кондитер открывает изделие адресно, а не переключает
  * вкладки. Заголовки рисуют сами экраны, поэтому шапка навигатора скрыта.
+ *
+ * `categories` — экран управления категориями (правка №5 EDIT-10, §8.1):
+ * соседний маршрут того же стека. Регистрируется явно, чтобы точка входа из
+ * шапки каталога не вела в 404.
  */
 export default function CatalogLayout() {
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Screen name="categories" />
+    </Stack>
+  );
 }

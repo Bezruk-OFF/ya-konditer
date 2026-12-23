@@ -26,6 +26,13 @@ export const CATALOG_LIST_PREFIX = 'catalog|list|';
 /** Ключ свободных категорий изделий (фильтр списка и подсказки формы). */
 export const CATALOG_CATEGORIES_KEY = 'catalog|categories';
 
+/**
+ * Ключ строк управления категориями: «категория + число изделий» для экрана
+ * управления (правка №5 EDIT-10). Живёт под общим префиксом `catalog|`, поэтому
+ * [`api.invalidate()`](store.ts) помечает его устаревшим автоматически.
+ */
+export const CATALOG_CATEGORY_ROWS_KEY = 'catalog|category-rows';
+
 /** Префикс ключей карточек изделий. */
 export const CATALOG_PRODUCT_PREFIX = 'catalog|product|';
 

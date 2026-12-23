@@ -33,15 +33,67 @@
  * Дедупликация и валидация живут в [`validation.ts`](validation.ts); пустые
  * категория/фото/описание нормализуются в `NULL`, чтобы в базе не появлялись
  * пустые строки вместо отсутствия значения.
+ *
+ * Пересмотрено правкой №5 EDIT-10 (вариант A) — управление категориями.
+ * Модель данных не меняется (схема и миграции не тронуты, §3.1 спецификации):
+ * добавлены операции над производным списком категорий — переименование
+ * массовым `UPDATE` в транзакции ([`renameCategory()`](products.ts)), удаление с
+ * обнулением категории у изделий ([`deleteCategory()`](products.ts), §5.1),
+ * счётчик ([`countCategory()`](products.ts)) и идемпотентный no-op
+ * ([`createCategory()`](products.ts), §6). Дедупликация
+ * [`listCategories()`](products.ts) перешла на нормализованный ключ
+ * ([`normalizeCategory()`](products.ts)) — «Торты» и «торты» теперь одна
+ * категория (§7).
  */
 
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { ZodError } from 'zod';
 
 import { products } from '../schema';
-import { notFoundError, validationError } from './types';
+import { conflictError, notFoundError, validationError } from './types';
 import type { RepositoryDeps, SqlExecutor } from './types';
 import { createProductSchema, updateProductSchema } from './validation';
+
+/**
+ * Ключ нормализации категории: обрезка краёв, сворачивание пробелов (в том
+ * числе неразрывных) и нижний регистр.
+ *
+ * Повторяет приём [`normalizePresetText()`](presets.ts) — категории каталога и
+ * реестры подсказок используют один паттерн дедупликации (§7 правки №5
+ * EDIT-10). «Торты», «торты» и « Торты » дают один ключ `торты`. Это
+ * единственный источник правды нормализации: и дедупликация
+ * [`listCategories()`](products.ts), и сопоставление в операциях идут по нему.
+ */
+export function normalizeCategory(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Отображаемое имя категории: края обрезаны, пробелы свёрнуты, регистр
+ * сохранён — «Домашние торты» остаётся читаемым, но «  Домашние   торты »
+ * приводится к опрятному виду.
+ */
+export function displayCategoryName(text: string): string {
+  return text.trim().replace(/\s+/g, ' ');
+}
+
+/** Категория валидна, если после нормализации содержит непробельный текст. */
+export function isValidCategoryName(text: string): boolean {
+  return normalizeCategory(text) !== '';
+}
+
+/**
+ * Итог операции над категорией: сколько изделий затронуто.
+ *
+ * Возвращается [`renameCategory()`](products.ts) и [`deleteCategory()`](products.ts),
+ * чтобы экран показал результат и обновил счётчики.
+ */
+export interface CategoryOperationResult {
+  /** Каноническое (после нормализации) отображаемое имя категории. */
+  name: string;
+  /** Сколько изделий затронуто операцией. */
+  affected: number;
+}
 
 /** Изделие в объёме быстрого выбора мастера заказа. */
 export interface ProductOption {
@@ -118,6 +170,38 @@ export interface ProductsRepository {
   restore(id: string): Promise<ProductView>;
   /** Свободные категории сохранённых изделий в порядке названия. */
   listCategories(options?: { includeArchived?: boolean }): Promise<string[]>;
+
+  /**
+   * Переименование категории: массовый `UPDATE products.category` по
+   * **нормализованному** совпадению, в транзакции.
+   *
+   * Переименование в уже существующее (по нормализации) имя — не ошибка, а
+   * **слияние**: изделия обеих групп получают одно отображаемое имя (§4, §7).
+   * Совпадение считается в адаптере через [`normalizeCategory()`](products.ts):
+   * SQLite `LIKE` регистр кириллицы не приводит, поэтому сравнение идёт в JS.
+   */
+  renameCategory(from: string, to: string): Promise<CategoryOperationResult>;
+
+  /**
+   * Удаление категории по политике §5 правки №5: изделия при `onNonEmpty`
+   * `'clear'` (по умолчанию) переводятся в «без категории» (`category = NULL`)
+   * и **сохраняются**; при `'block'` непустая категория — ошибка `conflict`.
+   * Возвращает число затронутых изделий.
+   */
+  deleteCategory(
+    name: string,
+    options?: { onNonEmpty?: 'clear' | 'block' },
+  ): Promise<CategoryOperationResult>;
+
+  /**
+   * Создание категории «впрок» (вариант A): невозможно — категория производна от
+   * изделий. Идемпотентный no-op: существующая (по нормализации) категория
+   * возвращается с `affected = 0`, несуществующая — тоже `affected = 0` (§6).
+   */
+  createCategory(name: string): Promise<CategoryOperationResult>;
+
+  /** Число изделий в категории по нормализованному совпадению. */
+  countCategory(name: string, options?: { includeArchived?: boolean }): Promise<number>;
 }
 
 /** Преобразует ошибку Zod в ошибку репозитория с кодом `validation`. */
@@ -360,19 +444,121 @@ export function createProductsRepository(
     },
 
     async listCategories(options = {}) {
+      // Архивные изделия можно учесть по желанию вызывающего: категория
+      // архивного изделия всё ещё нужна как подсказка формы (оно возвращаемо).
       const rows = db
         .select({ category: products.category })
         .from(products)
         .where(options.includeArchived === true ? undefined : isNull(products.archivedAt))
         .all();
 
-      const unique = new Set<string>();
+      // Дедупликация по нормализованному ключу: «Торты» и «торты» — одна
+      // категория (устраняет расхождение текущей реализации, §7). Показываем
+      // отображаемое имя первого встреченного варианта.
+      const byKey = new Map<string, string>();
       for (const row of rows) {
-        const category = row.category?.trim();
-        if (category !== undefined && category !== '') unique.add(category);
+        const raw = row.category;
+        if (raw === null) continue;
+        const key = normalizeCategory(raw);
+        if (key === '') continue;
+        if (!byKey.has(key)) byKey.set(key, displayCategoryName(raw));
       }
 
-      return [...unique].sort((left, right) => left.localeCompare(right));
+      return [...byKey.values()].sort((left, right) => left.localeCompare(right));
+    },
+
+    async renameCategory(from, to) {
+      const fromKey = normalizeCategory(from);
+      if (fromKey === '') throw validationError('Некорректное имя категории');
+      const target = displayCategoryName(to);
+      if (target === '') throw validationError('Некорректное имя категории');
+
+      // Транзакция: сбой на середине оставил бы «половину» изделий со старым
+      // именем, а половину — с новым (§2, п. 6).
+      return db.transaction((tx) => {
+        // Совпадение — в адаптере: SQLite `LIKE`/`LOWER()` регистр кириллицы не
+        // приводит, поэтому читаем кандидатов и фильтруем `normalizeCategory()`.
+        const rows = tx
+          .select({ id: products.id, category: products.category })
+          .from(products)
+          .all();
+        const ids = rows
+          .filter((row) => row.category !== null && normalizeCategory(row.category) === fromKey)
+          .map((row) => row.id);
+
+        if (ids.length === 0) {
+          // Переименование в существующее имя (слияние) или отсутствующей
+          // категории — идемпотентный no-op, а не ошибка (§4, §7).
+          return { name: target, affected: 0 };
+        }
+
+        const timestamp = deps.now();
+        for (const id of ids) {
+          tx.update(products)
+            .set({ category: target, updatedAt: timestamp })
+            .where(eq(products.id, id))
+            .run();
+        }
+
+        return { name: target, affected: ids.length };
+      });
+    },
+
+    async deleteCategory(name, options = {}) {
+      const key = normalizeCategory(name);
+      if (key === '') throw validationError('Некорректное имя категории');
+      const display = displayCategoryName(name);
+
+      return db.transaction((tx) => {
+        const rows = tx
+          .select({ id: products.id, category: products.category })
+          .from(products)
+          .all();
+        const ids = rows
+          .filter((row) => row.category !== null && normalizeCategory(row.category) === key)
+          .map((row) => row.id);
+
+        if (ids.length === 0) return { name: display, affected: 0 };
+
+        // Политика §5.2: запретить удаление непустой категории — конфликт.
+        if (options.onNonEmpty === 'block') {
+          throw conflictError('В категории есть изделия: сначала перенесите их');
+        }
+
+        // Политика §5.1 (по умолчанию): снять категорию у изделий, сами изделия
+        // сохраняются в каталоге «без категории».
+        const timestamp = deps.now();
+        for (const id of ids) {
+          tx.update(products)
+            .set({ category: null, updatedAt: timestamp })
+            .where(eq(products.id, id))
+            .run();
+        }
+
+        return { name: display, affected: ids.length };
+      });
+    },
+
+    async createCategory(name) {
+      // Вариант A: категория производна от изделий, «создать впрок» нельзя.
+      // Идемпотентный no-op: ничего не создаём и не меняем (§6).
+      const target = displayCategoryName(name);
+      if (target === '') throw validationError('Некорректное имя категории');
+      return { name: target, affected: 0 };
+    },
+
+    async countCategory(name, options = {}) {
+      const key = normalizeCategory(name);
+      if (key === '') return 0;
+
+      const rows = db
+        .select({ category: products.category })
+        .from(products)
+        .where(options.includeArchived === true ? undefined : isNull(products.archivedAt))
+        .all();
+
+      return rows.filter((row) => row.category !== null && normalizeCategory(row.category) === key)
+        .length;
     },
   };
 }

@@ -11,6 +11,12 @@
  * - изделия: неархивные, в порядке названия и ID, цена по умолчанию 0.
  */
 
+import {
+  displayCategoryName,
+  isValidCategoryName,
+  normalizeCategory,
+} from '@/data/repositories/products';
+
 import { createTestContext, insertClient, insertProduct } from './support/node-sqlite';
 
 describe('клиенты: поиск', () => {
@@ -414,6 +420,147 @@ describe('каталог: архивация и списки', () => {
     await ctx.products.archive(option.id);
 
     expect(await ctx.products.search('', 10)).toHaveLength(0);
+
+    ctx.close();
+  });
+});
+
+describe('категории: нормализация и дедупликация', () => {
+  it('нормализует регистр и пробелы, как реестры подсказок', () => {
+    expect(normalizeCategory('  Торты  ')).toBe('торты');
+    expect(normalizeCategory('ТОРТЫ')).toBe('торты');
+    expect(normalizeCategory('торты  и  пироги')).toBe('торты и пироги');
+    expect(displayCategoryName('  Домашние   торты ')).toBe('Домашние торты');
+    expect(isValidCategoryName('  ')).toBe(false);
+    expect(isValidCategoryName('Торты')).toBe(true);
+  });
+
+  it('объединяет «Торты» и «торты» в одну категорию', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+    insertProduct(ctx, { id: 'p2', name: 'B', category: 'торты' });
+    insertProduct(ctx, { id: 'p3', name: 'C', category: '  Торты  ' });
+
+    // Показываемое имя зависит от порядка строк, поэтому сравниваем по ключу.
+    const categories = await ctx.products.listCategories();
+    expect(categories.map(normalizeCategory)).toEqual(['торты']);
+
+    ctx.close();
+  });
+
+  it('считает изделия по нормализованному совпадению', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+    insertProduct(ctx, { id: 'p2', name: 'B', category: 'торты' });
+    insertProduct(ctx, { id: 'p3', name: 'C', category: 'Пирожные' });
+
+    expect(await ctx.products.countCategory('ТОРТЫ')).toBe(2);
+    expect(await ctx.products.countCategory('пирожные')).toBe(1);
+    expect(await ctx.products.countCategory('нет такой')).toBe(0);
+
+    ctx.close();
+  });
+});
+
+describe('категории: переименование и удаление', () => {
+  it('переименование: массовый UPDATE по нормализованному совпадению', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+    insertProduct(ctx, { id: 'p2', name: 'B', category: 'торты' });
+    insertProduct(ctx, { id: 'p3', name: 'C', category: 'Пирожные' });
+
+    const result = await ctx.products.renameCategory('ТОРТЫ', 'Десерты');
+    expect(result).toEqual({ name: 'Десерты', affected: 2 });
+
+    const renamed = await ctx.products.list({ status: 'all', category: 'Десерты' });
+    expect(renamed.map((row) => row.id)).toEqual(['p1', 'p2']);
+    expect(await ctx.products.countCategory('Пирожные')).toBe(1);
+
+    ctx.close();
+  });
+
+  it('переименование в существующую категорию — слияние, не ошибка', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+    insertProduct(ctx, { id: 'p2', name: 'B', category: 'Десерты' });
+
+    const result = await ctx.products.renameCategory('Торты', 'десерты');
+    expect(result).toEqual({ name: 'десерты', affected: 1 });
+
+    expect(await ctx.products.listCategories()).toEqual(['десерты']);
+    expect(await ctx.products.countCategory('десерты')).toBe(2);
+
+    ctx.close();
+  });
+
+  it('переименование отсутствующей категории — идемпотентный no-op', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+
+    const result = await ctx.products.renameCategory('Нет такой', 'Новая');
+    expect(result).toEqual({ name: 'Новая', affected: 0 });
+    expect(await ctx.products.listCategories()).toEqual(['Торты']);
+
+    ctx.close();
+  });
+
+  it('удаление переводит изделия в «без категории», сохраняя их', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+    insertProduct(ctx, { id: 'p2', name: 'B', category: 'торты' });
+    insertProduct(ctx, { id: 'p3', name: 'C', category: 'Пирожные' });
+
+    const result = await ctx.products.deleteCategory('ТОРТЫ');
+    expect(result.affected).toBe(2);
+
+    // Изделия остались в каталоге, но без категории.
+    const all = await ctx.products.list({ status: 'all' });
+    expect(all.map((row) => row.id).sort()).toEqual(['p1', 'p2', 'p3']);
+    expect(
+      all
+        .filter((row) => row.category === null)
+        .map((row) => row.id)
+        .sort(),
+    ).toEqual(['p1', 'p2']);
+    expect(await ctx.products.listCategories()).toEqual(['Пирожные']);
+
+    ctx.close();
+  });
+
+  it('политика block: непустую категорию удалить нельзя', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+
+    await expect(
+      ctx.products.deleteCategory('Торты', { onNonEmpty: 'block' }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    // Категория осталась нетронутой.
+    expect(await ctx.products.countCategory('Торты')).toBe(1);
+
+    ctx.close();
+  });
+
+  it('удаление отсутствующей категории — no-op', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+
+    const result = await ctx.products.deleteCategory('нет такой');
+    expect(result.affected).toBe(0);
+    expect(await ctx.products.countCategory('Торты')).toBe(1);
+
+    ctx.close();
+  });
+
+  it('createCategory в варианте A — идемпотентный no-op', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'A', category: 'Торты' });
+
+    const result = await ctx.products.createCategory('Новая категория');
+    expect(result).toEqual({ name: 'Новая категория', affected: 0 });
+    // Список не изменился: категория производна от изделий.
+    expect(await ctx.products.listCategories()).toEqual(['Торты']);
+
+    await expect(ctx.products.createCategory('  ')).rejects.toMatchObject({ code: 'validation' });
 
     ctx.close();
   });

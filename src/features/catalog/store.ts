@@ -24,13 +24,20 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type {
   CatalogFilters,
+  CategoryOperationResult,
   CreateProductInput,
   ProductView,
   UpdateProductInput,
 } from '@/data/repositories/products';
 
-import { CATALOG_CATEGORIES_KEY, CATALOG_PREFIX, catalogListKey, catalogProductKey } from './keys';
-import type { CatalogService } from './service';
+import {
+  CATALOG_CATEGORIES_KEY,
+  CATALOG_CATEGORY_ROWS_KEY,
+  CATALOG_PREFIX,
+  catalogListKey,
+  catalogProductKey,
+} from './keys';
+import type { CatalogService, CategoryRow } from './service';
 
 /** Состояние ключа запроса. */
 export type QueryStatus = 'loading' | 'ready' | 'error';
@@ -49,6 +56,8 @@ export interface CatalogStoreState {
   lists: Record<string, ProductView[]>;
   /** Свободные категории изделий: варианты фильтра и подсказки формы. */
   categories: string[];
+  /** Строки управления категориями: имя + число изделий (правка №5). */
+  categoryRows: CategoryRow[];
   /** Прочитанные изделия по идентификатору: вход формы редактирования. */
   products: Record<string, ProductView>;
   /** Состояние ключей запросов. */
@@ -61,12 +70,23 @@ export interface CatalogStoreState {
 export interface CatalogStoreActions {
   loadList(filters?: CatalogFilters, options?: { force?: boolean }): Promise<void>;
   loadCategories(options?: { force?: boolean }): Promise<void>;
+  loadCategoryRows(options?: { force?: boolean }): Promise<void>;
   loadProduct(id: string, options?: { force?: boolean }): Promise<void>;
 
   createProduct(input: CreateProductInput): Promise<ProductView>;
   updateProduct(id: string, input: UpdateProductInput): Promise<ProductView>;
   archiveProduct(id: string): Promise<void>;
   restoreProduct(id: string): Promise<ProductView>;
+
+  /** Переименование категории: слияние/идемпотентность при совпадении имён. */
+  renameCategory(from: string, to: string): Promise<CategoryOperationResult>;
+  /** Удаление категории по политике §5: изделия → «без категории» по умолчанию. */
+  deleteCategory(
+    name: string,
+    options?: { onNonEmpty?: 'clear' | 'block' },
+  ): Promise<CategoryOperationResult>;
+  /** Создание категории «впрок»: в варианте A — идемпотентный no-op (§6). */
+  createCategory(name: string): Promise<CategoryOperationResult>;
 
   /** Помечает все выборки каталога устаревшими: вызывается после мутации. */
   invalidate(): void;
@@ -95,6 +115,7 @@ export function createCatalogStore(service: CatalogService): CatalogStoreApi {
   const store = createStore<CatalogStoreState>(() => ({
     lists: {},
     categories: [],
+    categoryRows: [],
     products: {},
     queries: {},
     dataRevision: 0,
@@ -168,6 +189,26 @@ export function createCatalogStore(service: CatalogService): CatalogStoreApi {
       // вернуть, и его категория должна оставаться подсказкой в форме.
       () => service.products.listCategories({ includeArchived: true }),
       (categories) => store.setState({ categories }),
+    );
+  };
+
+  /**
+   * Строки управления категориями: имя + число изделий.
+   *
+   * Отдельный ключ `catalog|category-rows` — под общим префиксом каталога,
+   * поэтому [`invalidate()`](store.ts) помечает его устаревшим вместе с
+   * остальными выборками.
+   */
+  api.loadCategoryRows = async (options = {}) => {
+    const hasData = state().queries[CATALOG_CATEGORY_ROWS_KEY]?.status === 'ready';
+    if (skip(CATALOG_CATEGORY_ROWS_KEY, hasData, options.force === true)) return;
+
+    setQuery(CATALOG_CATEGORY_ROWS_KEY, { status: 'loading', stale: false });
+    await run(
+      CATALOG_CATEGORY_ROWS_KEY,
+      state().dataRevision,
+      () => service.categories.list(),
+      (rows) => store.setState({ categoryRows: rows }),
     );
   };
 
@@ -256,6 +297,31 @@ export function createCatalogStore(service: CatalogService): CatalogStoreApi {
     api.invalidate();
     store.setState((prev) => ({ products: { ...prev.products, [id]: product } }));
     return product;
+  };
+
+  /**
+   * Операции над категориями: после каждой мутации каталог инвалидируется.
+   *
+   * Имя категории входит в строку списка, значение фильтра и подсказки формы —
+   * поэтому перечитываться должны все выборки каталога, включая строки
+   * управления. Одна точка — [`invalidate()`](store.ts) (§2, п. 7).
+   */
+  api.renameCategory = async (from, to) => {
+    const result = await service.categories.rename(from, to);
+    api.invalidate();
+    return result;
+  };
+
+  api.deleteCategory = async (name, options) => {
+    const result = await service.categories.remove(name, options);
+    api.invalidate();
+    return result;
+  };
+
+  api.createCategory = async (name) => {
+    const result = await service.categories.create(name);
+    api.invalidate();
+    return result;
   };
 
   return api;

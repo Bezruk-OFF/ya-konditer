@@ -1,4 +1,9 @@
-import { catalogListKey, catalogProductKey } from '../keys';
+import {
+  CATALOG_CATEGORY_ROWS_KEY,
+  CATALOG_PREFIX,
+  catalogListKey,
+  catalogProductKey,
+} from '../keys';
 
 describe('ключи кэша каталога', () => {
   it('включает в ключ все условия выборки', () => {
@@ -20,5 +25,10 @@ describe('ключи кэша каталога', () => {
 
   it('строит ключ изделия по идентификатору', () => {
     expect(catalogProductKey('p1')).toBe('catalog|product|p1');
+  });
+
+  it('держит ключ строк категорий под общим префиксом каталога', () => {
+    // Инвалидация по CATALOG_PREFIX должна покрывать строки управления.
+    expect(CATALOG_CATEGORY_ROWS_KEY.startsWith(CATALOG_PREFIX)).toBe(true);
   });
 });
