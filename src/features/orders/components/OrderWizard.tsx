@@ -18,9 +18,9 @@ import { RepositoryError } from '@/data/repositories/types';
 import { selectClientOption } from '@/features/clients/clientsList';
 import { useClientsStore } from '@/features/clients/CompositionProvider';
 import {
+  useAutoCollectReasonPreset,
   useClientAddresses,
   useReasonSuggestions,
-  useSaveReasonPreset,
 } from '@/features/clients/hooks';
 import { useStore } from 'zustand';
 import { Button } from '@/ui/Button';
@@ -88,7 +88,9 @@ export function OrderWizard({
   // кэша: те же ключи, что в карточке клиента, поэтому данные не расходятся.
   const { addresses, isLoading: addressesLoading } = useClientAddresses(draft.client?.id);
   const reasonSuggestions = useReasonSuggestions();
-  const saveReasonPreset = useSaveReasonPreset();
+  // ПЕРЕСМОТР (правка №6 EDIT-11, §5, вариант C): автосбор повода подчинён
+  // настройке показа внутри хука — при выключенных подсказках запись не идёт.
+  const saveReasonPreset = useAutoCollectReasonPreset();
   // Агрегат порога собирается из снимка настроек: три вызова ниже используют
   // один и тот же режим (процент или фиксированная сумма) без новых ключей кэша.
   const prepaymentThreshold = {
@@ -226,6 +228,10 @@ export function OrderWizard({
       // Запоминаем непустой повод как вариант-подсказку. Сбой подсказки не
       // отменяет уже сохранённый заказ: молча пропускаем — это удобство,
       // а не часть данных заказа.
+      //
+      // ПЕРЕСМОТР (правка №6 EDIT-11, §5, вариант C): автосбор остаётся (решение
+      // №7 STAGE-3-CLIENTS не удаляется), но подчиняется настройке показа —
+      // выключенные подсказки гасят и запись (гейт внутри `saveReasonPreset`).
       if (order.reason !== null && order.reason.trim() !== '') {
         try {
           await saveReasonPreset(order.reason);

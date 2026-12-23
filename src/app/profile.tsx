@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
+import { router, useSitemap } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -113,6 +113,17 @@ const THEME_SCHEME_LABELS: Record<ThemeScheme, string> = {
 interface SettingsMessage {
   text: string;
   tone: 'success' | 'danger';
+}
+
+/** Маршрут управления реестрами подсказок (правка №6 EDIT-11, §7.2). */
+const PRESET_REGISTRIES_ROUTE = '/preset-registries';
+
+type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
+
+/** Проверяет наличие маршрута в карте экранов, чтобы кнопка не вела на 404. */
+function hasRoute(node: RouteNode | null, path: string): boolean {
+  if (node === null) return false;
+  return node.href === path || node.children.some((child) => hasRoute(child, path));
 }
 
 /*
@@ -1033,6 +1044,10 @@ function CostingSettingsSection({
 function ReferenceSection() {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
   const styles = useThemedStyles(createStyles);
+  // Ссылка на реестры подсказок появляется только если маршрут зарегистрирован
+  // в корневом стеке (правка №6 EDIT-11, §7.2): иначе кнопка вела бы на 404.
+  const sitemap = useSitemap();
+  const canOpenPresets = hasRoute(sitemap, PRESET_REGISTRIES_ROUTE);
 
   return (
     <Section title="Справочники">
@@ -1054,6 +1069,26 @@ function ReferenceSection() {
           fullWidth
           style={styles.inlineAction}
         />
+        {/*
+          Точка входа «Реестры подсказок» (правка №6 EDIT-11, §7.2): единая для
+          обоих реестров — поводов заказа и названий значимых дат. Экран живёт
+          вне таб-бара, сосед профиля. Ссылка скрыта, если маршрут не заведён.
+        */}
+        {canOpenPresets ? (
+          <>
+            <Text style={styles.sectionHint}>
+              Поводы заказа и названия значимых дат, которые показываются подсказками в мастере
+              заказа и в форме клиента.
+            </Text>
+            <Button
+              title="Реестры подсказок"
+              variant="ghost"
+              onPress={() => router.push(PRESET_REGISTRIES_ROUTE)}
+              fullWidth
+              style={styles.inlineAction}
+            />
+          </>
+        ) : null}
       </Card>
     </Section>
   );

@@ -131,6 +131,11 @@ export const SETTINGS_KEYS = [
   // строка в БД — legacy-архив (прецедент `packaging_cost_default`).
   'order_reminders_prompted',
   'onboarding_completed',
+  // Правка №6 EDIT-11 (§6): показ подсказок поводов и названий дат. Ключи без
+  // DDL — таблица «ключ — значение»; дефолт `true` воспроизводит текущее
+  // поведение. Выключенный ключ гасит и показ, и автосбор пресетов (вариант C).
+  'reason_suggestions_enabled',
+  'date_title_suggestions_enabled',
 ] as const;
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -41,6 +41,25 @@ export const CLIENTS_SIGNIFICANT_DATES_KEY = 'clients|significant-dates';
 /** Ключ подсказок сохранённых поводов заказа (решение №7). */
 export const CLIENTS_REASONS_KEY = 'clients|reasons';
 
+/**
+ * Реестр подсказок, к которому адресуется управление (правка №6 EDIT-11, §7.4).
+ * `reason` — поводы заказа, `date-title` — названия значимых дат.
+ */
+export type PresetKind = 'reason' | 'date-title';
+
+/**
+ * Префикс ключей строк управления реестрами (правка №6 EDIT-11, §7.4).
+ *
+ * Лежит под общим [`CLIENTS_PREFIX`](#), поэтому инвалидация по нему покрывает
+ * строки реестра автоматически, вместе с подсказками мастера и формы клиента.
+ */
+export const CLIENTS_PRESET_ROWS_PREFIX = 'clients|preset-rows|';
+
+/** Ключ строк реестра для экрана управления (активные и архивные). */
+export function clientsPresetRowsKey(kind: PresetKind): string {
+  return `${CLIENTS_PRESET_ROWS_PREFIX}${kind}`;
+}
+
 /** Префикс ключей поиска клиентов. */
 export const CLIENTS_SEARCH_PREFIX = 'clients|search|';
 

@@ -10,9 +10,9 @@ import type { OrderDetail } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
 import { orderEditPolicy } from '@/domain/orderStatus';
 import {
+  useAutoCollectReasonPreset,
   useClientAddresses,
   useReasonSuggestions,
-  useSaveReasonPreset,
 } from '@/features/clients/hooks';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
@@ -96,7 +96,9 @@ function EditOrderContent() {
   const { submit, busy } = useUpdateOrder();
   const settings = useSettings();
   const reasonSuggestions = useReasonSuggestions();
-  const saveReasonPreset = useSaveReasonPreset();
+  // ПЕРЕСМОТР (правка №6 EDIT-11, §5, вариант C): автосбор повода подчинён
+  // настройке показа внутри хука — при выключенных подсказках запись не идёт.
+  const saveReasonPreset = useAutoCollectReasonPreset();
 
   const status = useStore(api, (state) =>
     id === undefined ? undefined : state.queries[orderKey(id)]?.status,
@@ -166,6 +168,8 @@ function EditOrderContent() {
       try {
         const updated = await submit(detail.id, updateInputFromEvaluation(evaluation.input!));
         if (!updated) return;
+        // ПЕРЕСМОТР (правка №6 EDIT-11, §5, вариант C): автосбор остаётся, но
+        // подчиняется настройке показа (гейт внутри `saveReasonPreset`).
         if (updated.reason !== null && updated.reason.trim() !== '') {
           try {
             await saveReasonPreset(updated.reason);

@@ -26,7 +26,7 @@ import type {
   ClientSignificantDateEntry,
 } from '@/data/repositories/clients';
 import type { ClientAddressView } from '@/data/repositories/addresses';
-import type { PresetSuggestion } from '@/data/repositories/presets';
+import type { PresetRenameResult, PresetSuggestion } from '@/data/repositories/presets';
 import type { OrderSummary } from '@/data/repositories/shared';
 
 import {
@@ -34,13 +34,16 @@ import {
   CLIENTS_LIST_KEY,
   CLIENTS_OPTIONS_KEY,
   CLIENTS_ORDERS_KEY,
+  CLIENTS_PRESET_ROWS_PREFIX,
   CLIENTS_REASONS_KEY,
   CLIENTS_SIGNIFICANT_DATES_KEY,
   clientsMatchedKey,
+  clientsPresetRowsKey,
   clientsSearchKey,
   clientAddressesKey,
   clientKey,
 } from './keys';
+import type { PresetKind } from './keys';
 import type { ClientsService } from './service';
 
 /** Состояние ключа запроса. */
@@ -74,6 +77,11 @@ export interface ClientsStoreState {
   significantDates: ClientSignificantDateEntry[];
   /** Подсказки сохранённых поводов заказа (решение №7). */
   reasonSuggestions: PresetSuggestion[];
+  /**
+   * Строки управления реестрами подсказок по виду (правка №6 EDIT-11, §7.4).
+   * Читаются с архивными: экран управления показывает и архивные записи.
+   */
+  presetRows: Record<string, PresetSuggestion[]>;
   /** Состояние ключей запросов. */
   queries: Record<string, QueryMeta>;
   /** Ревизия данных заказов, на которой построен кэш (решение №11). */
@@ -92,6 +100,15 @@ export interface ClientsStoreActions {
   loadDateTitles(options?: { force?: boolean }): Promise<void>;
   loadSignificantDates(options?: { force?: boolean }): Promise<void>;
   loadReasonSuggestions(options?: { force?: boolean }): Promise<void>;
+
+  /** Читает строки реестра для экрана управления (включая архивные). */
+  loadPresetRows(kind: PresetKind, options?: { force?: boolean }): Promise<void>;
+  /** Переименование варианта реестра; совпадение ключа — слияние (§4.1). */
+  renamePreset(kind: PresetKind, id: string, text: string): Promise<PresetRenameResult>;
+  /** Архивация (мягкое удаление) варианта реестра (§4.3). */
+  archivePreset(kind: PresetKind, id: string): Promise<void>;
+  /** Создание варианта реестра; существующий ключ лишь поднимается (§4.3). */
+  createPreset(kind: PresetKind, text: string): Promise<PresetSuggestion>;
 
   /** Перечитывает список с карточкой клиента и адресами после изменений. */
   refreshClient(id: string): Promise<void>;
@@ -120,6 +137,9 @@ function invalidateByPrefixes(
   return next;
 }
 
+/** Виды реестров подсказок, которыми управляет экран (правка №6 EDIT-11). */
+const PRESET_KINDS: readonly PresetKind[] = ['reason', 'date-title'];
+
 /** Создаёт клиентский кэш над сервисом. */
 export function createClientsStore(service: ClientsService): ClientsStoreApi {
   const store = createStore<ClientsStoreState>(() => ({
@@ -132,6 +152,7 @@ export function createClientsStore(service: ClientsService): ClientsStoreApi {
     dateTitles: [],
     significantDates: [],
     reasonSuggestions: [],
+    presetRows: {},
     queries: {},
     ordersRevision: 0,
   }));
@@ -291,6 +312,70 @@ export function createClientsStore(service: ClientsService): ClientsStoreApi {
       () => service.presets.listReasons({ limit: 20 }),
       (value) => store.setState({ reasonSuggestions: value }),
     );
+
+  api.loadPresetRows = (kind, options = {}) =>
+    run(
+      clientsPresetRowsKey(kind),
+      options.force === true,
+      () =>
+        kind === 'reason'
+          ? service.presets.listReasons({ includeArchived: true })
+          : service.presets.listDateTitles({ includeArchived: true }),
+      (value) =>
+        store.setState((prev) => ({ presetRows: { ...prev.presetRows, [kind]: value } })),
+    );
+
+  /**
+   * Инвалидирует и перечитывает подсказки после мутации реестра (§2, п. 8).
+   *
+   * Имя/наличие варианта входит и в подсказки мастера/формы, и в строки экрана
+   * управления: помечаем устаревшими их ключи (под общим [`CLIENTS_PREFIX`](#))
+   * и форсированно перечитываем подсказки, а также строки уже открытых реестров.
+   */
+  const refreshPresetViews = async (): Promise<void> => {
+    store.setState((prev) => ({
+      queries: invalidateByPrefixes(prev.queries, [
+        CLIENTS_DATE_TITLES_KEY,
+        CLIENTS_REASONS_KEY,
+        CLIENTS_PRESET_ROWS_PREFIX,
+      ]),
+    }));
+
+    const tasks: Promise<void>[] = [
+      api.loadDateTitles({ force: true }),
+      api.loadReasonSuggestions({ force: true }),
+    ];
+    for (const kind of PRESET_KINDS) {
+      if (state().queries[clientsPresetRowsKey(kind)] !== undefined) {
+        tasks.push(api.loadPresetRows(kind, { force: true }));
+      }
+    }
+    await Promise.all(tasks);
+  };
+
+  api.renamePreset = async (kind, id, text) => {
+    const result =
+      kind === 'reason'
+        ? await service.presets.renameReason(id, text)
+        : await service.presets.renameDateTitle(id, text);
+    await refreshPresetViews();
+    return result;
+  };
+
+  api.archivePreset = async (kind, id) => {
+    if (kind === 'reason') await service.presets.removeReason(id);
+    else await service.presets.removeDateTitle(id);
+    await refreshPresetViews();
+  };
+
+  api.createPreset = async (kind, text) => {
+    const preset =
+      kind === 'reason'
+        ? await service.presets.saveReason(text)
+        : await service.presets.saveDateTitle(text);
+    await refreshPresetViews();
+    return preset;
+  };
 
   api.refreshClient = async (id) => {
     await Promise.all([

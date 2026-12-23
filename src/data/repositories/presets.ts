@@ -40,6 +40,48 @@ export interface PresetSuggestion {
   usageCount: number;
   /** Момент последнего выбора, ISO-8601 UTC, либо `null`. */
   lastUsedAt: string | null;
+  /**
+   * Признак архивности (правка №6, §4.2): производное от `archivedAt !== null`.
+   * Нужен строке экрана управления реестрами, чтобы показать состояние.
+   */
+  archived: boolean;
+}
+
+/**
+ * Итог переименования варианта (правка №6, §4.1).
+ *
+ * Переименование в уже существующий `normalized` — не ошибка, а слияние;
+ * результат сообщает об этом экрану, чтобы тот показал итог.
+ */
+export interface PresetRenameResult {
+  /** Вариант, оставшийся в реестре (после merge — выживший). */
+  preset: PresetSuggestion;
+  /** `true`, если переименование слилось с уже существующим вариантом. */
+  merged: boolean;
+  /** Сколько строк было поглощено (0 или 1 при merge). */
+  absorbed: number;
+}
+
+/**
+ * Политика merge двух записей реестра (правка №6, §3).
+ *
+ * Чистое правило: одинаковый вход → одинаковый выход, без обращения к БД;
+ * вынесено рядом с репозиторием и покрывается юнит-тестом.
+ */
+export interface PresetMergeOutcome {
+  /** Сумма использования: счётчик выжившей плюс счётчик поглощаемой. */
+  usageCount: number;
+  /** Более свежий `lastUsedAt` из двух (или момент операции, если оба `null`). */
+  lastUsedAt: string;
+  /** Поглощаемая запись архивируется этим моментом. */
+  archiveLoserAt: string;
+}
+
+/** Опции чтения реестра: лимит и включение архивных строк (правка №6, §4.2). */
+export interface ListPresetsOptions {
+  limit?: number;
+  /** `true` — вернуть и архивные строки (экран управления реестрами). */
+  includeArchived?: boolean;
 }
 
 /** Публичный контракт реестров подсказок. */
@@ -49,13 +91,44 @@ export interface PresetsRepository {
   /** Сохраняет название значимой даты как вариант подсказки. */
   saveDateTitle(text: string): Promise<PresetSuggestion>;
   /** Читает поводы по частоте и свежести. */
-  listReasons(options?: { limit?: number }): Promise<PresetSuggestion[]>;
+  listReasons(options?: ListPresetsOptions): Promise<PresetSuggestion[]>;
   /** Читает названия дат по частоте и свежести. */
-  listDateTitles(options?: { limit?: number }): Promise<PresetSuggestion[]>;
+  listDateTitles(options?: ListPresetsOptions): Promise<PresetSuggestion[]>;
   /** Мягко удаляет повод из подсказок. */
   removeReason(id: string): Promise<void>;
   /** Мягко удаляет название даты из подсказок. */
   removeDateTitle(id: string): Promise<void>;
+  /** Переименование повода по id. Совпадение `normalized` — слияние, не ошибка. */
+  renameReason(id: string, text: string): Promise<PresetRenameResult>;
+  /** Переименование названия значимой даты по id. */
+  renameDateTitle(id: string, text: string): Promise<PresetRenameResult>;
+}
+
+/**
+ * Политика merge: сумма счётчиков, свежесть, момент архивации проигравшей.
+ *
+ * `lastUsedAt` выжившей — более свежий из двух; если оба `null`, берётся момент
+ * операции (`timestamp`), чтобы сортировка «по свежести» оставалась осмысленной.
+ */
+export function presetMergeOutcome(
+  survivor: { usageCount: number; lastUsedAt: string | null },
+  loser: { usageCount: number; lastUsedAt: string | null },
+  timestamp: string,
+): PresetMergeOutcome {
+  const freshness =
+    survivor.lastUsedAt === null
+      ? loser.lastUsedAt
+      : loser.lastUsedAt === null
+        ? survivor.lastUsedAt
+        : survivor.lastUsedAt >= loser.lastUsedAt
+          ? survivor.lastUsedAt
+          : loser.lastUsedAt;
+
+  return {
+    usageCount: survivor.usageCount + loser.usageCount,
+    lastUsedAt: freshness ?? timestamp,
+    archiveLoserAt: timestamp,
+  };
 }
 
 /**
@@ -98,11 +171,11 @@ export function createPresetsRepository(db: SqlExecutor, deps: RepositoryDeps): 
     },
 
     async listReasons(options = {}) {
-      return readPresets(db, orderReasonPresets, options.limit);
+      return readPresets(db, orderReasonPresets, options);
     },
 
     async listDateTitles(options = {}) {
-      return readPresets(db, dateTitlePresets, options.limit);
+      return readPresets(db, dateTitlePresets, options);
     },
 
     async removeReason(id) {
@@ -111,6 +184,14 @@ export function createPresetsRepository(db: SqlExecutor, deps: RepositoryDeps): 
 
     async removeDateTitle(id) {
       softDeletePreset(db, deps, dateTitlePresets, id);
+    },
+
+    async renameReason(id, text) {
+      return renamePreset(db, deps, orderReasonPresets, id, text);
+    },
+
+    async renameDateTitle(id, text) {
+      return renamePreset(db, deps, dateTitlePresets, id, text);
     },
   };
 }
@@ -122,6 +203,7 @@ interface PresetRow {
   normalized: string;
   usageCount: number;
   lastUsedAt: string | null;
+  archivedAt: string | null;
 }
 
 /**
@@ -163,6 +245,7 @@ function upsertPreset(
       normalized,
       usageCount: existing.usageCount + 1,
       lastUsedAt: timestamp,
+      archived: false,
     };
   }
 
@@ -180,33 +263,183 @@ function upsertPreset(
     })
     .run();
 
-  return { id, text, normalized, usageCount: 1, lastUsedAt: timestamp };
+  return { id, text, normalized, usageCount: 1, lastUsedAt: timestamp, archived: false };
 }
 
-/** Чтение подсказок: по частоте, затем по свежести, затем по ID. */
+/** Применяет лимит к готовому списку подсказок (неположительный — без лимита). */
+function applyLimit(rows: PresetSuggestion[], limit?: number): PresetSuggestion[] {
+  const max =
+    limit !== undefined && Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined;
+  return max === undefined ? rows : rows.slice(0, max);
+}
+
+/**
+ * Чтение подсказок: по частоте, затем по свежести, затем по ID.
+ *
+ * Правка №6 (EDIT-11, §4.2): опция `includeArchived` добавляет архивные строки —
+ * они нужны экрану управления реестрами. Активные идут первыми (по частоте и
+ * свежести), архивные — следом по `archivedAt DESC`. Без опции поведение
+ * прежнее: архивные не показываются, подсказки не меняются.
+ */
 function readPresets(
   db: SqlExecutor,
   table: typeof orderReasonPresets | typeof dateTitlePresets,
-  limit?: number,
+  options: ListPresetsOptions = {},
 ): PresetSuggestion[] {
   const rows = db
     .select()
     .from(table)
-    .where(isNull(table.archivedAt))
+    .where(options.includeArchived === true ? undefined : isNull(table.archivedAt))
     .orderBy(desc(table.usageCount), desc(table.lastUsedAt), asc(table.id))
     .all() as PresetRow[];
 
   const mapped = rows.map((row) => ({
-    id: row.id,
-    text: row.text,
-    normalized: row.normalized,
-    usageCount: row.usageCount,
-    lastUsedAt: row.lastUsedAt,
+    preset: {
+      id: row.id,
+      text: row.text,
+      normalized: row.normalized,
+      usageCount: row.usageCount,
+      lastUsedAt: row.lastUsedAt,
+      archived: row.archivedAt !== null,
+    } satisfies PresetSuggestion,
+    archivedAt: row.archivedAt,
   }));
 
-  const max =
-    limit !== undefined && Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined;
-  return max === undefined ? mapped : mapped.slice(0, max);
+  if (options.includeArchived === true) {
+    // Активные сохраняют SQL-порядок (частота/свежесть/ID); архивные — по
+    // времени архивации. Свежие архивные выше, активные всегда сверху.
+    const active = mapped.filter((entry) => !entry.preset.archived).map((entry) => entry.preset);
+    const archived = mapped
+      .filter((entry) => entry.preset.archived)
+      .sort((left, right) => {
+        const a = left.archivedAt ?? '';
+        const b = right.archivedAt ?? '';
+        return a < b ? 1 : a > b ? -1 : 0;
+      })
+      .map((entry) => entry.preset);
+
+    return applyLimit([...active, ...archived], options.limit);
+  }
+
+  return applyLimit(
+    mapped.map((entry) => entry.preset),
+    options.limit,
+  );
+}
+
+/**
+ * Переименование варианта реестра с merge по `normalized` (правка №6, §4.1).
+ *
+ * Совпадение с уже существующим вариантом — не ошибка, а слияние: выживает
+ * запись, на которой нажали (`id`), её счётчик суммируется, `lastUsedAt` берётся
+ * более свежий, поглощённая строка архивируется. Новый `id` не создаётся,
+ * история заказов/клиентов не трогается. Два `UPDATE` идут одной транзакцией —
+ * сбой архивации откатывает и слияние.
+ */
+function renamePreset(
+  db: SqlExecutor,
+  deps: RepositoryDeps,
+  table: typeof orderReasonPresets | typeof dateTitlePresets,
+  id: string,
+  text: string,
+): PresetRenameResult {
+  const parsed = parsePresetText(text);
+  const normalized = normalizePresetText(parsed);
+  const timestamp = deps.now();
+
+  return db.transaction((tx) => {
+    // Цель — активная строка, на которой нажали. Архивной/отсутствующей нет.
+    const target = tx
+      .select()
+      .from(table)
+      .where(and(eq(table.id, id), isNull(table.archivedAt)))
+      .get() as PresetRow | undefined;
+
+    if (target === undefined) {
+      throw notFoundError('Подсказка не найдена');
+    }
+
+    // Тот же нормализованный ключ: меняется только отображаемый текст.
+    if (target.normalized === normalized) {
+      tx.update(table)
+        .set({ text: parsed, updatedAt: timestamp })
+        .where(eq(table.id, id))
+        .run();
+
+      return {
+        preset: {
+          id,
+          text: parsed,
+          normalized,
+          usageCount: target.usageCount,
+          lastUsedAt: target.lastUsedAt,
+          archived: false,
+        },
+        merged: false,
+        absorbed: 0,
+      };
+    }
+
+    // Другая активная строка с тем же ключом — кандидат на слияние.
+    const other = tx
+      .select()
+      .from(table)
+      .where(and(eq(table.normalized, normalized), isNull(table.archivedAt)))
+      .get() as PresetRow | undefined;
+
+    // Свободный ключ: переименование без слияния.
+    if (other === undefined) {
+      tx.update(table)
+        .set({ text: parsed, normalized, updatedAt: timestamp })
+        .where(eq(table.id, id))
+        .run();
+
+      return {
+        preset: {
+          id,
+          text: parsed,
+          normalized,
+          usageCount: target.usageCount,
+          lastUsedAt: target.lastUsedAt,
+          archived: false,
+        },
+        merged: false,
+        absorbed: 0,
+      };
+    }
+
+    // Merge: выживает цель, поглощается другая активная строка с тем же ключом.
+    const outcome = presetMergeOutcome(target, other, timestamp);
+
+    tx.update(table)
+      .set({
+        text: parsed,
+        normalized,
+        usageCount: outcome.usageCount,
+        lastUsedAt: outcome.lastUsedAt,
+        updatedAt: timestamp,
+      })
+      .where(eq(table.id, id))
+      .run();
+
+    tx.update(table)
+      .set({ archivedAt: outcome.archiveLoserAt, updatedAt: timestamp })
+      .where(eq(table.id, other.id))
+      .run();
+
+    return {
+      preset: {
+        id,
+        text: parsed,
+        normalized,
+        usageCount: outcome.usageCount,
+        lastUsedAt: outcome.lastUsedAt,
+        archived: false,
+      },
+      merged: true,
+      absorbed: 1,
+    };
+  });
 }
 
 /** Мягкое удаление варианта из подсказок. */

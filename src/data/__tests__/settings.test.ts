@@ -50,6 +50,8 @@ describe('реестр настроек: дефолты', () => {
       target_margin_percent: 30,
       order_reminders_prompted: false,
       onboarding_completed: false,
+      reason_suggestions_enabled: true,
+      date_title_suggestions_enabled: true,
     });
 
     // Дефолты не засеваются: база осталась пустой.
@@ -542,6 +544,8 @@ describe('демо-значения seed — корректные переопр
       ['theme_scheme', 'cocoa'],
       ['order_reminders_prompted', 'false'],
       ['onboarding_completed', 'false'],
+      ['reason_suggestions_enabled', 'true'],
+      ['date_title_suggestions_enabled', 'true'],
     ];
 
     for (const [key, value] of seedValues) {
@@ -571,7 +575,77 @@ describe('демо-значения seed — корректные переопр
       theme_scheme: 'cocoa',
       order_reminders_prompted: false,
       onboarding_completed: false,
+      reason_suggestions_enabled: true,
+      date_title_suggestions_enabled: true,
     });
+
+    ctx.close();
+  });
+});
+
+describe('правка №6 EDIT-11: показ подсказок поводов и названий дат', () => {
+  it('читает дефолты true/true без записи в базу', async () => {
+    const ctx = createTestContext();
+
+    expect(await ctx.settings.get('reason_suggestions_enabled')).toBe(true);
+    expect(await ctx.settings.get('date_title_suggestions_enabled')).toBe(true);
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+
+    // Дефолты не засеваются: база осталась пустой.
+    const rows = ctx.raw.prepare('SELECT COUNT(*) AS count FROM settings').get() as {
+      count: number;
+    };
+    expect(rows.count).toBe(0);
+
+    ctx.close();
+  });
+
+  it('разбирает только «true»/«false», мусор даёт дефолт и диагностику без перезаписи', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('reason_suggestions_enabled', '1', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('date_title_suggestions_enabled', 'TRUE', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.reason_suggestions_enabled).toBe(true);
+    expect(snapshot.values.date_title_suggestions_enabled).toBe(true);
+    expect(snapshot.issues.map((issue) => issue.key).sort()).toEqual([
+      'date_title_suggestions_enabled',
+      'reason_suggestions_enabled',
+    ]);
+
+    // Повреждённые строки НЕ перезаписаны.
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('reason_suggestions_enabled') as { value: string };
+    expect(stored.value).toBe('1');
+
+    ctx.close();
+  });
+
+  it('сериализует выключенные ключи как строку «false»', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('reason_suggestions_enabled', false);
+    await ctx.settings.set('date_title_suggestions_enabled', false);
+
+    const rows = ctx.raw
+      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?) ORDER BY key')
+      .all('date_title_suggestions_enabled', 'reason_suggestions_enabled') as {
+      key: string;
+      value: string;
+    }[];
+
+    expect(rows).toEqual([
+      { key: 'date_title_suggestions_enabled', value: 'false' },
+      { key: 'reason_suggestions_enabled', value: 'false' },
+    ]);
 
     ctx.close();
   });

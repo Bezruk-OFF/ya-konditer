@@ -98,6 +98,17 @@ export interface SettingsValues {
   order_reminders_prompted: boolean;
   /** Показывался ли онбординг из трёх экранов (этап 6, §4.2, §10.2). */
   onboarding_completed: boolean;
+  /**
+   * Показывать ли подсказки сохранённых поводов заказа (правка №6 EDIT-11, §6).
+   * Дефолт `true` воспроизводит текущее поведение: подсказки уже показываются.
+   * Выключение гасит и показ, и автосбор (вариант C, §5).
+   */
+  reason_suggestions_enabled: boolean;
+  /**
+   * Показывать ли подсказки сохранённых названий значимых дат (правка №6
+   * EDIT-11, §6). Дефолт `true`; выключение гасит показ и автосбор (§5).
+   */
+  date_title_suggestions_enabled: boolean;
 }
 
 /** Диагностика повреждённого значения: ключ, сырая строка и причина. */
@@ -308,6 +319,22 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     // Онбординг ещё не показан: флаг ставится при завершении/пропуске (§10.2).
     // Булевы — только 'true'/'false', без приведения truthy.
     defaultValue: false,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  reason_suggestions_enabled: {
+    schema: z.boolean(),
+    // Дефолт `true` воспроизводит текущее поведение: подсказки уже видны.
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  date_title_suggestions_enabled: {
+    schema: z.boolean(),
+    // Дефолт `true` воспроизводит текущее поведение: подсказки уже видны.
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: true,
     parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
     serialize: (value) => (value ? 'true' : 'false'),
   },

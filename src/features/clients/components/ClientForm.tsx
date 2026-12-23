@@ -45,11 +45,11 @@ import {
 } from '../clientDraftStorage';
 import {
   useAddressBook,
+  useAutoCollectDateTitlePreset,
   useClientDetail,
   useDateTitleSuggestions,
   useReminderPermission,
   useSaveClient,
-  useSaveDateTitlePreset,
 } from '../hooks';
 import { AddressEditor, toAddressInput } from './form/AddressEditor';
 import { DateEditor } from './form/DateEditor';
@@ -111,7 +111,9 @@ export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
   // вместе с черновиком клиента (инвариант «ровно один основной» держит
   // репозиторий). Для нового клиента адреса появятся после его создания.
   const addressBook = useAddressBook(clientId);
-  const saveDateTitle = useSaveDateTitlePreset();
+  // ПЕРЕСМОТР (правка №6 EDIT-11, §5, вариант C): автосбор названий дат подчинён
+  // настройке показа внутри хука — выключенные подсказки гасят и запись.
+  const saveDateTitle = useAutoCollectDateTitlePreset();
 
   const key = draftKeyOf(clientId);
   const today = localToday();
@@ -245,6 +247,8 @@ export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
    */
   const rememberDateTitles = useCallback(
     async (current: ClientDraft) => {
+      // Вариант C (§5): при выключенном показе подсказок реестр не наполняется —
+      // гейт внутри `saveDateTitle`. Историю клиента это не затрагивает.
       const titles = new Set(
         current.dates.map((row) => row.title.trim()).filter((title) => title !== ''),
       );

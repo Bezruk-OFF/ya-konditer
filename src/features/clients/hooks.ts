@@ -24,8 +24,8 @@ import type {
   ClientSignificantDateEntry,
   ClientSignificantDateView,
 } from '@/data/repositories/clients';
-import type { PresetSuggestion } from '@/data/repositories/presets';
-import { useToday } from '@/features/orders/hooks';
+import type { PresetRenameResult, PresetSuggestion } from '@/data/repositories/presets';
+import { useSetting, useToday } from '@/features/orders/hooks';
 
 import { useClientsService, useClientsStore } from './CompositionProvider';
 import { selectClientRows } from './clientsList';
@@ -38,9 +38,11 @@ import {
   CLIENTS_LIST_KEY,
   CLIENTS_ORDERS_KEY,
   CLIENTS_SIGNIFICANT_DATES_KEY,
+  clientsPresetRowsKey,
   clientAddressesKey,
   clientKey,
 } from './keys';
+import type { PresetKind } from './keys';
 import type { ClientsStoreState } from './store';
 
 /** Метаданные ключа запроса, приведённые к флагам экрана. */
@@ -312,16 +314,24 @@ export function useSignificantDates(id: string | undefined): ClientSignificantDa
   return state.details[id]?.significantDates ?? [];
 }
 
-/** Подсказки названий значимых дат из сохранённых вариантов (решение №8). */
-export function useDateTitleSuggestions() {
+/**
+ * Подсказки названий значимых дат из сохранённых вариантов (решение №8).
+ *
+ * Правка №6 EDIT-11 (§6): единая точка гейта — при выключенном ключе
+ * `date_title_suggestions_enabled` возвращается пустой набор. Экран скрывает
+ * чипы сам (условие `length === 0`), а свободный ввод названия не зависит от
+ * флага, поэтому правок в редакторах не требуется.
+ */
+export function useDateTitleSuggestions(): PresetSuggestion[] {
   const api = useClientsStore();
   const state = useStore(api, (current) => current);
+  const enabled = useSetting('date_title_suggestions_enabled');
 
   useEffect(() => {
     void api.loadDateTitles();
   }, [api]);
 
-  return state.dateTitles;
+  return enabled ? state.dateTitles : [];
 }
 
 /**
@@ -368,16 +378,21 @@ export function useCalendarSignificantDates(enabled: boolean): {
  *
  * Закрытого справочника нет: список — только подсказка, отсортированная
  * репозиторием по частоте и свежести. Свободный ввод доступен всегда.
+ *
+ * Правка №6 EDIT-11 (§6): единая точка гейта — при выключенном ключе
+ * `reason_suggestions_enabled` возвращается пустой набор, поэтому блок
+ * «Сохранённые поводы» скрывается сам, а свободный ввод остаётся.
  */
 export function useReasonSuggestions(): PresetSuggestion[] {
   const api = useClientsStore();
   const state = useStore(api, (current) => current);
+  const enabled = useSetting('reason_suggestions_enabled');
 
   useEffect(() => {
     void api.loadReasonSuggestions();
   }, [api]);
 
-  return state.reasonSuggestions;
+  return enabled ? state.reasonSuggestions : [];
 }
 
 /**
@@ -415,6 +430,44 @@ export function useSaveDateTitlePreset(): (text: string) => Promise<void> {
       await api.loadDateTitles({ force: true });
     },
     [api, service],
+  );
+}
+
+/**
+ * Автосбор повода заказа при сохранении заказа (правка №6 EDIT-11, §5, вариант C).
+ *
+ * Автосбор остаётся включённым по умолчанию (решения №7–№8 этапа 3), но
+ * подчиняется настройке показа: при выключенном ключе
+ * `reason_suggestions_enabled` запись не выполняется — реестр не копится
+ * «вслепую». Явное действие [`useSaveReasonPreset`](#) (кнопка в форме клиента)
+ * флагом не гасится: это действие пользователя, а не подсказка (§6).
+ */
+export function useAutoCollectReasonPreset(): (text: string) => Promise<void> {
+  const enabled = useSetting('reason_suggestions_enabled');
+  const save = useSaveReasonPreset();
+  return useCallback(
+    async (text: string) => {
+      if (!enabled) return;
+      await save(text);
+    },
+    [enabled, save],
+  );
+}
+
+/**
+ * Автосбор названий значимых дат при сохранении клиента (правка №6 EDIT-11,
+ * §5, вариант C). При выключенном ключе `date_title_suggestions_enabled` запись
+ * не выполняется; явное действие [`useSaveDateTitlePreset`](#) не гасится.
+ */
+export function useAutoCollectDateTitlePreset(): (text: string) => Promise<void> {
+  const enabled = useSetting('date_title_suggestions_enabled');
+  const save = useSaveDateTitlePreset();
+  return useCallback(
+    async (text: string) => {
+      if (!enabled) return;
+      await save(text);
+    },
+    [enabled, save],
   );
 }
 
@@ -500,4 +553,90 @@ export function useReminderPermission() {
   }, [service]);
 
   return { request, busy };
+}
+
+/**
+ * Строки реестра подсказок для экрана управления (правка №6 EDIT-11, §7.4).
+ *
+ * Читаются вместе с архивными: экран показывает и архивные записи, чтобы их
+ * состояние было видно. Возвращается текущий список и состояние ключа, по
+ * которому экран различает «пусто», «грузим» и «ошибка».
+ */
+export function usePresetRows(kind: PresetKind): {
+  rows: PresetSuggestion[];
+  isLoading: boolean;
+  isStale: boolean;
+  isError: boolean;
+  error: unknown;
+  reload: () => Promise<void>;
+} {
+  const api = useClientsStore();
+  const state = useStore(api, (current) => current);
+
+  useEffect(() => {
+    void api.loadPresetRows(kind);
+  }, [api, kind]);
+
+  const info = queryInfo(state, clientsPresetRowsKey(kind));
+  const reload = useCallback(
+    () => api.loadPresetRows(kind, { force: true }),
+    [api, kind],
+  );
+
+  return {
+    rows: state.presetRows[kind] ?? [],
+    ...info,
+    reload,
+  };
+}
+
+/**
+ * Мутации реестра подсказок для экрана управления (правка №6 EDIT-11, §7.4).
+ *
+ * Тонкая обёртка над действиями стора: каждая операция после записи перечитывает
+ * подсказки и строки реестра (инвалидация по клиентскому префиксу). Защита от
+ * повторного submit — как у прочих мутаций фичи.
+ */
+export function usePresetMutations(): {
+  busy: boolean;
+  rename: (kind: PresetKind, id: string, text: string) => Promise<PresetRenameResult | undefined>;
+  archive: (kind: PresetKind, id: string) => Promise<void>;
+  create: (kind: PresetKind, text: string) => Promise<PresetSuggestion | undefined>;
+} {
+  const api = useClientsStore();
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+
+  const run = useCallback(
+    async <T,>(task: () => Promise<T>): Promise<T | undefined> => {
+      if (inFlight.current) return undefined;
+      inFlight.current = true;
+      setBusy(true);
+      try {
+        return await task();
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const rename = useCallback(
+    (kind: PresetKind, id: string, text: string) =>
+      run(() => api.renamePreset(kind, id, text)),
+    [api, run],
+  );
+
+  const archive = useCallback(
+    (kind: PresetKind, id: string) => run(() => api.archivePreset(kind, id)),
+    [api, run],
+  );
+
+  const create = useCallback(
+    (kind: PresetKind, text: string) => run(() => api.createPreset(kind, text)),
+    [api, run],
+  );
+
+  return { busy, rename, archive, create };
 }

@@ -14,7 +14,7 @@
 import { createTestContext } from '@/data/__tests__/support/node-sqlite';
 import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
-import { CLIENTS_SIGNIFICANT_DATES_KEY } from '../keys';
+import { CLIENTS_SIGNIFICANT_DATES_KEY, clientsPresetRowsKey } from '../keys';
 import type { ClientsService } from '../service';
 import { createClientsStore } from '../store';
 
@@ -180,6 +180,116 @@ describe('клиентский кэш: значимые даты', () => {
       expect(spy).toHaveBeenCalledTimes(1);
       expect(api.getState().significantDates).toHaveLength(1);
       spy.mockRestore();
+    } finally {
+      ctx.close();
+    }
+  });
+});
+
+/**
+ * Управление реестрами подсказок (правка №6 EDIT-11, §7.4).
+ *
+ * Проверяется связка «мутация реестра → инвалидация и перечитывание подсказок»:
+ * имя/наличие варианта входит и в подсказки мастера/формы, и в строки экрана
+ * управления, поэтому после rename/archive/create обе выборки обновляются.
+ */
+describe('клиентский кэш: управление реестрами подсказок', () => {
+  it('loadPresetRows читает строки с архивными и кладёт по ключу вида', async () => {
+    const ctx = createTestContext();
+    try {
+      const { api } = makeStore(ctx);
+
+      const active = await ctx.presets.saveReason('Активный');
+      const archived = await ctx.presets.saveReason('Архивный');
+      await ctx.presets.removeReason(archived.id);
+
+      await api.loadPresetRows('reason');
+
+      const rows = api.getState().presetRows.reason ?? [];
+      expect(rows.map((row) => row.id).sort()).toEqual([active.id, archived.id].sort());
+      expect(rows.find((row) => row.id === archived.id)?.archived).toBe(true);
+      expect(api.getState().queries[clientsPresetRowsKey('reason')]?.status).toBe('ready');
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('renamePreset после слияния обновляет подсказки и строки реестра', async () => {
+    const ctx = createTestContext();
+    try {
+      const { api } = makeStore(ctx);
+
+      await ctx.presets.saveReason('Юбилей');
+      const target = await ctx.presets.saveReason('Годовщина');
+
+      // Прогреваем подсказки и строки, чтобы проверить именно обновление.
+      await api.loadReasonSuggestions();
+      await api.loadPresetRows('reason');
+
+      const result = await api.renamePreset('reason', target.id, 'Юбилей');
+
+      expect(result.merged).toBe(true);
+      const suggestions = api.getState().reasonSuggestions;
+      expect(suggestions.map((row) => row.id)).toEqual([target.id]);
+      expect(suggestions[0]?.usageCount).toBe(2);
+      expect((api.getState().presetRows.reason ?? []).find((row) => row.id === target.id)?.usageCount).toBe(2);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('archivePreset убирает вариант из подсказок, но оставляет в строках реестра', async () => {
+    const ctx = createTestContext();
+    try {
+      const { api } = makeStore(ctx);
+
+      const preset = await ctx.presets.saveReason('Выписка');
+      await api.loadReasonSuggestions();
+      await api.loadPresetRows('reason');
+
+      await api.archivePreset('reason', preset.id);
+
+      expect(api.getState().reasonSuggestions).toEqual([]);
+      const rows = api.getState().presetRows.reason ?? [];
+      expect(rows.find((row) => row.id === preset.id)?.archived).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('createPreset добавляет вариант в подсказки и идемпотентно поднимает существующий', async () => {
+    const ctx = createTestContext();
+    try {
+      const { api } = makeStore(ctx);
+
+      const first = await api.createPreset('date-title', 'День рождения');
+      const second = await api.createPreset('date-title', '  ДЕНЬ  РОЖДЕНИЯ ');
+
+      expect(second?.id).toBe(first?.id);
+      const titles = api.getState().dateTitles;
+      expect(titles).toHaveLength(1);
+      expect(titles[0]?.usageCount).toBe(2);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('ошибка записи не меняет кэш (not_found при переименовании неизвестного id)', async () => {
+    const ctx = createTestContext();
+    try {
+      const { api } = makeStore(ctx);
+
+      const preset = await ctx.presets.saveReason('Повод');
+      await api.loadReasonSuggestions();
+      const before = api.getState().reasonSuggestions;
+
+      await expect(api.renamePreset('reason', 'нет-такого', 'Другое')).rejects.toMatchObject({
+        code: 'not_found',
+      });
+
+      // Кэш не изменился: подсказки те же (перечитывание не выполнялось).
+      expect(api.getState().reasonSuggestions).toEqual(before);
+      expect(api.getState().reasonSuggestions[0]?.id).toBe(preset.id);
     } finally {
       ctx.close();
     }

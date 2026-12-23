@@ -100,6 +100,13 @@ function AppScreens() {
             переход из шапки календаря не вёл в 404.
           */}
           <Stack.Screen name="calendar-settings" />
+          {/*
+            «Реестры подсказок» (правка №6 EDIT-11, §7.1–§7.2) — сосед профиля
+            в корневом стеке: поводы и названия дат правят редко, отдельной
+            вкладки они не заслуживают. Регистрация нужна, чтобы ссылка из
+            профиля (и «Управлять» из формы) не вела в 404.
+          */}
+          <Stack.Screen name="preset-registries" />
         </Stack>
       </SafeAreaProvider>
     </GestureHandlerRootView>
