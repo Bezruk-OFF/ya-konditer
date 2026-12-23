@@ -30,7 +30,9 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Карточка ингредиента (§7.2 `plans/STAGE-4-RECIPES.md`).
@@ -61,6 +63,9 @@ interface PendingPriceChange {
 }
 
 export default function IngredientScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -81,6 +86,9 @@ export default function IngredientScreen() {
 }
 
 function IngredientContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const params = useLocalSearchParams<{ id?: string }>();
   const id = params.id === undefined || params.id === '' ? null : params.id;
 
@@ -209,7 +217,7 @@ function IngredientContent() {
 
         {showInitialLoading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text style={styles.stateText}>Загружаем ингредиент…</Text>
           </View>
         ) : isError ? (
@@ -332,40 +340,47 @@ function IngredientContent() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  header: { gap: spacing.sm },
-  backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  updating: { fontSize: fontSize.small, color: palette.textMuted },
-  centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
-  stateText: { fontSize: fontSize.body, color: palette.textMuted },
-  name: { fontSize: fontSize.title, fontWeight: '700', color: palette.cocoa900 },
-  pack: { marginTop: spacing.xs, fontSize: fontSize.small, color: palette.cocoa700 },
-  priceRow: {
-    marginTop: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  priceLabel: { fontSize: fontSize.small, color: palette.textMuted },
-  supplier: { marginTop: spacing.sm, fontSize: fontSize.small, color: palette.textMuted },
-  archiveBadge: {
-    alignSelf: 'flex-start',
-    marginTop: spacing.md,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.border,
-  },
-  archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.textMuted },
-  blockTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  text: { marginTop: spacing.xs, fontSize: fontSize.body, lineHeight: 22, color: palette.cocoa700 },
-  inlineAction: { marginTop: spacing.md },
-  actions: { gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.sm },
+    backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    updating: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
+    stateText: { fontSize: fontSize.body, color: theme.palette.textMuted },
+    name: { fontSize: fontSize.title, fontWeight: '700', color: theme.palette.cocoa900 },
+    pack: { marginTop: spacing.xs, fontSize: fontSize.small, color: theme.palette.cocoa700 },
+    priceRow: {
+      marginTop: spacing.md,
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    priceLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    supplier: { marginTop: spacing.sm, fontSize: fontSize.small, color: theme.palette.textMuted },
+    archiveBadge: {
+      alignSelf: 'flex-start',
+      marginTop: spacing.md,
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      backgroundColor: theme.palette.surface,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+    },
+    archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.textMuted },
+    blockTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    text: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.cocoa700,
+    },
+    inlineAction: { marginTop: spacing.md },
+    actions: { gap: spacing.sm },
+  });

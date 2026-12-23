@@ -34,6 +34,7 @@ import type {
 import type { ClientOption, CreateClientInput } from '@/data/repositories/clients';
 import type { CreateProductInput, ProductOption } from '@/data/repositories/products';
 import type { SettingsKey, SettingsValues } from '@/data/settings';
+import type { ThemeMode, ThemeScheme } from '@/domain/theme';
 
 import { useOrdersService, useOrdersStore } from './CompositionProvider';
 import { calendarQueryKey, holidaysQueryKey, ordersQueryKey, todayQueryKey } from './keys';
@@ -330,6 +331,46 @@ export function useSettings() {
 export function useSetting<K extends SettingsKey>(key: K): SettingsValues[K] {
   const { values } = useSettings();
   return values[key];
+}
+
+/**
+ * Режим темы и светлая схема из снимка настроек (правка №3).
+ *
+ * Тонкая типизированная обёртка над [`useSetting`](hooks.ts:…): даёт узкие типы
+ * `ThemeMode`/`ThemeScheme` и один подписанный флаг загрузки, чтобы экран
+ * профиля и `ThemeProvider` не читали настройки напрямую (§2 п. 2 EDIT-8).
+ * Запись — через [`useSetTheme()`](hooks.ts:…), без второй копии источника.
+ */
+export function useThemeSettings(): {
+  mode: ThemeMode;
+  scheme: ThemeScheme;
+  loaded: boolean;
+} {
+  const { values, loaded } = useSettings();
+  return { mode: values.theme_mode, scheme: values.theme_scheme, loaded };
+}
+
+/**
+ * Запись режима и/или светлой схемы темы (правка №3).
+ *
+ * Оборачивает `api.setSetting` без новой логики: снимок настроек обновляется
+ * сразу, поэтому `ThemeProvider` перекрашивает приложение без перезапуска.
+ * Ошибка записи пробрасывается наверх (экран профиля показывает сообщение и
+ * не сбрасывает выбор, §4.4 EDIT-8).
+ */
+export function useSetTheme(): {
+  setMode: (mode: ThemeMode) => Promise<void>;
+  setScheme: (scheme: ThemeScheme) => Promise<void>;
+} {
+  const api = useOrdersStore();
+
+  const setMode = useCallback((mode: ThemeMode) => api.setSetting('theme_mode', mode), [api]);
+  const setScheme = useCallback(
+    (scheme: ThemeScheme) => api.setSetting('theme_scheme', scheme),
+    [api],
+  );
+
+  return { setMode, setScheme };
 }
 
 /** Поиск клиентов и быстрое создание с обновлением вариантов. */

@@ -2,7 +2,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import type { ClientRow } from '../clientsList';
 import { ordersCountLabel } from '../clientsList';
@@ -27,6 +29,9 @@ export type ClientListItemProps = {
 };
 
 export function ClientListItem({ client, onPress }: ClientListItemProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Card onPress={onPress === undefined ? undefined : () => onPress(client.id)}>
       <View style={styles.row}>
@@ -51,11 +56,13 @@ export function ClientListItem({ client, onPress }: ClientListItemProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
-  info: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  name: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  phone: { fontSize: fontSize.small, color: palette.cocoa700 },
-  money: { alignItems: 'flex-end', gap: spacing.xs, maxWidth: '45%' },
-  moneyLabel: { fontSize: fontSize.caption, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
+    info: { flex: 1, gap: spacing.xs, minWidth: 0 },
+    name: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    phone: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+    money: { alignItems: 'flex-end', gap: spacing.xs, maxWidth: '45%' },
+    moneyLabel: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+  });

@@ -24,7 +24,9 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { DatePicker } from '@/ui/DatePicker';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Экран «Заказы» — пункт 3 плана и §5 `plans/STAGE-2-ORDERS.md`.
@@ -76,6 +78,9 @@ function readErrorDescription(error: unknown): string {
 
 /** На web без доступного SQLite показываем честное «данные недоступны». */
 export default function OrdersScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -96,6 +101,9 @@ export default function OrdersScreen() {
 }
 
 function OrdersContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказка поиска — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, ORDER_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_ORDER_ROUTE);
@@ -220,7 +228,7 @@ function OrdersContent() {
         <TextInput
           accessibilityLabel="Поиск по клиенту"
           placeholder="Поиск: имя или телефон"
-          placeholderTextColor={palette.textMuted}
+          placeholderTextColor={theme.palette.textMuted}
           value={queryInput}
           onChangeText={handleQueryChange}
           style={styles.input}
@@ -264,6 +272,9 @@ function OrdersListBody({
   onCreate: () => void;
   onReset: () => void;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const api = useOrdersStore();
   const page1Filters = useMemo(() => ({ ...baseFilters, page: 1 }), [baseFilters]);
   const page1Key = ordersQueryKey(page1Filters);
@@ -342,7 +353,7 @@ function OrdersListBody({
       ListEmptyComponent={
         showInitialLoading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text style={styles.stateText}>Загружаем заказы…</Text>
           </View>
         ) : isError ? (
@@ -412,6 +423,9 @@ function StatusChip({
   selected: boolean;
   onPress: () => void;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -433,51 +447,67 @@ function OrderRow({ order, onPress }: { order: OrderSummary; onPress?: (id: stri
 }
 
 function OrderSeparator() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   return <View style={styles.separator} />;
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  panel: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  body: { flex: 1 },
-  content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
-  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
-  reset: { color: palette.cocoa500, fontSize: fontSize.body, fontWeight: '600' },
-  input: {
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    color: palette.cocoa900,
-    fontSize: fontSize.body,
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  chip: {
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.pill,
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  chipSelected: { backgroundColor: palette.caramelSoft, borderColor: palette.caramel },
-  chipLabel: { color: palette.cocoa700, fontSize: fontSize.small, fontWeight: '600' },
-  chipLabelSelected: { color: palette.cocoa900 },
-  periodRow: { flexDirection: 'row', alignItems: 'flex-start', flexWrap: 'wrap', gap: spacing.sm },
-  periodField: { flexGrow: 1, flexBasis: 128, minWidth: 0 },
-  filterError: { color: palette.danger, fontSize: fontSize.caption },
-  updating: { color: palette.textMuted, fontSize: fontSize.small, paddingBottom: spacing.sm },
-  centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxl },
-  stateCard: { gap: spacing.sm },
-  stateText: { color: palette.cocoa700, fontSize: fontSize.body, lineHeight: 22 },
-  errorTitle: { color: palette.danger, fontSize: fontSize.subtitle, fontWeight: '600' },
-  separator: { height: spacing.sm },
-  footer: { gap: spacing.md, paddingTop: spacing.md },
-  footerText: { color: palette.textMuted, fontSize: fontSize.small, textAlign: 'center' },
-  fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    panel: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
+    titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    body: { flex: 1 },
+    content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
+    title: { color: theme.palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
+    reset: { color: theme.palette.cocoa500, fontSize: fontSize.body, fontWeight: '600' },
+    input: {
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.body,
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    chip: {
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.pill,
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.lg,
+    },
+    chipSelected: {
+      backgroundColor: theme.palette.caramelSoft,
+      borderColor: theme.palette.caramel,
+    },
+    chipLabel: { color: theme.palette.cocoa700, fontSize: fontSize.small, fontWeight: '600' },
+    chipLabelSelected: { color: theme.palette.cocoa900 },
+    periodRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    periodField: { flexGrow: 1, flexBasis: 128, minWidth: 0 },
+    filterError: { color: theme.palette.danger, fontSize: fontSize.caption },
+    updating: {
+      color: theme.palette.textMuted,
+      fontSize: fontSize.small,
+      paddingBottom: spacing.sm,
+    },
+    centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxl },
+    stateCard: { gap: spacing.sm },
+    stateText: { color: theme.palette.cocoa700, fontSize: fontSize.body, lineHeight: 22 },
+    errorTitle: { color: theme.palette.danger, fontSize: fontSize.subtitle, fontWeight: '600' },
+    separator: { height: spacing.sm },
+    footer: { gap: spacing.md, paddingTop: spacing.md },
+    footerText: { color: theme.palette.textMuted, fontSize: fontSize.small, textAlign: 'center' },
+    fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
+  });

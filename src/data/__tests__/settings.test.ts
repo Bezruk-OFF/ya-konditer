@@ -43,6 +43,8 @@ describe('реестр настроек: дефолты', () => {
       prepayment_threshold: 50,
       prepayment_threshold_mode: 'percent',
       prepayment_threshold_amount: 0,
+      theme_mode: 'system',
+      theme_scheme: 'cocoa',
       tax_in_net_profit: true,
       labor_rate_per_hour: 0,
       target_margin_percent: 30,
@@ -536,6 +538,8 @@ describe('демо-значения seed — корректные переопр
       ['prepayment_threshold', '50'],
       ['prepayment_threshold_mode', 'percent'],
       ['prepayment_threshold_amount', '0'],
+      ['theme_mode', 'system'],
+      ['theme_scheme', 'cocoa'],
       ['order_reminders_prompted', 'false'],
       ['onboarding_completed', 'false'],
     ];
@@ -563,6 +567,8 @@ describe('демо-значения seed — корректные переопр
       prepayment_threshold: 50,
       prepayment_threshold_mode: 'percent',
       prepayment_threshold_amount: 0,
+      theme_mode: 'system',
+      theme_scheme: 'cocoa',
       order_reminders_prompted: false,
       onboarding_completed: false,
     });
@@ -653,6 +659,114 @@ describe('правка №5: режим порога предоплаты', () =
       { key: 'prepayment_threshold_amount', value: '250000' },
       { key: 'prepayment_threshold_mode', value: 'amount' },
     ]);
+
+    ctx.close();
+  });
+});
+
+describe('правка №3: режим темы и светлая схема', () => {
+  it('читает дефолты system/cocoa без записи в базу', async () => {
+    const ctx = createTestContext();
+
+    expect(await ctx.settings.get('theme_mode')).toBe('system');
+    expect(await ctx.settings.get('theme_scheme')).toBe('cocoa');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+
+    // Дефолты не засеваются: база осталась пустой.
+    const rows = ctx.raw.prepare('SELECT COUNT(*) AS count FROM settings').get() as {
+      count: number;
+    };
+    expect(rows.count).toBe(0);
+
+    ctx.close();
+  });
+
+  it('разбирает известные значения режима и схемы', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('theme_mode', 'dark', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('theme_scheme', 'mint', '2026-12-05T10:00:00.000Z');
+
+    expect(await ctx.settings.get('theme_mode')).toBe('dark');
+    expect(await ctx.settings.get('theme_scheme')).toBe('mint');
+
+    ctx.close();
+  });
+
+  it('неизвестный режим даёт дефолт system и диагностику, не перезаписывая строку', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('theme_mode', 'auto', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.theme_mode).toBe('system');
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('theme_mode');
+
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('theme_mode') as { value: string };
+    expect(stored.value).toBe('auto');
+
+    ctx.close();
+  });
+
+  it('неизвестная схема даёт дефолт cocoa и диагностику, не перезаписывая строку', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('theme_scheme', 'neon', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.theme_scheme).toBe('cocoa');
+    expect(snapshot.issues.map((issue) => issue.key)).toContain('theme_scheme');
+
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('theme_scheme') as { value: string };
+    expect(stored.value).toBe('neon');
+
+    ctx.close();
+  });
+
+  it('сериализует режим и схему строками и переживает round-trip', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('theme_mode', 'light');
+    await ctx.settings.set('theme_scheme', 'berry');
+
+    const rows = ctx.raw
+      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?) ORDER BY key')
+      .all('theme_mode', 'theme_scheme') as { key: string; value: string }[];
+
+    expect(rows).toEqual([
+      { key: 'theme_mode', value: 'light' },
+      { key: 'theme_scheme', value: 'berry' },
+    ]);
+
+    expect(await ctx.settings.get('theme_mode')).toBe('light');
+    expect(await ctx.settings.get('theme_scheme')).toBe('berry');
+
+    ctx.close();
+  });
+
+  it('отклоняет неизвестные значения при записи', async () => {
+    const ctx = createTestContext();
+
+    await expect(ctx.settings.set('theme_mode', 'auto' as never)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    await expect(ctx.settings.set('theme_scheme', 'neon' as never)).rejects.toMatchObject({
+      code: 'validation',
+    });
 
     ctx.close();
   });

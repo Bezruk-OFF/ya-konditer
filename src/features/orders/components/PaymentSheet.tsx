@@ -8,7 +8,9 @@ import { PAYMENT_METHODS } from '@/data/schema';
 import type { PaymentMethod } from '@/data/schema';
 import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { parsePaymentAmount, previewPaymentBalance } from '../orderCard';
 import { formatDateTime } from '@/lib/dates';
@@ -76,6 +78,9 @@ function PaymentForm({
   onClose,
   onSubmit,
 }: Omit<PaymentSheetProps, 'visible'>) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказки полей — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const [amount, setAmount] = useState(() => initialAmount(due));
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [note, setNote] = useState('');
@@ -113,7 +118,7 @@ function PaymentForm({
           <TextInput
             accessibilityLabel="Сумма оплаты"
             placeholder="Например, 500"
-            placeholderTextColor={palette.textMuted}
+            placeholderTextColor={theme.palette.textMuted}
             value={amount}
             onChangeText={setAmount}
             keyboardType="decimal-pad"
@@ -156,7 +161,7 @@ function PaymentForm({
           <TextInput
             accessibilityLabel="Заметка к платежу"
             placeholder="Комментарий"
-            placeholderTextColor={palette.textMuted}
+            placeholderTextColor={theme.palette.textMuted}
             value={note}
             onChangeText={setNote}
             style={styles.input}
@@ -195,53 +200,58 @@ export function paymentMomentLabel(value: string): string {
   return formatDateTime(value);
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: palette.overlay,
-  },
-  sheet: {
-    backgroundColor: palette.background,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-    gap: spacing.sm,
-  },
-  title: { fontSize: fontSize.subtitle, fontWeight: '700', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  label: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.small,
-    fontWeight: '600',
-    color: palette.cocoa700,
-  },
-  input: {
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    color: palette.cocoa900,
-    fontSize: fontSize.body,
-    minHeight: hitSlopSize,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  inputError: { borderColor: palette.danger },
-  error: { fontSize: fontSize.small, color: palette.danger },
-  methods: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  method: {
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.pill,
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-  },
-  methodSelected: { backgroundColor: palette.caramelSoft, borderColor: palette.caramel },
-  methodLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  methodLabelSelected: { color: palette.cocoa900 },
-  actions: { marginTop: spacing.md, gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      justifyContent: 'flex-end',
+      backgroundColor: theme.palette.overlay,
+    },
+    sheet: {
+      backgroundColor: theme.palette.background,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      padding: spacing.lg,
+      paddingBottom: spacing.xxl,
+      gap: spacing.sm,
+    },
+    title: { fontSize: fontSize.subtitle, fontWeight: '700', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    label: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+    input: {
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.body,
+      minHeight: hitSlopSize,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    inputError: { borderColor: theme.palette.danger },
+    error: { fontSize: fontSize.small, color: theme.palette.danger },
+    methods: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    method: {
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.pill,
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.lg,
+    },
+    methodSelected: {
+      backgroundColor: theme.palette.caramelSoft,
+      borderColor: theme.palette.caramel,
+    },
+    methodLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    methodLabelSelected: { color: theme.palette.cocoa900 },
+    actions: { marginTop: spacing.md, gap: spacing.sm },
+  });

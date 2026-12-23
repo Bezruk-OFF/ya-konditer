@@ -30,7 +30,9 @@ import { Card } from '@/ui/Card';
 import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Экран «Каталог» — §7 `plans/STAGE-3-CLIENTS.md`.
@@ -67,6 +69,9 @@ function hasRoute(node: RouteNode | null, path: string): boolean {
 
 /** На web без доступного SQLite показываем честное «данные недоступны». */
 export default function CatalogScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -87,6 +92,9 @@ export default function CatalogScreen() {
 }
 
 function CatalogContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказка поиска — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, PRODUCT_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_PRODUCT_ROUTE);
@@ -189,7 +197,7 @@ function CatalogContent() {
         <TextInput
           accessibilityLabel="Поиск изделия по названию, категории или описанию"
           placeholder="Поиск: название, категория, описание"
-          placeholderTextColor={palette.textMuted}
+          placeholderTextColor={theme.palette.textMuted}
           value={queryInput}
           onChangeText={handleQueryChange}
           style={styles.input}
@@ -243,7 +251,7 @@ function CatalogContent() {
         ListEmptyComponent={
           showInitialLoading ? (
             <View style={styles.centered}>
-              <ActivityIndicator color={palette.cocoa500} />
+              <ActivityIndicator color={theme.palette.cocoa500} />
               <Text style={styles.stateText}>Загружаем каталог…</Text>
             </View>
           ) : isError ? (
@@ -370,6 +378,8 @@ function filteringEmpty(status: CatalogStatus, searching: boolean, category: str
 
 /** Промежуток между карточками: списку нужен воздух. */
 function ProductSeparator() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   return <View style={styles.separator} />;
 }
 
@@ -383,6 +393,9 @@ function SheetOption({
   selected: boolean;
   onPress: () => void;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -407,67 +420,76 @@ function SheetOption({
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  panel: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  backButton: { minHeight: 44, justifyContent: 'center', alignItems: 'flex-start' },
-  reset: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  headerLink: { fontSize: fontSize.body, fontWeight: '600', color: palette.caramel },
-  titleActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
-  input: {
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    color: palette.cocoa900,
-    fontSize: fontSize.body,
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  body: { flex: 1 },
-  content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
-  updating: { color: palette.textMuted, fontSize: fontSize.small, paddingBottom: spacing.sm },
-  centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxl },
-  stateCard: { gap: spacing.sm },
-  stateText: { color: palette.cocoa700, fontSize: fontSize.body, lineHeight: 22 },
-  errorTitle: { color: palette.danger, fontSize: fontSize.subtitle, fontWeight: '600' },
-  separator: { height: spacing.sm },
-  footerText: {
-    color: palette.textMuted,
-    fontSize: fontSize.small,
-    textAlign: 'center',
-    paddingTop: spacing.md,
-  },
-  fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
-  sheetList: { gap: spacing.sm },
-  sheetScroll: { maxHeight: 360 },
-  sheetEmpty: { fontSize: fontSize.body, lineHeight: 22, color: palette.textMuted },
-  sheetOption: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-  },
-  sheetOptionSelected: { borderColor: palette.caramel, backgroundColor: palette.caramelSoft },
-  sheetOptionPressed: { opacity: 0.75 },
-  sheetOptionLabel: { flexShrink: 1, fontSize: fontSize.body, color: palette.cocoa900 },
-  sheetOptionLabelSelected: { fontWeight: '600' },
-  sheetOptionMark: { fontSize: fontSize.body, color: palette.cocoa700 },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    panel: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    title: { color: theme.palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    backButton: { minHeight: 44, justifyContent: 'center', alignItems: 'flex-start' },
+    reset: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    headerLink: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.caramel },
+    titleActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+    input: {
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.body,
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    body: { flex: 1 },
+    content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
+    updating: {
+      color: theme.palette.textMuted,
+      fontSize: fontSize.small,
+      paddingBottom: spacing.sm,
+    },
+    centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxl },
+    stateCard: { gap: spacing.sm },
+    stateText: { color: theme.palette.cocoa700, fontSize: fontSize.body, lineHeight: 22 },
+    errorTitle: { color: theme.palette.danger, fontSize: fontSize.subtitle, fontWeight: '600' },
+    separator: { height: spacing.sm },
+    footerText: {
+      color: theme.palette.textMuted,
+      fontSize: fontSize.small,
+      textAlign: 'center',
+      paddingTop: spacing.md,
+    },
+    fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
+    sheetList: { gap: spacing.sm },
+    sheetScroll: { maxHeight: 360 },
+    sheetEmpty: { fontSize: fontSize.body, lineHeight: 22, color: theme.palette.textMuted },
+    sheetOption: {
+      minHeight: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      backgroundColor: theme.palette.surface,
+    },
+    sheetOptionSelected: {
+      borderColor: theme.palette.caramel,
+      backgroundColor: theme.palette.caramelSoft,
+    },
+    sheetOptionPressed: { opacity: 0.75 },
+    sheetOptionLabel: { flexShrink: 1, fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    sheetOptionLabelSelected: { fontWeight: '600' },
+    sheetOptionMark: { fontSize: fontSize.body, color: theme.palette.cocoa700 },
+  });

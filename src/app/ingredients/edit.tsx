@@ -5,7 +5,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import { IngredientForm } from '@/features/recipes/components/IngredientForm';
 import { EmptyState } from '@/ui/EmptyState';
-import { palette, spacing } from '@/ui/theme';
+import { spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Маршрут редактирования ингредиента (§7.2 `plans/STAGE-4-RECIPES.md`).
@@ -15,6 +17,8 @@ import { palette, spacing } from '@/ui/theme';
  * выход к справочнику.
  */
 export default function EditIngredientRoute() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ id?: string }>();
   const id = params.id === undefined || params.id === '' ? null : params.id;
 
@@ -50,11 +54,13 @@ export default function EditIngredientRoute() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: spacing.lg,
-    backgroundColor: palette.background,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: spacing.lg,
+      backgroundColor: theme.palette.background,
+    },
+  });

@@ -37,7 +37,10 @@ import {
   type CalendarDayLoad,
   type CalendarLoadCategory,
 } from '@/features/orders/calendar';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import type { Palette } from '@/domain/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /** Символьные метки категорий загрузки: компактнее слов в узкой ячейке. */
 export const LOAD_MARKS: Record<CalendarLoadCategory, string> = {
@@ -69,13 +72,22 @@ export const LEGEND_LOAD_CATEGORIES: readonly CalendarLoadCategory[] = [
   'overloaded',
 ];
 
-/** Мягкие фоновые тона категорий загрузки. Не пересекаются с выходными. */
-export const LOAD_COLORS: Record<CalendarLoadCategory, string> = {
-  empty: palette.surfaceMuted,
-  available: palette.successSoft,
-  full: palette.warningSoft,
-  overloaded: palette.dangerSoft,
-};
+/**
+ * Мягкие фоновые тона категорий загрузки. Не пересекаются с выходными.
+ *
+ * ПЕРЕСМОТР (правка №3, EDIT-8 §5.2). Прежний статический `LOAD_COLORS`
+ * брал цвета из статической палитры и «замерзал» на светлой теме. Теперь
+ * цвета строятся из runtime-палитры: функция принимает `palette`
+ * текущей темы, поэтому ячейки календаря и легенда остаются темизированными.
+ */
+export function loadColors(palette: Palette): Record<CalendarLoadCategory, string> {
+  return {
+    empty: palette.surfaceMuted,
+    available: palette.successSoft,
+    full: palette.warningSoft,
+    overloaded: palette.dangerSoft,
+  };
+}
 
 /**
  * ТОЧКА РАЗВИЛКИ R1 (§8 `plans/EDIT-7-CALENDAR-SETTINGS.md`) — НЕ фиксируется.
@@ -125,8 +137,12 @@ export function formatDayCount(load: CalendarDayLoad | undefined): string {
 
 /** Цветной образец метки загрузки — общий для легенды и примеров в настройках. */
 export function CalendarLoadSwatch({ category }: { category: CalendarLoadCategory }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): цвета — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+
   return (
-    <View style={[styles.swatch, { backgroundColor: LOAD_COLORS[category] }]}>
+    <View style={[styles.swatch, { backgroundColor: loadColors(theme.palette)[category] }]}>
       <Text style={styles.mark} accessible={false} aria-hidden importantForAccessibility="no">
         {LOAD_MARKS[category]}
       </Text>
@@ -142,6 +158,9 @@ export function CalendarLoadSwatch({ category }: { category: CalendarLoadCategor
  * дублировались.
  */
 export function CalendarLoadLegend({ variant = 'compact', style }: CalendarLoadLegendProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View
       style={[styles.legend, variant === 'full' ? styles.legendFull : styles.legendCompact, style]}
@@ -161,32 +180,34 @@ export function CalendarLoadLegend({ variant = 'compact', style }: CalendarLoadL
   );
 }
 
-const styles = StyleSheet.create({
-  legend: { flexDirection: 'row', gap: spacing.md },
-  /**
-   * Полный вариант (настройки календаря): широкая карточка, подсказки могут
-   * переноситься на вторую строку — это допустимо.
-   */
-  legendFull: { flexWrap: 'wrap', gap: spacing.lg },
-  /**
-   * Компактный вариант (под сеткой календаря): A3, РЕВИЗИЯ 3 — легенда должна
-   * укладываться ровно в одну строку. После сокращения до трёх подсказок (A1)
-   * и отказа от запрета переноса она помещается целиком; `nowrap` гарантирует
-   * одна строку даже при крупном системном шрифте.
-   */
-  legendCompact: { flexWrap: 'nowrap' },
-  item: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
-  text: { color: palette.cocoa700, fontSize: fontSize.small, flexShrink: 1 },
-  textFull: { color: palette.cocoa900, fontSize: fontSize.body },
-  swatch: {
-    minWidth: spacing.lg,
-    minHeight: spacing.lg,
-    paddingHorizontal: spacing.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-  },
-  mark: { color: palette.cocoa700, fontSize: fontSize.caption },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    legend: { flexDirection: 'row', gap: spacing.md },
+    /**
+     * Полный вариант (настройки календаря): широкая карточка, подсказки могут
+     * переноситься на вторую строку — это допустимо.
+     */
+    legendFull: { flexWrap: 'wrap', gap: spacing.lg },
+    /**
+     * Компактный вариант (под сеткой календаря): A3, РЕВИЗИЯ 3 — легенда должна
+     * укладываться ровно в одну строку. После сокращения до трёх подсказок (A1)
+     * и отказа от запрета переноса она помещается целиком; `nowrap` гарантирует
+     * одна строку даже при крупном системном шрифте.
+     */
+    legendCompact: { flexWrap: 'nowrap' },
+    item: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
+    text: { color: theme.palette.cocoa700, fontSize: fontSize.small, flexShrink: 1 },
+    textFull: { color: theme.palette.cocoa900, fontSize: fontSize.body },
+    swatch: {
+      minWidth: spacing.lg,
+      minHeight: spacing.lg,
+      paddingHorizontal: spacing.xs,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+    },
+    mark: { color: theme.palette.cocoa700, fontSize: fontSize.caption },
+  });

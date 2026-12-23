@@ -6,7 +6,9 @@ import { Card } from '@/ui/Card';
 import { Field, type FieldProps } from '@/ui/Field';
 import { MoneyText } from '@/ui/MoneyText';
 import { TimeField } from '@/ui/TimeField';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 import { editDraftAddressText, type OrderDraft } from '../../orderWizard';
 
 export function DraftField({
@@ -105,6 +107,9 @@ export function WizardSection({
   description?: string;
   children: ReactNode;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Card>
       <View style={styles.stack}>
@@ -119,6 +124,8 @@ export function WizardSection({
 }
 
 export function WizardError({ message }: { message?: string | null }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   return message ? (
     <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
       {message}
@@ -127,6 +134,8 @@ export function WizardError({ message }: { message?: string | null }) {
 }
 
 export function WizardHint({ children }: { children: ReactNode }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   return <Text style={styles.hint}>{children}</Text>;
 }
 
@@ -147,6 +156,9 @@ export function LabeledChoices<T extends string>({
   disabled?: boolean;
   error?: string;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.group} accessibilityRole="radiogroup" accessibilityLabel={label}>
       <Text style={styles.label}>{label}</Text>
@@ -186,6 +198,9 @@ export function Choice({
   radio?: boolean;
   fullWidth?: boolean;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Pressable
       ref={triggerRef}
@@ -219,6 +234,8 @@ export function AmountRow({
   value: number | null;
   emphasis?: boolean;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const style: TextStyle = emphasis ? styles.amountStrong : styles.amount;
   return (
     <View style={styles.amountRow}>
@@ -234,37 +251,39 @@ export function AmountRow({
   );
 }
 
-const styles = StyleSheet.create({
-  stack: { gap: spacing.md },
-  title: { color: palette.cocoa900, fontWeight: '700', fontSize: fontSize.subtitle },
-  label: { color: palette.cocoa900, fontWeight: '600', fontSize: fontSize.small },
-  hint: { color: palette.cocoa700, fontSize: fontSize.small },
-  error: { color: palette.danger, fontSize: fontSize.small },
-  group: { gap: spacing.sm },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  choice: {
-    minHeight: hitSlopSize,
-    minWidth: hitSlopSize,
-    maxWidth: '100%',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.md,
-  },
-  fullWidth: { alignSelf: 'stretch' },
-  selected: { backgroundColor: palette.caramelSoft, borderColor: palette.caramel },
-  dimmed: { opacity: 0.68 },
-  amountRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  amount: { color: palette.cocoa700, fontSize: fontSize.body },
-  amountStrong: { color: palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '700' },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    stack: { gap: spacing.md },
+    title: { color: theme.palette.cocoa900, fontWeight: '700', fontSize: fontSize.subtitle },
+    label: { color: theme.palette.cocoa900, fontWeight: '600', fontSize: fontSize.small },
+    hint: { color: theme.palette.cocoa700, fontSize: fontSize.small },
+    error: { color: theme.palette.danger, fontSize: fontSize.small },
+    group: { gap: spacing.sm },
+    choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    choice: {
+      minHeight: hitSlopSize,
+      minWidth: hitSlopSize,
+      maxWidth: '100%',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.md,
+    },
+    fullWidth: { alignSelf: 'stretch' },
+    selected: { backgroundColor: theme.palette.caramelSoft, borderColor: theme.palette.caramel },
+    dimmed: { opacity: 0.68 },
+    amountRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    amount: { color: theme.palette.cocoa700, fontSize: fontSize.body },
+    amountStrong: { color: theme.palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '700' },
+  });

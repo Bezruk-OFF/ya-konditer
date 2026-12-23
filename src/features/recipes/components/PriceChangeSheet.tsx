@@ -5,7 +5,9 @@ import type { Unit } from '@/domain/units';
 import { Button } from '@/ui/Button';
 import { MoneyText } from '@/ui/MoneyText';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { baseUnitLabel, recipesCountLabel } from '../ingredientLabels';
 
@@ -54,6 +56,8 @@ export function PriceChangeSheet({
   onConfirm,
   onCancel,
 }: PriceChangeSheetProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const changed = oldBaseUnitPrice !== newBaseUnitPrice;
   const hasImpact = impact.length > 0;
 
@@ -76,9 +80,7 @@ export function PriceChangeSheet({
         <Text style={styles.name}>{ingredientName}</Text>
 
         <View style={styles.priceRow}>
-          <Text style={styles.priceLabel}>
-            Цена за 1 {baseUnitLabel(unit)} (справочно)
-          </Text>
+          <Text style={styles.priceLabel}>Цена за 1 {baseUnitLabel(unit)} (справочно)</Text>
           <View style={styles.priceValues}>
             <MoneyText value={oldBaseUnitPrice} tone="muted" />
             <Text style={styles.arrow} accessibilityLabel="изменится на">
@@ -136,41 +138,48 @@ export function PriceChangeSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  stack: { gap: spacing.md },
-  footer: { gap: spacing.sm },
-  name: { fontSize: fontSize.subtitle, fontWeight: '700', color: palette.cocoa900 },
-  priceRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: palette.surfaceMuted,
-  },
-  priceLabel: { fontSize: fontSize.small, color: palette.cocoa700 },
-  priceValues: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: spacing.sm,
-  },
-  arrow: { fontSize: fontSize.body, color: palette.textMuted },
-  sectionTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  list: { gap: spacing.sm },
-  costRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.border,
-  },
-  costName: { flexShrink: 1, fontSize: fontSize.body, color: palette.cocoa900, minWidth: 0 },
-  hint: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  note: { fontSize: fontSize.small, color: palette.cocoa700, lineHeight: 20 },
-  error: { fontSize: fontSize.small, color: palette.danger },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    stack: { gap: spacing.md },
+    footer: { gap: spacing.sm },
+    name: { fontSize: fontSize.subtitle, fontWeight: '700', color: theme.palette.cocoa900 },
+    priceRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: theme.palette.surfaceMuted,
+    },
+    priceLabel: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+    priceValues: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: spacing.sm,
+    },
+    arrow: { fontSize: fontSize.body, color: theme.palette.textMuted },
+    sectionTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    list: { gap: spacing.sm },
+    costRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingVertical: spacing.xs,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.palette.border,
+    },
+    costName: {
+      flexShrink: 1,
+      fontSize: fontSize.body,
+      color: theme.palette.cocoa900,
+      minWidth: 0,
+    },
+    hint: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    note: { fontSize: fontSize.small, color: theme.palette.cocoa700, lineHeight: 20 },
+    error: { fontSize: fontSize.small, color: theme.palette.danger },
+  });

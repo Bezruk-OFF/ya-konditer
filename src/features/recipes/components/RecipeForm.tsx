@@ -22,7 +22,9 @@ import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
 import { Field } from '@/ui/Field';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { useRecipe, useSaveRecipe } from '../hooks';
 import { recipesReadError, recipesWriteError } from '../recipesMessages';
@@ -63,6 +65,8 @@ export type RecipeFormProps = {
 };
 
 export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const { recipe, isError, error, settled, reload } = useRecipe(productId);
   const { submit, busy } = useSaveRecipe();
   const settings = useSettings();
@@ -450,6 +454,9 @@ function BreakdownRow({
   value: number;
   emphasis?: boolean;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.breakdownRow}>
       {/*
@@ -470,42 +477,44 @@ function BreakdownRow({
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  keyboard: { flex: 1 },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  header: { gap: spacing.xs },
-  backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  subtitle: { fontSize: fontSize.small, color: palette.textMuted },
-  text: { fontSize: fontSize.body, lineHeight: 22, color: palette.cocoa700 },
-  errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.danger },
-  blockTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  error: { fontSize: fontSize.small, color: palette.danger },
-  items: { gap: spacing.md },
-  fieldsRow: { flexDirection: 'row', gap: spacing.md },
-  fieldGrow: { flex: 1, minWidth: 0 },
-  group: { gap: spacing.sm },
-  groupLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  breakdown: { gap: spacing.sm, marginTop: spacing.sm },
-  breakdownRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  breakdownLabel: { fontSize: fontSize.body, color: palette.cocoa700 },
-  breakdownStrong: { fontSize: fontSize.body, fontWeight: '700', color: palette.cocoa900 },
-  breakdownLabelText: { flexShrink: 1, minWidth: 0 },
-  recommended: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: palette.border,
-    gap: spacing.xs,
-  },
-  recommendedLabel: { fontSize: fontSize.small, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    keyboard: { flex: 1 },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.xs },
+    backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    subtitle: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    text: { fontSize: fontSize.body, lineHeight: 22, color: theme.palette.cocoa700 },
+    errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.danger },
+    blockTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    error: { fontSize: fontSize.small, color: theme.palette.danger },
+    items: { gap: spacing.md },
+    fieldsRow: { flexDirection: 'row', gap: spacing.md },
+    fieldGrow: { flex: 1, minWidth: 0 },
+    group: { gap: spacing.sm },
+    groupLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    breakdown: { gap: spacing.sm, marginTop: spacing.sm },
+    breakdownRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    breakdownLabel: { fontSize: fontSize.body, color: theme.palette.cocoa700 },
+    breakdownStrong: { fontSize: fontSize.body, fontWeight: '700', color: theme.palette.cocoa900 },
+    breakdownLabelText: { flexShrink: 1, minWidth: 0 },
+    recommended: {
+      marginTop: spacing.md,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: theme.palette.border,
+      gap: spacing.xs,
+    },
+    recommendedLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
+  });

@@ -3,7 +3,9 @@ import { StyleSheet, Switch, Text, View } from 'react-native';
 import type { ClientSignificantDateView } from '@/data/repositories/clients';
 import { DatePicker } from '@/ui/DatePicker';
 import { Field } from '@/ui/Field';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { DATE_REPEAT_LABELS, occurrenceLabel } from '../../clientDetail';
 import type { DateDraft } from '../../clientDraft';
@@ -52,6 +54,9 @@ export function DateEditor({
   onEnableReminder,
   onDisableReminder,
 }: DateEditorProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Значимые даты</Text>
@@ -156,29 +161,31 @@ export function DateEditor({
   );
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.sm },
-  sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.cocoa700, lineHeight: 20 },
-  empty: { fontSize: fontSize.small, color: palette.textMuted },
-  card: {
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-  },
-  suggestions: { gap: spacing.xs },
-  suggestionLabel: { fontSize: fontSize.caption, color: palette.textMuted },
-  suggestionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: 44,
-  },
-  switchLabel: { flexShrink: 1, fontSize: fontSize.body, color: palette.cocoa900 },
-  controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    section: { gap: spacing.sm },
+    sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.cocoa700, lineHeight: 20 },
+    empty: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    card: {
+      gap: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      backgroundColor: theme.palette.surface,
+    },
+    suggestions: { gap: spacing.xs },
+    suggestionLabel: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+    suggestionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    switchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: 44,
+    },
+    switchLabel: { flexShrink: 1, fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  });

@@ -2,7 +2,9 @@ import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import type { OrderClientView } from '@/data/repositories/shared';
 import { phoneHref, socialHref } from '@/features/clients/clientDetail';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Контакты клиента в карточке заказа (§3–§4 `plans/STAGE-3-CLIENTS.md`).
@@ -40,6 +42,8 @@ async function openLink(href: string, onOpenError?: (message: string) => void): 
 }
 
 export function OrderContacts({ client, onOpenError }: OrderContactsProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const phones = client.phones.length > 0 ? client.phones : [];
   const hasAny = phones.length > 0 || client.socials.length > 0;
 
@@ -121,28 +125,35 @@ export function OrderContacts({ client, onOpenError }: OrderContactsProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  list: { gap: spacing.sm },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    minHeight: hitSlopSize,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.md,
-  },
-  pressed: { opacity: 0.7 },
-  icon: { fontSize: fontSize.body, color: palette.caramel },
-  value: { flexShrink: 1, fontSize: fontSize.body, color: palette.cocoa900 },
-  link: { flexShrink: 1, fontSize: fontSize.body, color: palette.cocoa500, fontWeight: '600' },
-  badge: {
-    fontSize: fontSize.caption,
-    color: palette.success,
-    backgroundColor: palette.successSoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    overflow: 'hidden',
-  },
-  empty: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    list: { gap: spacing.sm },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: hitSlopSize,
+      paddingVertical: spacing.xs,
+      borderRadius: radius.md,
+    },
+    pressed: { opacity: 0.7 },
+    icon: { fontSize: fontSize.body, color: theme.palette.caramel },
+    value: { flexShrink: 1, fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    link: {
+      flexShrink: 1,
+      fontSize: fontSize.body,
+      color: theme.palette.cocoa500,
+      fontWeight: '600',
+    },
+    badge: {
+      fontSize: fontSize.caption,
+      color: theme.palette.success,
+      backgroundColor: theme.palette.successSoft,
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 2,
+      overflow: 'hidden',
+    },
+    empty: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+  });

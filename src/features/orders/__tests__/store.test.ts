@@ -469,6 +469,50 @@ describe('настройки и справочники', () => {
     expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
   });
 
+  it('читает дефолты темы из снимка настроек (правка №3)', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    const state = api.getState();
+    expect(state.settings.theme_mode).toBe('system');
+    expect(state.settings.theme_scheme).toBe('cocoa');
+  });
+
+  it('запись режима и схемы темы обновляет снимок без перечитывания заказов', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadOrders({});
+    const revisionBefore = api.getState().dataRevision;
+
+    await api.setSetting('theme_mode', 'dark');
+    await api.setSetting('theme_scheme', 'berry');
+
+    const state = api.getState();
+    expect(state.settings.theme_mode).toBe('dark');
+    expect(state.settings.theme_scheme).toBe('berry');
+    // Тема — настройка представления: заказы не инвалидируются.
+    expect(state.dataRevision).toBe(revisionBefore);
+    expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
+  });
+
+  it('неизвестный режим темы отклоняется и не меняет снимок', async () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+
+    await expect(api.setSetting('theme_mode', 'auto' as never)).rejects.toMatchObject({
+      code: 'validation',
+    });
+
+    // Ошибка записи не меняет снимок: значение осталось дефолтным.
+    expect(api.getState().settings.theme_mode).toBe('system');
+  });
+
   it('быстрое создание клиента обновляет варианты поиска и не трогает заказы', async () => {
     const ctx = createTestContext();
     const { api } = makeStore(ctx);

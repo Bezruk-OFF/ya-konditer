@@ -3,7 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { useReasonSuggestions, useSaveReasonPreset } from '../../hooks';
 import { ChoiceButton } from './ChoiceButton';
@@ -23,6 +25,8 @@ import { ChoiceButton } from './ChoiceButton';
  * в поле, чтобы кондитер мог поправить и сохранить новую формулировку.
  */
 export function ReasonPresetEditor() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const suggestions = useReasonSuggestions();
   const saveReason = useSaveReasonPreset();
 
@@ -102,13 +106,15 @@ export function ReasonPresetEditor() {
   );
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.sm },
-  sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.cocoa700, lineHeight: 20 },
-  controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  saved: { fontSize: fontSize.small, color: palette.success, lineHeight: 20 },
-  suggestions: { gap: spacing.xs },
-  suggestionLabel: { fontSize: fontSize.caption, color: palette.textMuted },
-  suggestionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    section: { gap: spacing.sm },
+    sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.cocoa700, lineHeight: 20 },
+    controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    saved: { fontSize: fontSize.small, color: theme.palette.success, lineHeight: 20 },
+    suggestions: { gap: spacing.xs },
+    suggestionLabel: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+    suggestionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  });

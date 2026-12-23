@@ -10,7 +10,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { FinanceSummary } from '@/domain/finance';
 import { Card } from '@/ui/Card';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { MoneyLineRow } from './MoneyLineRow';
 import { basisLabel, ordersCountText, summaryLines } from '../financeView';
@@ -20,6 +22,9 @@ export type SummaryBlockProps = {
 };
 
 export function SummaryBlock({ summary }: SummaryBlockProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Card>
       <Text style={styles.title}>Сводка</Text>
@@ -38,24 +43,26 @@ export function SummaryBlock({ summary }: SummaryBlockProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  lines: {
-    marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-  },
-  count: {
-    marginTop: spacing.md,
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa700,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    lines: {
+      marginTop: spacing.md,
+      paddingTop: spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+    },
+    count: {
+      marginTop: spacing.md,
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+  });

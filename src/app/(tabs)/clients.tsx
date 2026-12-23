@@ -11,7 +11,9 @@ import { useClients } from '@/features/clients/hooks';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Экран «Клиенты» — §2 `plans/STAGE-3-CLIENTS.md`.
@@ -42,6 +44,9 @@ function hasRoute(node: RouteNode | null, path: string): boolean {
 
 /** На web без доступного SQLite показываем честное «данные недоступны». */
 export default function ClientsScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -62,6 +67,9 @@ export default function ClientsScreen() {
 }
 
 function ClientsContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, CLIENT_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_CLIENT_ROUTE);
@@ -102,7 +110,7 @@ function ClientsContent() {
         <TextInput
           accessibilityLabel="Поиск по имени или телефону"
           placeholder="Поиск: имя или телефон"
-          placeholderTextColor={palette.textMuted}
+          placeholderTextColor={theme.palette.textMuted}
           value={queryInput}
           onChangeText={handleQueryChange}
           style={styles.input}
@@ -130,7 +138,7 @@ function ClientsContent() {
         ListEmptyComponent={
           showInitialLoading ? (
             <View style={styles.centered}>
-              <ActivityIndicator color={palette.cocoa500} />
+              <ActivityIndicator color={theme.palette.cocoa500} />
               <Text style={styles.stateText}>Загружаем клиентов…</Text>
             </View>
           ) : isError ? (
@@ -187,37 +195,45 @@ function ClientsContent() {
 
 /** Промежуток между карточками: списку нужен воздух. */
 function ClientSeparator() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   return <View style={styles.separator} />;
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  panel: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
-  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
-  input: {
-    backgroundColor: palette.surface,
-    borderColor: palette.borderStrong,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    color: palette.cocoa900,
-    fontSize: fontSize.body,
-    minHeight: 44,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  body: { flex: 1 },
-  content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
-  updating: { color: palette.textMuted, fontSize: fontSize.small, paddingBottom: spacing.sm },
-  centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxl },
-  stateCard: { gap: spacing.sm },
-  stateText: { color: palette.cocoa700, fontSize: fontSize.body, lineHeight: 22 },
-  errorTitle: { color: palette.danger, fontSize: fontSize.subtitle, fontWeight: '600' },
-  separator: { height: spacing.sm },
-  footerText: {
-    color: palette.textMuted,
-    fontSize: fontSize.small,
-    textAlign: 'center',
-    paddingTop: spacing.md,
-  },
-  fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    panel: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, gap: spacing.sm },
+    title: { color: theme.palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
+    input: {
+      backgroundColor: theme.palette.surface,
+      borderColor: theme.palette.borderStrong,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.body,
+      minHeight: 44,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    body: { flex: 1 },
+    content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
+    updating: {
+      color: theme.palette.textMuted,
+      fontSize: fontSize.small,
+      paddingBottom: spacing.sm,
+    },
+    centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xxl },
+    stateCard: { gap: spacing.sm },
+    stateText: { color: theme.palette.cocoa700, fontSize: fontSize.body, lineHeight: 22 },
+    errorTitle: { color: theme.palette.danger, fontSize: fontSize.subtitle, fontWeight: '600' },
+    separator: { height: spacing.sm },
+    footerText: {
+      color: theme.palette.textMuted,
+      fontSize: fontSize.small,
+      textAlign: 'center',
+      paddingTop: spacing.md,
+    },
+    fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
+  });

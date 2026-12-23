@@ -15,7 +15,9 @@ import { Card } from '@/ui/Card';
 import { Field } from '@/ui/Field';
 import { MoneyText } from '@/ui/MoneyText';
 import { StatusBadge } from '@/ui/StatusBadge';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import {
   MARGIN_NOTE,
@@ -61,13 +63,20 @@ const UNIT_LABELS: Record<Unit, string> = {
   ml: 'мл',
 };
 
-/** Цвет процента маржинальности по смыслу строки: не только формой, но и цветом. */
-const PERCENT_TONES: Record<MarginLine['tone'], TextStyle> = {
-  default: { color: palette.cocoa900 },
-  muted: { color: palette.textMuted },
-  success: { color: palette.success },
-  danger: { color: palette.danger },
-};
+/**
+ * Цвет процента маржинальности по смыслу строки: не только формой, но и цветом.
+ *
+ * ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): прежний модульный `PERCENT_TONES` брал
+ * цвета из статической палитры. Теперь тона строятся из runtime-палитры.
+ */
+function percentTones(palette: ThemeValue['palette']): Record<MarginLine['tone'], TextStyle> {
+  return {
+    default: { color: palette.cocoa900 },
+    muted: { color: palette.textMuted },
+    success: { color: palette.success },
+    danger: { color: palette.danger },
+  };
+}
 
 /** Действия карточки: набор определяется автоматом статусов, не экраном. */
 export interface OrderCardActionsView {
@@ -143,6 +152,10 @@ export function OrderCard({
   reminderError,
   busy = false,
 }: OrderCardProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили, тона и цвета Switch — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  const percentToneMap = percentTones(theme.palette);
   const clientName =
     order.client?.name.trim() === '' || order.client === null ? 'Без имени' : order.client.name;
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
@@ -238,8 +251,13 @@ export function OrderCard({
                     disabled={busy}
                     value={order.reminderEnabled}
                     onValueChange={(next) => onReminderEnabledChange?.(next)}
-                    trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-                    thumbColor={order.reminderEnabled ? palette.caramel : palette.surface}
+                    trackColor={{
+                      false: theme.palette.borderStrong,
+                      true: theme.palette.caramelSoft,
+                    }}
+                    thumbColor={
+                      order.reminderEnabled ? theme.palette.caramel : theme.palette.surface
+                    }
                   />
                 </View>
 
@@ -365,7 +383,7 @@ export function OrderCard({
               {line.unit === 'percent' ? (
                 <Text
                   accessibilityLabel={`${line.label}: ${line.value} %`}
-                  style={[styles.percentText, PERCENT_TONES[line.tone]]}
+                  style={[styles.percentText, percentToneMap[line.tone]]}
                 >
                   {line.value} %
                 </Text>
@@ -468,72 +486,74 @@ export function OrderCard({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { gap: spacing.md },
-  clientLink: { gap: 2, minHeight: hitSlopSize, justifyContent: 'center' },
-  clientHint: { fontSize: fontSize.caption, color: palette.cocoa500, fontWeight: '600' },
-  pressed: { opacity: 0.7 },
-  head: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  headInfo: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  client: { fontSize: fontSize.subtitle, fontWeight: '700', color: palette.cocoa900 },
-  meta: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  text: { fontSize: fontSize.body, color: palette.cocoa900 },
-  block: {
-    marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-    gap: spacing.xs,
-  },
-  blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  itemInfo: { flex: 1, minWidth: 0, gap: 2 },
-  moneyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  moneyLabel: { fontSize: fontSize.body, color: palette.cocoa700 },
-  percentText: { fontSize: fontSize.body, fontWeight: '600' },
-  marginNote: { fontSize: fontSize.small, color: palette.textMuted, marginTop: spacing.xs },
-  paymentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    marginTop: spacing.sm,
-  },
-  paymentInfo: { flex: 1, minWidth: 0, gap: 2 },
-  inlineMoney: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  switchRow: {
-    marginTop: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-  },
-  switchTextBlock: {
-    flexShrink: 1,
-  },
-  actions: {
-    gap: spacing.sm,
-    borderRadius: radius.md,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    container: { gap: spacing.md },
+    clientLink: { gap: 2, minHeight: hitSlopSize, justifyContent: 'center' },
+    clientHint: { fontSize: fontSize.caption, color: theme.palette.cocoa500, fontWeight: '600' },
+    pressed: { opacity: 0.7 },
+    head: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    headInfo: { flex: 1, gap: spacing.xs, minWidth: 0 },
+    client: { fontSize: fontSize.subtitle, fontWeight: '700', color: theme.palette.cocoa900 },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    text: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    block: {
+      marginTop: spacing.lg,
+      paddingTop: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+      gap: spacing.xs,
+    },
+    blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    itemInfo: { flex: 1, minWidth: 0, gap: 2 },
+    moneyRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    moneyLabel: { fontSize: fontSize.body, color: theme.palette.cocoa700 },
+    percentText: { fontSize: fontSize.body, fontWeight: '600' },
+    marginNote: { fontSize: fontSize.small, color: theme.palette.textMuted, marginTop: spacing.xs },
+    paymentRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      marginTop: spacing.sm,
+    },
+    paymentInfo: { flex: 1, minWidth: 0, gap: 2 },
+    inlineMoney: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    switchRow: {
+      marginTop: spacing.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+    },
+    switchTextBlock: {
+      flexShrink: 1,
+    },
+    actions: {
+      gap: spacing.sm,
+      borderRadius: radius.md,
+    },
+  });

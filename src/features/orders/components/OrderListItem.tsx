@@ -6,7 +6,9 @@ import { formatShortDate } from '@/lib/dates';
 import type { OrderSummary } from '@/data/repositories/shared';
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Строка списка заказов (§6 `plans/STAGE-2-ORDERS.md`).
@@ -36,6 +38,8 @@ export type OrderListItemProps = {
 };
 
 export function OrderListItem({ order, balance, onPress }: OrderListItemProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
   const meta = [
     formatShortDate(order.dueDate),
@@ -82,34 +86,36 @@ export function OrderListItem({ order, balance, onPress }: OrderListItemProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-  },
-  info: {
-    flex: 1,
-    gap: spacing.xs,
-    minWidth: 0,
-  },
-  client: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  meta: {
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  money: {
-    alignItems: 'flex-end',
-    gap: spacing.xs,
-    maxWidth: '45%',
-  },
-  moneyLabel: {
-    fontSize: fontSize.caption,
-    color: palette.textMuted,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.md,
+    },
+    info: {
+      flex: 1,
+      gap: spacing.xs,
+      minWidth: 0,
+    },
+    client: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    meta: {
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    money: {
+      alignItems: 'flex-end',
+      gap: spacing.xs,
+      maxWidth: '45%',
+    },
+    moneyLabel: {
+      fontSize: fontSize.caption,
+      color: theme.palette.textMuted,
+    },
+  });

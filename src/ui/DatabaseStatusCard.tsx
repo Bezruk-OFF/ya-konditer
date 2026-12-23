@@ -3,7 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useOptionalDatabase } from '@/data/DatabaseProvider';
 import { readDatabaseStatus } from '@/data/diagnostics';
 import type { DatabaseStatus } from '@/data/diagnostics';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useThemedStyles } from '@/ui/useThemedStyles';
+import type { ThemeValue } from '@/ui/ThemeProvider';
 
 /**
  * Карточка состояния локальной базы данных.
@@ -20,6 +22,8 @@ import { fontSize, palette, radius, spacing } from '@/ui/theme';
 
 /** Строка «подпись — значение» с выравниванием по краям. */
 function Row({ label, value, dense = false }: { label: string; value: string; dense?: boolean }) {
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={[styles.row, dense && styles.rowDense]}>
       <Text style={styles.label}>{label}</Text>
@@ -50,6 +54,7 @@ function loadStatus(database: ReturnType<typeof useOptionalDatabase>): {
 export function DatabaseStatusCard() {
   const database = useOptionalDatabase();
   const { status, error } = loadStatus(database);
+  const styles = useThemedStyles(createStyles);
 
   // На web без кросс-изолированного контекста база не монтируется вовсе.
   // Объясняем причину, а не показываем «нет данных».
@@ -122,6 +127,7 @@ export function DatabaseStatusCard() {
 
 /** Вспомогательная карточка для состояний «не подключено» и «ошибка». */
 function Card({ title, note, tone }: { title: string; note: string; tone: 'warning' | 'danger' }) {
+  const styles = useThemedStyles(createStyles);
   const toneStyle = tone === 'danger' ? styles.toneDanger : styles.toneWarning;
   const titleStyle = tone === 'danger' ? styles.toneDangerText : styles.toneWarningText;
 
@@ -133,102 +139,104 @@ function Card({ title, note, tone }: { title: string; note: string; tone: 'warni
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: palette.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: palette.border,
-    padding: spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  title: {
-    fontSize: fontSize.subtitle,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  badge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.pill,
-  },
-  badgeOk: {
-    backgroundColor: palette.successSoft,
-  },
-  badgeWarn: {
-    backgroundColor: palette.warningSoft,
-  },
-  badgeText: {
-    fontSize: fontSize.caption,
-    fontWeight: '600',
-  },
-  badgeTextOk: {
-    color: palette.success,
-  },
-  badgeTextWarn: {
-    color: palette.warning,
-  },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    marginTop: spacing.md,
-  },
-  rowDense: {
-    marginTop: spacing.xs,
-  },
-  label: {
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    flexShrink: 1,
-  },
-  value: {
-    fontSize: fontSize.small,
-    color: palette.cocoa900,
-    fontWeight: '600',
-  },
-  sectionTitle: {
-    marginTop: spacing.lg,
-    fontSize: fontSize.caption,
-    fontWeight: '700',
-    color: palette.cocoa700,
-    textTransform: 'uppercase',
-  },
-  migration: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.cocoa900,
-  },
-  footnote: {
-    marginTop: spacing.lg,
-    fontSize: fontSize.caption,
-    lineHeight: 18,
-    color: palette.textMuted,
-  },
-  note: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.small,
-    lineHeight: 20,
-    color: palette.cocoa700,
-  },
-  toneWarning: {
-    backgroundColor: palette.warningSoft,
-    borderColor: 'transparent',
-  },
-  toneWarningText: {
-    color: palette.warning,
-  },
-  toneDanger: {
-    backgroundColor: palette.dangerSoft,
-    borderColor: 'transparent',
-  },
-  toneDangerText: {
-    color: palette.danger,
-  },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: theme.palette.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      padding: spacing.lg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    title: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    badge: {
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs,
+      borderRadius: radius.pill,
+    },
+    badgeOk: {
+      backgroundColor: theme.palette.successSoft,
+    },
+    badgeWarn: {
+      backgroundColor: theme.palette.warningSoft,
+    },
+    badgeText: {
+      fontSize: fontSize.caption,
+      fontWeight: '600',
+    },
+    badgeTextOk: {
+      color: theme.palette.success,
+    },
+    badgeTextWarn: {
+      color: theme.palette.warning,
+    },
+    row: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      marginTop: spacing.md,
+    },
+    rowDense: {
+      marginTop: spacing.xs,
+    },
+    label: {
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      flexShrink: 1,
+    },
+    value: {
+      fontSize: fontSize.small,
+      color: theme.palette.cocoa900,
+      fontWeight: '600',
+    },
+    sectionTitle: {
+      marginTop: spacing.lg,
+      fontSize: fontSize.caption,
+      fontWeight: '700',
+      color: theme.palette.cocoa700,
+      textTransform: 'uppercase',
+    },
+    migration: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.cocoa900,
+    },
+    footnote: {
+      marginTop: spacing.lg,
+      fontSize: fontSize.caption,
+      lineHeight: 18,
+      color: theme.palette.textMuted,
+    },
+    note: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.small,
+      lineHeight: 20,
+      color: theme.palette.cocoa700,
+    },
+    toneWarning: {
+      backgroundColor: theme.palette.warningSoft,
+      borderColor: 'transparent',
+    },
+    toneWarningText: {
+      color: theme.palette.warning,
+    },
+    toneDanger: {
+      backgroundColor: theme.palette.dangerSoft,
+      borderColor: 'transparent',
+    },
+    toneDangerText: {
+      color: theme.palette.danger,
+    },
+  });

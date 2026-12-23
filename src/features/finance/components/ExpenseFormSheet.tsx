@@ -20,7 +20,9 @@ import { Button } from '@/ui/Button';
 import { DatePicker } from '@/ui/DatePicker';
 import { Field } from '@/ui/Field';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import {
   draftFromExpense,
@@ -67,6 +69,8 @@ function ExpenseForm({
   onClose,
   onSubmit,
 }: Omit<ExpenseFormSheetProps, 'visible'>) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const [draft, setDraft] = useState<ExpenseDraft>(() =>
     expense === null ? emptyExpenseDraft(today) : draftFromExpense(expense),
   );
@@ -163,22 +167,27 @@ function ExpenseForm({
   );
 }
 
-const styles = StyleSheet.create({
-  block: { gap: spacing.sm },
-  label: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  chip: {
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surface,
-  },
-  chipSelected: { backgroundColor: palette.caramelSoft, borderColor: palette.caramel },
-  chipLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  chipLabelSelected: { color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.textMuted },
-  error: { fontSize: fontSize.small, color: palette.danger },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    block: { gap: spacing.sm },
+    label: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    chip: {
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surface,
+    },
+    chipSelected: {
+      backgroundColor: theme.palette.caramelSoft,
+      borderColor: theme.palette.caramel,
+    },
+    chipLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    chipLabelSelected: { color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    error: { fontSize: fontSize.small, color: theme.palette.danger },
+  });

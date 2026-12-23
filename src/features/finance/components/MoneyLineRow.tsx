@@ -10,7 +10,9 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import type { MoneyLine } from '../financeView';
 
@@ -19,6 +21,8 @@ export type MoneyLineRowProps = {
 };
 
 export function MoneyLineRow({ line }: MoneyLineRowProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const isTotal = line.isTotal === true;
 
   return (
@@ -39,17 +43,19 @@ export function MoneyLineRow({ line }: MoneyLineRowProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  info: { flex: 1, minWidth: 0, gap: 2 },
-  label: { fontSize: fontSize.body, color: palette.cocoa700 },
-  totalLabel: { fontWeight: '700', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.caption, color: palette.textMuted, lineHeight: 16 },
-  totalValue: { fontWeight: '700' },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingVertical: spacing.xs,
+    },
+    info: { flex: 1, minWidth: 0, gap: 2 },
+    label: { fontSize: fontSize.body, color: theme.palette.cocoa700 },
+    totalLabel: { fontWeight: '700', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.caption, color: theme.palette.textMuted, lineHeight: 16 },
+    totalValue: { fontWeight: '700' },
+  });

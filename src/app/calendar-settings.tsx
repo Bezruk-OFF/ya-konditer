@@ -23,7 +23,9 @@ import { Card } from '@/ui/Card';
 import { DatePicker } from '@/ui/DatePicker';
 import { EmptyState } from '@/ui/EmptyState';
 import { Field } from '@/ui/Field';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Экран «Настройки календаря» (правка №2 EDIT-7, §4.1 и §5).
@@ -97,6 +99,9 @@ function writeErrorMessage(error: unknown, fallback: string): string {
 }
 
 export default function CalendarSettingsScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -117,6 +122,8 @@ export default function CalendarSettingsScreen() {
 }
 
 function CalendarSettingsContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const settings = useSettings();
   const api = useOrdersStore();
   const goBack = () => {
@@ -161,6 +168,9 @@ function DailyLimitSection({
   const [message, setMessage] = useState<SettingsMessage | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета Switch — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const limit = settings.values.daily_order_limit;
   const enabled = settings.values.daily_order_limit_enabled;
   const limitDraft = editedLimit ?? String(limit);
@@ -271,8 +281,8 @@ function DailyLimitSection({
               disabled={busy}
               value={enabled}
               onValueChange={(next) => void toggleEnabled(next)}
-              trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-              thumbColor={enabled ? palette.caramel : palette.surface}
+              trackColor={{ false: theme.palette.borderStrong, true: theme.palette.caramelSoft }}
+              thumbColor={enabled ? theme.palette.caramel : theme.palette.surface}
             />
           </View>
 
@@ -324,6 +334,9 @@ function SignificantDatesSection({
   settings: ReturnType<typeof useSettings>;
   api: ReturnType<typeof useOrdersStore>;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета Switch — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const enabled = settings.values[SIGNIFICANT_KEY];
@@ -363,8 +376,8 @@ function SignificantDatesSection({
             disabled={busy}
             value={enabled}
             onValueChange={(next) => void toggle(next)}
-            trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-            thumbColor={enabled ? palette.caramel : palette.surface}
+            trackColor={{ false: theme.palette.borderStrong, true: theme.palette.caramelSoft }}
+            thumbColor={enabled ? theme.palette.caramel : theme.palette.surface}
           />
         </View>
         {error !== null ? (
@@ -391,6 +404,8 @@ function SignificantDatesSection({
 
 /** Раздел «Выходные дни» — справочник конкретных дат (блок D). */
 function HolidaysSection() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const today = localToday();
   const [anchor, setAnchor] = useState<DateOnly>(() => startOfMonthDateOnly(today));
   const [editedDate, setEditedDate] = useState<DateOnly | null>(null);
@@ -503,6 +518,8 @@ function HolidaysSection() {
 
 /** Подсказки о дневном лимите — перенесённый текст с экрана календаря (§5, блок 4). */
 function LimitHintsSection({ settings }: { settings: ReturnType<typeof useSettings> }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const limit = settings.values.daily_order_limit;
   const enabled = settings.values.daily_order_limit_enabled;
 
@@ -545,6 +562,9 @@ function MonthNavButton({
   glyph: string;
   onPress: () => void;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -560,6 +580,9 @@ function MonthNavButton({
 
 /** Заголовок раздела с единым отступом и отдельной карточкой содержимого. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -568,106 +591,120 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: palette.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl },
-  headerRow: {
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    marginLeft: -spacing.lg,
-    alignItems: 'flex-start',
-  },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  subtitle: { marginTop: spacing.xs, fontSize: fontSize.body, color: palette.textMuted },
-  section: { marginTop: spacing.xl, gap: spacing.md },
-  sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  inlineAction: { marginTop: spacing.lg },
-  switchRow: {
-    marginTop: spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-  },
-  switchTextBlock: { flexShrink: 1 },
-  switchLabel: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  switchHint: { marginTop: spacing.xs, fontSize: fontSize.small, color: palette.textMuted },
-  body: { fontSize: fontSize.body, lineHeight: 22, color: palette.cocoa700 },
-  note: { marginTop: spacing.md, fontSize: fontSize.small, color: palette.textMuted },
-  errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.danger },
-  messageSuccess: { marginTop: spacing.md, fontSize: fontSize.small, color: palette.success },
-  messageDanger: { marginTop: spacing.md, fontSize: fontSize.small, color: palette.danger },
-  preview: {
-    marginTop: spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  previewCell: {
-    minWidth: hitSlopSize,
-    minHeight: hitSlopSize,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surface,
-  },
-  previewNumber: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  previewCaption: { flexShrink: 1, fontSize: fontSize.small, color: palette.textMuted },
-  /**
-   * Маркер значимой даты — тот же токен и форма, что в сетке календаря:
-   * превью должно показывать ровно то, что кондитер увидит в календаре.
-   */
-  significantMarker: {
-    width: spacing.sm,
-    height: spacing.xs,
-    borderRadius: radius.pill,
-    backgroundColor: palette.significantDate,
-  },
-  monthBar: {
-    marginTop: spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  monthNavButton: {
-    minWidth: hitSlopSize,
-    minHeight: hitSlopSize,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    borderRadius: radius.sm,
-  },
-  monthNavGlyph: { color: palette.cocoa700, fontSize: fontSize.title, fontWeight: '700' },
-  monthLabel: {
-    flex: 1,
-    textAlign: 'center',
-    color: palette.cocoa900,
-    fontSize: fontSize.small,
-    fontWeight: '700',
-  },
-  pressed: { opacity: 0.7 },
-  holidayList: { marginTop: spacing.md, gap: spacing.sm },
-  holidayRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-  },
-  holidayDot: {
-    width: spacing.md,
-    height: spacing.md,
-    borderRadius: radius.pill,
-    backgroundColor: palette.holidaySoft,
-    borderWidth: 1,
-    borderColor: palette.holiday,
-  },
-  holidayDate: { flex: 1, fontSize: fontSize.body, color: palette.cocoa900 },
-  /** Легенда внутри блока лимита (B4): отделена от переключателя отступом. */
-  legendBlock: { marginTop: spacing.lg, gap: spacing.sm },
-  legendRow: { marginTop: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: theme.palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl },
+    headerRow: {
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      marginLeft: -spacing.lg,
+      alignItems: 'flex-start',
+    },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    subtitle: { marginTop: spacing.xs, fontSize: fontSize.body, color: theme.palette.textMuted },
+    section: { marginTop: spacing.xl, gap: spacing.md },
+    sectionTitle: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    inlineAction: { marginTop: spacing.lg },
+    switchRow: {
+      marginTop: spacing.lg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+    },
+    switchTextBlock: { flexShrink: 1 },
+    switchLabel: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    switchHint: { marginTop: spacing.xs, fontSize: fontSize.small, color: theme.palette.textMuted },
+    body: { fontSize: fontSize.body, lineHeight: 22, color: theme.palette.cocoa700 },
+    note: { marginTop: spacing.md, fontSize: fontSize.small, color: theme.palette.textMuted },
+    errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.danger },
+    messageSuccess: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.success,
+    },
+    messageDanger: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.danger,
+    },
+    preview: {
+      marginTop: spacing.lg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    previewCell: {
+      minWidth: hitSlopSize,
+      minHeight: hitSlopSize,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      borderRadius: radius.sm,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surface,
+    },
+    previewNumber: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    previewCaption: { flexShrink: 1, fontSize: fontSize.small, color: theme.palette.textMuted },
+    /**
+     * Маркер значимой даты — тот же токен и форма, что в сетке календаря:
+     * превью должно показывать ровно то, что кондитер увидит в календаре.
+     */
+    significantMarker: {
+      width: spacing.sm,
+      height: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: theme.palette.significantDate,
+    },
+    monthBar: {
+      marginTop: spacing.lg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    monthNavButton: {
+      minWidth: hitSlopSize,
+      minHeight: hitSlopSize,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      borderRadius: radius.sm,
+    },
+    monthNavGlyph: { color: theme.palette.cocoa700, fontSize: fontSize.title, fontWeight: '700' },
+    monthLabel: {
+      flex: 1,
+      textAlign: 'center',
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.small,
+      fontWeight: '700',
+    },
+    pressed: { opacity: 0.7 },
+    holidayList: { marginTop: spacing.md, gap: spacing.sm },
+    holidayRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+    },
+    holidayDot: {
+      width: spacing.md,
+      height: spacing.md,
+      borderRadius: radius.pill,
+      backgroundColor: theme.palette.holidaySoft,
+      borderWidth: 1,
+      borderColor: theme.palette.holiday,
+    },
+    holidayDate: { flex: 1, fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    /** Легенда внутри блока лимита (B4): отделена от переключателя отступом. */
+    legendBlock: { marginTop: spacing.lg, gap: spacing.sm },
+    legendRow: { marginTop: spacing.sm },
+  });

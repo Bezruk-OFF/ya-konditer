@@ -4,7 +4,9 @@ import type { OrderSummary } from '@/data/repositories/shared';
 import { ORDER_STATUS_LABELS } from '@/domain/orderStatus';
 import { formatLongDate } from '@/lib/dates';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Строка истории заказов клиента (§3 `plans/STAGE-3-CLIENTS.md`).
@@ -29,6 +31,8 @@ export type OrderHistoryRowProps = {
 };
 
 export function OrderHistoryRow({ order, onPress }: OrderHistoryRowProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
   const due = `${formatLongDate(order.dueDate)}${time}`;
   const meta = [ORDER_STATUS_LABELS[order.status], FULFILLMENT_LABELS[order.fulfillment]].join(
@@ -53,19 +57,21 @@ export function OrderHistoryRow({ order, onPress }: OrderHistoryRowProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-    marginTop: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.md,
-  },
-  pressed: { backgroundColor: palette.surfaceMuted },
-  info: { flex: 1, minWidth: 0, gap: 2 },
-  text: { fontSize: fontSize.body, color: palette.cocoa900 },
-  meta: { fontSize: fontSize.small, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+      marginTop: spacing.sm,
+      paddingVertical: spacing.xs,
+      borderRadius: radius.md,
+    },
+    pressed: { backgroundColor: theme.palette.surfaceMuted },
+    info: { flex: 1, minWidth: 0, gap: 2 },
+    text: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted },
+  });

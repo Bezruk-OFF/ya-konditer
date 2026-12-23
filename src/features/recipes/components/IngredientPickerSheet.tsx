@@ -6,7 +6,9 @@ import { formatKopecks } from '@/domain/money';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { useIngredientOptions } from '../hooks';
 import { recipesReadError } from '../recipesMessages';
@@ -34,6 +36,9 @@ export type IngredientPickerSheetProps = {
 };
 
 export function IngredientPickerSheet({ visible, onClose, onSelect }: IngredientPickerSheetProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
 
@@ -73,7 +78,7 @@ export function IngredientPickerSheet({ visible, onClose, onSelect }: Ingredient
       <View style={styles.listBlock}>
         {isLoading && options.length === 0 ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text accessibilityLiveRegion="polite" style={styles.hint}>
               Ищем в справочнике…
             </Text>
@@ -122,24 +127,26 @@ export function IngredientPickerSheet({ visible, onClose, onSelect }: Ingredient
   );
 }
 
-const styles = StyleSheet.create({
-  listBlock: { maxHeight: 360 },
-  stack: { gap: spacing.sm },
-  centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.lg },
-  option: {
-    minHeight: 44,
-    justifyContent: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-  },
-  optionPressed: { opacity: 0.75 },
-  optionName: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  optionPrice: { fontSize: fontSize.small, color: palette.textMuted },
-  hint: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  error: { fontSize: fontSize.body, fontWeight: '600', color: palette.danger },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    listBlock: { maxHeight: 360 },
+    stack: { gap: spacing.sm },
+    centered: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.lg },
+    option: {
+      minHeight: 44,
+      justifyContent: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      backgroundColor: theme.palette.surface,
+    },
+    optionPressed: { opacity: 0.75 },
+    optionName: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    optionPrice: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    hint: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    error: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.danger },
+  });

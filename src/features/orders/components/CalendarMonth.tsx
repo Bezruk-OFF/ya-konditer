@@ -18,9 +18,11 @@ import { formatDateRange, formatLongDate, formatMonthTitle } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
-import { CalendarLoadLegend, formatDayCount, LOAD_COLORS } from './CalendarLoadLegend';
+import { CalendarLoadLegend, formatDayCount, loadColors } from './CalendarLoadLegend';
 
 const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
@@ -128,6 +130,9 @@ export function CalendarMonth({
   externalScrollGesture,
   showLoadLegend = true,
 }: CalendarMonthProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета загрузки — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const weeks = useMemo(() => buildCalendarWeeks(month), [month]);
   const [gridWidth, setGridWidth] = useState(0);
   const { fontScale } = useWindowDimensions();
@@ -293,7 +298,7 @@ export function CalendarMonth({
       forceLarge && styles.weekDay,
       isCurrentMonth &&
         load !== undefined &&
-        load.category !== null && { backgroundColor: LOAD_COLORS[load.category] },
+        load.category !== null && { backgroundColor: loadColors(theme.palette)[load.category] },
       isHoliday && styles.holidayDay,
       selected && styles.selected,
       date === today && styles.today,
@@ -464,111 +469,117 @@ export function CalendarMonth({
   );
 }
 
-const styles = StyleSheet.create({
-  card: { paddingHorizontal: spacing.sm },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.md,
-    gap: spacing.sm,
-  },
-  monthButton: {
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-  },
-  month: {
-    color: palette.cocoa900,
-    fontSize: fontSize.title,
-    fontWeight: '700',
-  },
-  todayHeaderButton: {
-    minHeight: hitSlopSize,
-  },
-  week: { flexDirection: 'row' },
-  weekday: {
-    flex: 1,
-    textAlign: 'center',
-    paddingVertical: spacing.sm,
-    color: palette.cocoa700,
-    fontSize: fontSize.caption,
-  },
-  day: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: hitSlopSize + spacing.md,
-    paddingVertical: spacing.xs,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: palette.surface,
-    borderRadius: radius.sm,
-    gap: spacing.xs,
-  },
-  weekDay: {
-    minHeight: hitSlopSize + spacing.xl,
-  },
-  dayNumber: { color: palette.cocoa900, fontSize: fontSize.body, fontWeight: '600' },
-  weekDayNumber: { fontSize: fontSize.subtitle, fontWeight: '700' },
-  neighborNumber: { color: palette.textMuted, fontWeight: '400' },
-  todayNumber: { textDecorationLine: 'underline', fontWeight: '800' },
-  count: { color: palette.cocoa700, fontSize: fontSize.caption },
-  /**
-   * Маркер значимой даты: короткая полоска под номером дня. Отдельный токен
-   * `significantDate` — прохладный, не сливается ни с мягкими цветами загрузки,
-   * ни с карамельным выделением выбранного дня. Без числа: количество поводов
-   * не смешивается со счётчиком заказов.
-   */
-  significantMarker: {
-    width: spacing.sm,
-    height: spacing.xs,
-    borderRadius: radius.pill,
-    backgroundColor: palette.significantDate,
-  },
-  /**
-   * Выходной день: нейтральный фон на отдельном токене `holidaySoft` — не
-   * «праздник клиента» и не «нет заказов». Слой идёт до выбранного дня и
-   * «сегодня», поэтому рамка/фон выбора остаются видны.
-   */
-  holidayDay: { backgroundColor: palette.holidaySoft },
-  selected: { borderColor: palette.cocoa500, backgroundColor: palette.caramelSoft, borderWidth: 2 },
-  today: { borderBottomColor: palette.cocoa500 },
-  pressed: { opacity: 0.7 },
-  weekBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  weekNavButton: {
-    minWidth: hitSlopSize,
-    minHeight: hitSlopSize,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    borderRadius: radius.sm,
-  },
-  weekNavGlyph: { color: palette.cocoa700, fontSize: fontSize.title, fontWeight: '700' },
-  weekRange: {
-    flex: 1,
-    textAlign: 'center',
-    color: palette.cocoa900,
-    fontSize: fontSize.small,
-    fontWeight: '700',
-  },
-  caption: { color: palette.cocoa700, fontSize: fontSize.small, marginTop: spacing.md },
-  legend: { marginTop: spacing.sm },
-  dayPicker: { gap: spacing.sm },
-  dayOptions: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.xs },
-  dayOption: {
-    minWidth: hitSlopSize,
-    minHeight: hitSlopSize,
-    padding: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    borderRadius: radius.sm,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    card: { paddingHorizontal: spacing.sm },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.md,
+      gap: spacing.sm,
+    },
+    monthButton: {
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+    },
+    month: {
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.title,
+      fontWeight: '700',
+    },
+    todayHeaderButton: {
+      minHeight: hitSlopSize,
+    },
+    week: { flexDirection: 'row' },
+    weekday: {
+      flex: 1,
+      textAlign: 'center',
+      paddingVertical: spacing.sm,
+      color: theme.palette.cocoa700,
+      fontSize: fontSize.caption,
+    },
+    day: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: hitSlopSize + spacing.md,
+      paddingVertical: spacing.xs,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.palette.surface,
+      borderRadius: radius.sm,
+      gap: spacing.xs,
+    },
+    weekDay: {
+      minHeight: hitSlopSize + spacing.xl,
+    },
+    dayNumber: { color: theme.palette.cocoa900, fontSize: fontSize.body, fontWeight: '600' },
+    weekDayNumber: { fontSize: fontSize.subtitle, fontWeight: '700' },
+    neighborNumber: { color: theme.palette.textMuted, fontWeight: '400' },
+    todayNumber: { textDecorationLine: 'underline', fontWeight: '800' },
+    count: { color: theme.palette.cocoa700, fontSize: fontSize.caption },
+    /**
+     * Маркер значимой даты: короткая полоска под номером дня. Отдельный токен
+     * `significantDate` — прохладный, не сливается ни с мягкими цветами загрузки,
+     * ни с карамельным выделением выбранного дня. Без числа: количество поводов
+     * не смешивается со счётчиком заказов.
+     */
+    significantMarker: {
+      width: spacing.sm,
+      height: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: theme.palette.significantDate,
+    },
+    /**
+     * Выходной день: нейтральный фон на отдельном токене `holidaySoft` — не
+     * «праздник клиента» и не «нет заказов». Слой идёт до выбранного дня и
+     * «сегодня», поэтому рамка/фон выбора остаются видны.
+     */
+    holidayDay: { backgroundColor: theme.palette.holidaySoft },
+    selected: {
+      borderColor: theme.palette.cocoa500,
+      backgroundColor: theme.palette.caramelSoft,
+      borderWidth: 2,
+    },
+    today: { borderBottomColor: theme.palette.cocoa500 },
+    pressed: { opacity: 0.7 },
+    weekBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    weekNavButton: {
+      minWidth: hitSlopSize,
+      minHeight: hitSlopSize,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      borderRadius: radius.sm,
+    },
+    weekNavGlyph: { color: theme.palette.cocoa700, fontSize: fontSize.title, fontWeight: '700' },
+    weekRange: {
+      flex: 1,
+      textAlign: 'center',
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.small,
+      fontWeight: '700',
+    },
+    caption: { color: theme.palette.cocoa700, fontSize: fontSize.small, marginTop: spacing.md },
+    legend: { marginTop: spacing.sm },
+    dayPicker: { gap: spacing.sm },
+    dayOptions: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.xs },
+    dayOption: {
+      minWidth: hitSlopSize,
+      minHeight: hitSlopSize,
+      padding: spacing.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      borderRadius: radius.sm,
+    },
+  });

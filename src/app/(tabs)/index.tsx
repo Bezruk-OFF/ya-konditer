@@ -11,7 +11,9 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { useOrdersStore } from '@/features/orders/CompositionProvider';
 import { TodayOrderRow } from '@/features/orders/components/TodayOrderRow';
@@ -117,6 +119,9 @@ function readErrorMessage(error: unknown): ErrorMessage {
  * `app/_layout.tsx`). Показываем честное «данные недоступны», а не пустую базу.
  */
 export default function TodayScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -136,6 +141,9 @@ export default function TodayScreen() {
 
 /** Данные и состояния секций «Сегодня»; монтируется только при доступной базе. */
 function TodayContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const day = useToday();
   const { rows, isLoading, isError, error, isStale, reload } = useTodayOrders();
   const sitemap = useSitemap();
@@ -232,7 +240,7 @@ function TodayContent() {
 
         {showInitialLoading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text style={styles.stateText}>Загружаем заказы…</Text>
           </View>
         ) : isError ? (
@@ -299,91 +307,93 @@ function TodayContent() {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: palette.background,
-  },
-  content: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-  },
-  title: {
-    fontSize: fontSize.display,
-    fontWeight: '700',
-    color: palette.cocoa900,
-  },
-  date: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.body,
-    color: palette.textMuted,
-  },
-  updating: {
-    marginTop: spacing.md,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-  },
-  centered: {
-    alignItems: 'center',
-    paddingVertical: spacing.xxl,
-    gap: spacing.md,
-  },
-  stateText: {
-    fontSize: fontSize.body,
-    color: palette.textMuted,
-  },
-  summaryCard: {
-    marginTop: spacing.lg,
-  },
-  summaryLabel: {
-    fontSize: fontSize.small,
-    color: palette.cocoa700,
-    fontWeight: '600',
-    marginBottom: spacing.sm,
-  },
-  section: {
-    marginTop: spacing.xl,
-  },
-  sectionTitle: {
-    fontSize: fontSize.subtitle,
-    fontWeight: '600',
-    color: palette.cocoa900,
-    marginBottom: spacing.md,
-  },
-  sectionEmpty: {
-    fontSize: fontSize.body,
-    lineHeight: 22,
-    color: palette.textMuted,
-  },
-  list: {
-    gap: spacing.sm,
-  },
-  errorCard: {
-    marginTop: spacing.lg,
-  },
-  errorTitle: {
-    fontSize: fontSize.subtitle,
-    fontWeight: '600',
-    color: palette.danger,
-  },
-  errorText: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.body,
-    lineHeight: 22,
-    color: palette.cocoa700,
-  },
-  errorButton: {
-    marginTop: spacing.lg,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: theme.palette.background,
+    },
+    content: {
+      padding: spacing.lg,
+      paddingBottom: spacing.xxl,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexShrink: 1,
+    },
+    title: {
+      fontSize: fontSize.display,
+      fontWeight: '700',
+      color: theme.palette.cocoa900,
+    },
+    date: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.body,
+      color: theme.palette.textMuted,
+    },
+    updating: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+    },
+    centered: {
+      alignItems: 'center',
+      paddingVertical: spacing.xxl,
+      gap: spacing.md,
+    },
+    stateText: {
+      fontSize: fontSize.body,
+      color: theme.palette.textMuted,
+    },
+    summaryCard: {
+      marginTop: spacing.lg,
+    },
+    summaryLabel: {
+      fontSize: fontSize.small,
+      color: theme.palette.cocoa700,
+      fontWeight: '600',
+      marginBottom: spacing.sm,
+    },
+    section: {
+      marginTop: spacing.xl,
+    },
+    sectionTitle: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+      marginBottom: spacing.md,
+    },
+    sectionEmpty: {
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.textMuted,
+    },
+    list: {
+      gap: spacing.sm,
+    },
+    errorCard: {
+      marginTop: spacing.lg,
+    },
+    errorTitle: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.danger,
+    },
+    errorText: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.cocoa700,
+    },
+    errorButton: {
+      marginTop: spacing.lg,
+    },
+  });

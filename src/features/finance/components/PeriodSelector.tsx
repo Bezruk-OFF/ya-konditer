@@ -14,7 +14,9 @@ import type { DateOnly } from '@/lib/dates';
 import { Card } from '@/ui/Card';
 import { Chip } from '@/ui/Chip';
 import { DatePicker } from '@/ui/DatePicker';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { FINANCE_PERIOD_OPTIONS, periodOptionLabel, periodRangeLabel } from '../financeView';
 
@@ -43,6 +45,9 @@ export function PeriodSelector({
   onSelectFrom,
   onSelectTo,
 }: PeriodSelectorProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Card>
       <Text style={styles.title}>Период</Text>
@@ -97,21 +102,23 @@ export function PeriodSelector({
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  range: {
-    marginTop: spacing.md,
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  dates: { marginTop: spacing.md, gap: spacing.md },
-  anchor: { marginTop: spacing.md, gap: spacing.xs },
-  hint: { fontSize: fontSize.small, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    chips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+    },
+    range: {
+      marginTop: spacing.md,
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    dates: { marginTop: spacing.md, gap: spacing.md },
+    anchor: { marginTop: spacing.md, gap: spacing.xs },
+    hint: { fontSize: fontSize.small, color: theme.palette.textMuted },
+  });

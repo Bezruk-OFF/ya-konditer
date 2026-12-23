@@ -14,7 +14,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { ProfitBreakdown, TaxBreakdown } from '@/domain/tax';
 import { Card } from '@/ui/Card';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { MoneyLineRow } from './MoneyLineRow';
 import { profitLines, profitMarginText, taxDisclaimerText, taxLines } from '../financeView';
@@ -25,6 +27,8 @@ export type ProfitBlockProps = {
 };
 
 export function ProfitBlock({ tax, profit }: ProfitBlockProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const disclaimer = taxDisclaimerText(tax);
   const marginText = profitMarginText(profit);
 
@@ -66,40 +70,42 @@ export function ProfitBlock({ tax, profit }: ProfitBlockProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  head: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  badge: {
-    fontSize: fontSize.small,
-    fontWeight: '600',
-    color: palette.cocoa700,
-    backgroundColor: palette.surfaceMuted,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    overflow: 'hidden',
-  },
-  lines: {
-    marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-  },
-  disclaimer: {
-    marginTop: spacing.md,
-    fontSize: fontSize.small,
-    color: palette.warning,
-    lineHeight: 20,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    head: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    badge: {
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+      backgroundColor: theme.palette.surfaceMuted,
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      overflow: 'hidden',
+    },
+    lines: {
+      marginTop: spacing.md,
+      paddingTop: spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+    },
+    disclaimer: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.warning,
+      lineHeight: 20,
+    },
+  });

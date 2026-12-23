@@ -22,7 +22,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from './Button';
-import { fontSize, palette, radius, spacing } from './theme';
+import { fontSize, radius, spacing } from './theme';
+import { useThemedStyles } from './useThemedStyles';
+import type { ThemeValue } from './ThemeProvider';
 
 export type SheetProps = {
   visible: boolean;
@@ -58,6 +60,7 @@ export function Sheet({
   dismissible = true,
   scrollable = true,
 }: SheetProps) {
+  const styles = useThemedStyles(createStyles);
   const trigger = useContext(SheetTriggerContext);
   const wasVisible = useRef(false);
   useEffect(() => {
@@ -149,31 +152,38 @@ function restoreTriggerFocus(trigger: RefObject<ComponentRef<typeof View> | null
   if (Platform.OS !== 'web') AccessibilityInfo.sendAccessibilityEvent(trigger.current, 'focus');
 }
 
-const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: palette.overlay },
-  sheet: {
-    width: '100%',
-    maxWidth: 600,
-    maxHeight: '91%',
-    flexShrink: 1,
-    alignSelf: 'center',
-    backgroundColor: palette.background,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-  },
-  content: { padding: spacing.lg, gap: spacing.md },
-  header: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  title: { flexShrink: 1, fontSize: fontSize.title, fontWeight: '700', color: palette.cocoa900 },
-  footer: {
-    gap: spacing.sm,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: palette.border,
-  },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: theme.palette.overlay },
+    sheet: {
+      width: '100%',
+      maxWidth: 600,
+      maxHeight: '91%',
+      flexShrink: 1,
+      alignSelf: 'center',
+      backgroundColor: theme.palette.background,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+    },
+    content: { padding: spacing.lg, gap: spacing.md },
+    header: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    title: {
+      flexShrink: 1,
+      fontSize: fontSize.title,
+      fontWeight: '700',
+      color: theme.palette.cocoa900,
+    },
+    footer: {
+      gap: spacing.sm,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: theme.palette.border,
+    },
+  });

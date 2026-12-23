@@ -19,7 +19,9 @@ import type { MonthlyRevenuePoint } from '@/domain/finance';
 import { formatKopecks } from '@/domain/money';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { chartMaxValue, hasRevenue, revenueChartPoints } from '../financeView';
 
@@ -37,6 +39,9 @@ const BAR_WIDTH = 24;
 const CHART_HEIGHT = 160;
 
 export function RevenueChart({ points, onChangePeriod }: RevenueChartProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета графика — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const chartPoints = revenueChartPoints(points);
   const maxValue = chartMaxValue(chartPoints);
 
@@ -58,7 +63,7 @@ export function RevenueChart({ points, onChangePeriod }: RevenueChartProps) {
   const data = chartPoints.map((point) => ({
     value: point.value,
     label: point.label,
-    frontColor: palette.caramel,
+    frontColor: theme.palette.caramel,
   }));
 
   return (
@@ -80,11 +85,11 @@ export function RevenueChart({ points, onChangePeriod }: RevenueChartProps) {
           roundedTop
           hideRules
           yAxisThickness={0}
-          xAxisColor={palette.borderStrong}
+          xAxisColor={theme.palette.borderStrong}
           yAxisTextStyle={styles.axisText}
           xAxisLabelTextStyle={styles.axisText}
           formatYLabel={(label) => `${formatKopecks(Number(label) * 100, { withSymbol: false })}`}
-          frontColor={palette.caramel}
+          frontColor={theme.palette.caramel}
           isAnimated={false}
         />
       </View>
@@ -100,12 +105,14 @@ export function RevenueChart({ points, onChangePeriod }: RevenueChartProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  subtitle: { marginTop: spacing.xs, fontSize: fontSize.small, color: palette.textMuted },
-  chart: { marginTop: spacing.lg, overflow: 'hidden' },
-  axisText: { fontSize: fontSize.caption, color: palette.textMuted },
-  legend: { marginTop: spacing.md, gap: spacing.xs },
-  legendRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  legendMonth: { fontSize: fontSize.small, color: palette.cocoa700 },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    subtitle: { marginTop: spacing.xs, fontSize: fontSize.small, color: theme.palette.textMuted },
+    chart: { marginTop: spacing.lg, overflow: 'hidden' },
+    axisText: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+    legend: { marginTop: spacing.md, gap: spacing.xs },
+    legendRow: { flexDirection: 'row', justifyContent: 'space-between' },
+    legendMonth: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+  });

@@ -253,7 +253,8 @@ describe('состав демо-данных', () => {
     expect(data.orders.length).toBeGreaterThan(0);
     expect(data.orderItems.length).toBeGreaterThan(0);
     expect(data.expenses.length).toBeGreaterThan(0);
-    expect(data.settings.length).toBe(13);
+    // Правка №3 добавляет два ключа темы к прежним одиннадцати.
+    expect(data.settings.length).toBe(15);
   });
 
   it('не содержит удалённый глобальный ключ напоминаний (правка №6)', () => {
@@ -269,6 +270,14 @@ describe('состав демо-данных', () => {
 
     expect(settings.get('prepayment_threshold_mode')).toBe('percent');
     expect(settings.get('prepayment_threshold_amount')).toBe('0');
+  });
+
+  it('содержит демо-значения темы, совпадающие с реестром', () => {
+    // Правка №3: режим `system` и схема `cocoa` — дефолты реестра настроек.
+    const settings = new Map(data.settings.map((setting) => [setting.key, setting.value]));
+
+    expect(settings.get('theme_mode')).toBe('system');
+    expect(settings.get('theme_scheme')).toBe('cocoa');
   });
 
   it('покрывает все шесть статусов заказа', () => {

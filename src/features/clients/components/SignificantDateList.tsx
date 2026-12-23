@@ -5,7 +5,9 @@ import { DATE_REPEAT_LABELS, occurrenceLabel, significantDateReminder } from '..
 import { formatLongDate, type DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Значимые даты клиента с ближайшим вхождением и состоянием напоминания (§5
@@ -26,6 +28,9 @@ export type SignificantDateListProps = {
 };
 
 export function SignificantDateList({ dates, today, onManage }: SignificantDateListProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (dates.length === 0) {
     return (
       <Card>
@@ -75,23 +80,25 @@ export function SignificantDateList({ dates, today, onManage }: SignificantDateL
   );
 }
 
-const styles = StyleSheet.create({
-  blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  meta: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  title: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  row: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-    gap: spacing.xs,
-  },
-  reminder: { fontSize: fontSize.small, color: palette.success },
-  reminderOff: { color: palette.textMuted },
-  inlineAction: { marginTop: spacing.md, borderRadius: radius.md },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    meta: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    title: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    row: {
+      marginTop: spacing.md,
+      paddingTop: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+      gap: spacing.xs,
+    },
+    reminder: { fontSize: fontSize.small, color: theme.palette.success },
+    reminderOff: { color: theme.palette.textMuted },
+    inlineAction: { marginTop: spacing.md, borderRadius: radius.md },
+  });

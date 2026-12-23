@@ -16,7 +16,9 @@ import type { TopClient, TopProduct } from '@/domain/finance';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { topClientRows, topProductRows, type TopRow } from '../financeView';
 
@@ -60,6 +62,9 @@ function TopList({
   rows: TopRow[];
   onChangePeriod?: () => void;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Card>
       <Text style={styles.title}>{title}</Text>
@@ -89,23 +94,25 @@ function TopList({
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  list: { marginTop: spacing.md, gap: spacing.sm },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  rank: {
-    minWidth: spacing.xl,
-    fontSize: fontSize.body,
-    fontWeight: '700',
-    color: palette.caramel,
-    textAlign: 'center',
-  },
-  info: { flex: 1, minWidth: 0, gap: 2 },
-  name: { fontSize: fontSize.body, color: palette.cocoa900 },
-  subtitle: { fontSize: fontSize.caption, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    list: { marginTop: spacing.md, gap: spacing.sm },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingVertical: spacing.xs,
+    },
+    rank: {
+      minWidth: spacing.xl,
+      fontSize: fontSize.body,
+      fontWeight: '700',
+      color: theme.palette.caramel,
+      textAlign: 'center',
+    },
+    info: { flex: 1, minWidth: 0, gap: 2 },
+    name: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    subtitle: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+  });

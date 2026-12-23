@@ -15,7 +15,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import type { ExportKind } from '../useExport';
 
@@ -39,6 +41,8 @@ export function ExportBlock({
   onExportCsv,
   onExportBackup,
 }: ExportBlockProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const isBusy = busy !== null;
 
   return (
@@ -81,25 +85,27 @@ export function ExportBlock({
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  actions: { marginTop: spacing.md, gap: spacing.sm },
-  success: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.small,
-    color: palette.success,
-    lineHeight: 20,
-  },
-  error: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.small,
-    color: palette.danger,
-    lineHeight: 20,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    actions: { marginTop: spacing.md, gap: spacing.sm },
+    success: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.small,
+      color: theme.palette.success,
+      lineHeight: 20,
+    },
+    error: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.small,
+      color: theme.palette.danger,
+      lineHeight: 20,
+    },
+  });

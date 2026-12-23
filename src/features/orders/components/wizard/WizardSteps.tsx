@@ -11,7 +11,9 @@ import { Button } from '@/ui/Button';
 import { DatePicker } from '@/ui/DatePicker';
 import { Field } from '@/ui/Field';
 import { SheetTriggerContext } from '@/ui/Sheet';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 import {
   addressSnapshotText,
   changeDraftFulfillment,
@@ -273,6 +275,9 @@ export function WizardDetailsStep({
   /** Человекочитаемая дата выходного — часть текста предупреждения. */
   holidayLabel?: string | null;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const { setValue, getValues } = useFormContext<OrderDraft>();
   const hasPayment = !!draft.prepayment.amount.trim();
 
@@ -329,7 +334,7 @@ export function WizardDetailsStep({
           <>
             {addressesLoading ? (
               <View style={styles.addressesLoading}>
-                <ActivityIndicator color={palette.cocoa500} />
+                <ActivityIndicator color={theme.palette.cocoa500} />
                 <Text accessibilityLiveRegion="polite" style={styles.loadingText}>
                   Загружаем адреса клиента…
                 </Text>
@@ -512,17 +517,23 @@ export function WizardDetailsStep({
   );
 }
 
-const styles = StyleSheet.create({
-  pair: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  half: { flexGrow: 1, flexBasis: 128 },
-  addressChoices: { gap: spacing.sm },
-  addressGroupLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  addressesLoading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-  },
-  loadingText: { fontSize: fontSize.small, color: palette.cocoa700 },
-  reasonChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    pair: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
+    half: { flexGrow: 1, flexBasis: 128 },
+    addressChoices: { gap: spacing.sm },
+    addressGroupLabel: {
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+    addressesLoading: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.sm,
+    },
+    loadingText: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+    reasonChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  });

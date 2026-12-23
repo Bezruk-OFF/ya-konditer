@@ -26,7 +26,9 @@ import { useStore } from 'zustand';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 import { formatLongDate, startOfMonthDateOnly } from '@/lib/dates';
 import { useOrdersService } from '../CompositionProvider';
 import { useCalendarHolidays, useCreateOrder, useSettings, useToday } from '../hooks';
@@ -56,6 +58,8 @@ export function OrderWizard({
   /** Клиент, известный заранее: заказ открыт из карточки клиента (дефект H). */
   clientId?: string | null;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   // Клиентские варианты — из того же кэша, что карточка и список клиентов.
   const clientsStore = useClientsStore();
   const clientOptions = useStore(clientsStore, (current) => current.options);
@@ -395,33 +399,49 @@ export function OrderWizard({
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  keyboard: { flex: 1 },
-  content: {
-    width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-    gap: spacing.lg,
-  },
-  header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700', flexShrink: 1 },
-  progress: { gap: spacing.sm },
-  stepTitle: { color: palette.cocoa700, fontSize: fontSize.body, fontWeight: '600' },
-  progressBars: { flexDirection: 'row', gap: spacing.sm },
-  bar: { flex: 1, height: spacing.xs, backgroundColor: palette.border, borderRadius: radius.pill },
-  barActive: { backgroundColor: palette.cocoa500 },
-  stack: { gap: spacing.md },
-  footer: { backgroundColor: palette.surface, borderTopWidth: 1, borderTopColor: palette.border },
-  footerContent: {
-    width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    gap: spacing.sm,
-  },
-  message: { color: palette.cocoa700, fontSize: fontSize.small },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    keyboard: { flex: 1 },
+    content: {
+      width: '100%',
+      maxWidth: 720,
+      alignSelf: 'center',
+      padding: spacing.lg,
+      paddingBottom: spacing.xxl,
+      gap: spacing.lg,
+    },
+    header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    title: {
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.display,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    progress: { gap: spacing.sm },
+    stepTitle: { color: theme.palette.cocoa700, fontSize: fontSize.body, fontWeight: '600' },
+    progressBars: { flexDirection: 'row', gap: spacing.sm },
+    bar: {
+      flex: 1,
+      height: spacing.xs,
+      backgroundColor: theme.palette.border,
+      borderRadius: radius.pill,
+    },
+    barActive: { backgroundColor: theme.palette.cocoa500 },
+    stack: { gap: spacing.md },
+    footer: {
+      backgroundColor: theme.palette.surface,
+      borderTopWidth: 1,
+      borderTopColor: theme.palette.border,
+    },
+    footerContent: {
+      width: '100%',
+      maxWidth: 720,
+      alignSelf: 'center',
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.sm,
+      gap: spacing.sm,
+    },
+    message: { color: theme.palette.cocoa700, fontSize: fontSize.small },
+  });

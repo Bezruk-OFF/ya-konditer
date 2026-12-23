@@ -1,7 +1,9 @@
 import { forwardRef, useId, type ComponentRef } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 
-import { fontSize, hitSlopSize, palette, radius, spacing } from './theme';
+import { fontSize, hitSlopSize, radius, spacing } from './theme';
+import { useThemedStyles } from './useThemedStyles';
+import type { ThemeValue } from './ThemeProvider';
 
 export type FieldProps = {
   label: string;
@@ -22,6 +24,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, FieldProps>(func
   ref,
 ) {
   const id = useId();
+  const styles = useThemedStyles(createStyles);
   const labelText = required ? `${label} (обязательно)` : label;
   const description = error ?? hint;
   return (
@@ -39,7 +42,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, FieldProps>(func
         aria-invalid={error ? true : undefined}
         editable={!disabled}
         multiline={multiline}
-        placeholderTextColor={palette.textMuted}
+        placeholderTextColor={styles.input.color}
         style={[styles.input, multiline && styles.multiline, error && styles.invalid]}
       />
       {description ? (
@@ -55,22 +58,24 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, FieldProps>(func
   );
 });
 
-const styles = StyleSheet.create({
-  field: { gap: spacing.xs },
-  label: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
-  input: {
-    minHeight: hitSlopSize,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surface,
-    color: palette.cocoa900,
-    fontSize: fontSize.body,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  multiline: { minHeight: hitSlopSize + spacing.xxl, textAlignVertical: 'top' },
-  invalid: { borderColor: palette.danger },
-  error: { fontSize: fontSize.small, color: palette.danger },
-  hint: { fontSize: fontSize.small, color: palette.cocoa700 },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    field: { gap: spacing.xs },
+    label: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
+    input: {
+      minHeight: hitSlopSize,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surface,
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.body,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    multiline: { minHeight: hitSlopSize + spacing.xxl, textAlignVertical: 'top' },
+    invalid: { borderColor: theme.palette.danger },
+    error: { fontSize: fontSize.small, color: theme.palette.danger },
+    hint: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+  });

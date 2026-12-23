@@ -7,7 +7,9 @@ import { catalogReadError } from '@/features/catalog/catalogMessages';
 import { ProductCard } from '@/features/catalog/components/ProductCard';
 import { useArchiveProduct, useCatalogProduct, useRestoreProduct } from '@/features/catalog/hooks';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Карточка изделия — §7 `plans/STAGE-3-CLIENTS.md`.
@@ -37,6 +39,9 @@ function hasRoute(node: RouteNode | null, path: string): boolean {
 }
 
 export default function ProductScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -57,6 +62,9 @@ export default function ProductScreen() {
 }
 
 function ProductContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const params = useLocalSearchParams<{ id?: string }>();
   const id = params.id === undefined || params.id === '' ? null : params.id;
 
@@ -154,7 +162,7 @@ function ProductContent() {
 
         {showInitialLoading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text style={styles.stateText}>Загружаем изделие…</Text>
           </View>
         ) : isError ? (
@@ -186,13 +194,15 @@ function ProductContent() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  header: { gap: spacing.sm },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  updating: { fontSize: fontSize.small, color: palette.textMuted },
-  centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
-  stateText: { fontSize: fontSize.body, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.sm },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    updating: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
+    stateText: { fontSize: fontSize.body, color: theme.palette.textMuted },
+  });

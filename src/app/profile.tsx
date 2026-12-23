@@ -8,8 +8,15 @@ import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import { RepositoryError } from '@/data/repositories/types';
 import type { TaxMode } from '@/data/schema';
 import { formatKopecks } from '@/domain/money';
+import { THEME_MODES, THEME_SCHEMES } from '@/domain/theme';
+import type { ThemeMode, ThemeScheme } from '@/domain/theme';
 import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
-import { useOrderReminders, useSettings } from '@/features/orders/hooks';
+import {
+  useOrderReminders,
+  useSettings,
+  useSetTheme,
+  useThemeSettings,
+} from '@/features/orders/hooks';
 import {
   parseLaborRateToKopecks,
   parsePercentInput,
@@ -23,7 +30,9 @@ import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
 import { Field } from '@/ui/Field';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Личный кабинет кондитера — мини-этап «Этап 2.5», §5 `plans/STAGE-2-ORDERS.md`.
@@ -77,6 +86,34 @@ interface ProfileDraft {
 
 const EMPTY_DRAFT: ProfileDraft = { name: '', phone: '', additionalContact: '', note: '' };
 
+/**
+ * Подписи режимов темы (правка №3, EDIT-8 §4.4). Живут рядом с разделами
+ * профиля: текст для человека, а не идентификатор настройки.
+ */
+const THEME_MODE_LABELS: Record<ThemeMode, string> = {
+  light: 'Светлая',
+  dark: 'Тёмная',
+  system: 'Как в системе',
+};
+
+/**
+ * Подписи десяти светлых схем (правка №3, EDIT-8 §4.4). Порядок совпадает с
+ * [`THEME_SCHEMES`](../../domain/theme.ts:1), поэтому сетка чипов читается как
+ * «от родного какао к прохладной лаванде».
+ */
+const THEME_SCHEME_LABELS: Record<ThemeScheme, string> = {
+  cocoa: 'Какао',
+  caramel: 'Карамель',
+  honey: 'Мёд',
+  vanilla: 'Ваниль',
+  mint: 'Мята',
+  pistachio: 'Фисташка',
+  berry: 'Ягода',
+  cherry: 'Вишня',
+  lavender: 'Лаванда',
+  coffee: 'Кофе',
+};
+
 /** Сообщение о результате правки настройки: текст и его смысл. */
 interface SettingsMessage {
   text: string;
@@ -109,6 +146,9 @@ function writeErrorMessage(error: unknown, fallback: string): string {
 
 /** Экран кабинета: на web без базы показываем честное «данные недоступны». */
 export default function ProfileScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -130,6 +170,8 @@ export default function ProfileScreen() {
 
 /** Содержимое кабинета; монтируется только при доступной базе. */
 function ProfileContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const service = useOrdersService();
   const api = useOrdersStore();
   const settings = useSettings();
@@ -161,6 +203,12 @@ function ProfileContent() {
         */}
         <RemindersSection />
         <FinanceSettingsSection settings={settings} api={api} />
+        {/*
+          Раздел «Оформление» (правка №3, EDIT-8 §4.4): режим темы и светлая схема.
+          Презентационный: чтение — `useThemeSettings()`, запись — `useSetTheme()`,
+          перекраска применяется сразу (§4.4).
+        */}
+        <ThemeSection />
         <TaxSettingsSection settings={settings} api={api} />
         <CostingSettingsSection settings={settings} api={api} />
         <ProfileSection service={service} />
@@ -209,6 +257,8 @@ function ProfileContent() {
  * только цветом (§9.4).
  */
 function RemindersSection() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const reminders = useOrderReminders();
   const [message, setMessage] = useState<SettingsMessage | null>(null);
 
@@ -281,6 +331,8 @@ function FinanceSettingsSection({
   settings: ReturnType<typeof useSettings>;
   api: ReturnType<typeof useOrdersStore>;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const [draft, setDraft] = useState<string | null>(null);
   const [thresholdError, setThresholdError] = useState<string | null>(null);
   const [message, setMessage] = useState<SettingsMessage | null>(null);
@@ -504,6 +556,118 @@ function FinanceSettingsSection({
   );
 }
 
+/**
+ * Раздел «Оформление» (правка №3, EDIT-8 §4.4): выбор режима темы и светлой схемы.
+ *
+ * Презентационный компонент: читает **сырые** значения настроек через
+ * [`useThemeSettings()`](../../features/orders/hooks.ts:344), а пишет через
+ * [`useSetTheme()`](../../features/orders/hooks.ts:361). Ошибка записи показывается
+ * текстом и **не сбрасывает** выбор: значение чипа производно от снимка настроек,
+ * а снимок при неудаче не меняется (§4.4).
+ *
+ * Динамические цвета приходят из [`useTheme()`](../../ui/ThemeProvider.tsx:109) —
+ * прямой статический `palette` здесь не используется.
+ */
+function ThemeSection() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §4.4, §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  const { mode, scheme } = useThemeSettings();
+  const { setMode, setScheme } = useSetTheme();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<SettingsMessage | null>(null);
+
+  const chooseMode = async (next: ThemeMode) => {
+    if (busy || next === mode) return;
+    setBusy(true);
+    try {
+      await setMode(next);
+      setMessage({
+        text: `Режим темы: ${THEME_MODE_LABELS[next].toLowerCase()}.`,
+        tone: 'success',
+      });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось изменить режим темы. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chooseScheme = async (next: ThemeScheme) => {
+    if (busy || next === scheme) return;
+    setBusy(true);
+    try {
+      await setScheme(next);
+      setMessage({ text: `Схема «${THEME_SCHEME_LABELS[next]}» выбрана.`, tone: 'success' });
+    } catch (caught) {
+      setMessage({
+        text: writeErrorMessage(caught, 'Не удалось выбрать схему. Попробуйте ещё раз.'),
+        tone: 'danger',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Оформление">
+      <Card>
+        <Text style={styles.groupLabel}>Режим темы</Text>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Режим темы" style={styles.chips}>
+          {THEME_MODES.map((value) => (
+            <Chip
+              key={value}
+              label={THEME_MODE_LABELS[value]}
+              selected={mode === value}
+              accessibilityHint={`Режим темы: ${THEME_MODE_LABELS[value]}`}
+              onPress={() => void chooseMode(value)}
+            />
+          ))}
+        </View>
+        <Text style={styles.sectionHint}>
+          «Как в системе» следует теме телефона: смена дня на ночь перекрасит приложение без
+          перезапуска.
+        </Text>
+
+        <Text style={styles.groupLabel}>Светлая схема</Text>
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Светлая схема оформления"
+          style={styles.chips}
+        >
+          {THEME_SCHEMES.map((value) => (
+            <Chip
+              key={value}
+              label={THEME_SCHEME_LABELS[value]}
+              selected={scheme === value}
+              accessibilityHint={`Светлая схема: ${THEME_SCHEME_LABELS[value]}`}
+              onPress={() => void chooseScheme(value)}
+            />
+          ))}
+        </View>
+        <Text style={styles.sectionHint}>
+          {theme.scheme === 'dark'
+            ? 'Схема применится, когда включите светлую тему: в тёмной схемы не различаются.'
+            : 'Схема применяется сразу: меняются кнопки, ссылки и акценты.'}
+        </Text>
+
+        {message !== null ? (
+          <Text
+            accessibilityRole={message.tone === 'danger' ? 'alert' : undefined}
+            accessibilityLiveRegion="polite"
+            style={message.tone === 'danger' ? styles.messageDanger : styles.messageSuccess}
+          >
+            {message.text}
+          </Text>
+        ) : null}
+      </Card>
+    </Section>
+  );
+}
+
 /** Общая обёртка настроек: ошибка чтения, загрузка или содержимое секции. */
 function SettingsLoader({
   settings,
@@ -512,6 +676,9 @@ function SettingsLoader({
   settings: ReturnType<typeof useSettings>;
   children: ReactNode;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (settings.isError) {
     return (
       <Card muted>
@@ -557,6 +724,9 @@ function TaxSettingsSection({
   settings: ReturnType<typeof useSettings>;
   api: ReturnType<typeof useOrdersStore>;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета Switch — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const [editedIndividual, setEditedIndividual] = useState<string | null>(null);
   const [editedLegal, setEditedLegal] = useState<string | null>(null);
   const [individualError, setIndividualError] = useState<string | null>(null);
@@ -735,8 +905,8 @@ function TaxSettingsSection({
               disabled={busy}
               value={inNetProfit}
               onValueChange={(next) => void toggleInNetProfit(next)}
-              trackColor={{ false: palette.borderStrong, true: palette.caramelSoft }}
-              thumbColor={inNetProfit ? palette.caramel : palette.surface}
+              trackColor={{ false: theme.palette.borderStrong, true: theme.palette.caramelSoft }}
+              thumbColor={inNetProfit ? theme.palette.caramel : theme.palette.surface}
             />
           </View>
 
@@ -775,6 +945,8 @@ function CostingSettingsSection({
   settings: ReturnType<typeof useSettings>;
   api: ReturnType<typeof useOrdersStore>;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const [editedLabor, setEditedLabor] = useState<string | null>(null);
   const [laborError, setLaborError] = useState<string | null>(null);
   const [editedMargin, setEditedMargin] = useState<string | null>(null);
@@ -933,6 +1105,9 @@ function CostingSettingsSection({
  * пять (§8 плана).
  */
 function ReferenceSection() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Section title="Справочники">
       <Card>
@@ -960,6 +1135,8 @@ function ReferenceSection() {
 
 /** Раздел «Данные кондитера»: форма профиля с сохранением черновика. */
 function ProfileSection({ service }: { service: ReturnType<typeof useOrdersService> }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const [draft, setDraft] = useState<ProfileDraft>(EMPTY_DRAFT);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1114,6 +1291,9 @@ function ProfileSection({ service }: { service: ReturnType<typeof useOrdersServi
 
 /** Раздел «Информация о приложении»: версия, справка и дисклеймер. */
 function InfoSection({ onOpenHelp }: { onOpenHelp: () => void }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Section title="Информация о приложении">
       <Card>
@@ -1147,6 +1327,9 @@ function InfoSection({ onOpenHelp }: { onOpenHelp: () => void }) {
 
 /** Заголовок раздела с единым отступом и отдельной карточкой содержимого. */
 function Section({ title, children }: { title: string; children: ReactNode }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -1155,136 +1338,138 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: palette.background,
-  },
-  content: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-  },
-  headerRow: {
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    marginLeft: -spacing.lg,
-    alignItems: 'flex-start',
-  },
-  title: {
-    fontSize: fontSize.display,
-    fontWeight: '700',
-    color: palette.cocoa900,
-  },
-  subtitle: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.body,
-    color: palette.textMuted,
-  },
-  section: {
-    marginTop: spacing.xl,
-    gap: spacing.md,
-  },
-  sectionTitle: {
-    fontSize: fontSize.subtitle,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  fields: {
-    gap: spacing.lg,
-  },
-  inlineAction: {
-    marginTop: spacing.lg,
-  },
-  switchRow: {
-    marginTop: spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-  },
-  switchTextBlock: {
-    flexShrink: 1,
-  },
-  switchLabel: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  switchHint: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-  },
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  groupLabel: {
-    fontSize: fontSize.small,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  stackedFields: {
-    marginTop: spacing.lg,
-    gap: spacing.lg,
-  },
-  sectionHint: {
-    marginTop: spacing.md,
-    fontSize: fontSize.small,
-    lineHeight: 20,
-    color: palette.textMuted,
-  },
-  body: {
-    fontSize: fontSize.body,
-    lineHeight: 22,
-    color: palette.cocoa700,
-  },
-  errorTitle: {
-    fontSize: fontSize.subtitle,
-    fontWeight: '600',
-    color: palette.danger,
-  },
-  messageSuccess: {
-    marginTop: spacing.md,
-    fontSize: fontSize.small,
-    color: palette.success,
-  },
-  messageDanger: {
-    marginTop: spacing.md,
-    fontSize: fontSize.small,
-    color: palette.danger,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    marginTop: spacing.sm,
-  },
-  infoLabel: {
-    fontSize: fontSize.body,
-    color: palette.textMuted,
-    flexShrink: 1,
-  },
-  infoValue: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  disclaimer: {
-    marginTop: spacing.md,
-  },
-  disclaimerTitle: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.warning,
-    marginBottom: spacing.sm,
-  },
-  helpText: {
-    fontSize: fontSize.body,
-    lineHeight: 22,
-    color: palette.cocoa700,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: theme.palette.background,
+    },
+    content: {
+      padding: spacing.lg,
+      paddingBottom: spacing.xxl,
+    },
+    headerRow: {
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      marginLeft: -spacing.lg,
+      alignItems: 'flex-start',
+    },
+    title: {
+      fontSize: fontSize.display,
+      fontWeight: '700',
+      color: theme.palette.cocoa900,
+    },
+    subtitle: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.body,
+      color: theme.palette.textMuted,
+    },
+    section: {
+      marginTop: spacing.xl,
+      gap: spacing.md,
+    },
+    sectionTitle: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    fields: {
+      gap: spacing.lg,
+    },
+    inlineAction: {
+      marginTop: spacing.lg,
+    },
+    switchRow: {
+      marginTop: spacing.lg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+    },
+    switchTextBlock: {
+      flexShrink: 1,
+    },
+    switchLabel: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    switchHint: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+    },
+    chips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    groupLabel: {
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    stackedFields: {
+      marginTop: spacing.lg,
+      gap: spacing.lg,
+    },
+    sectionHint: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      lineHeight: 20,
+      color: theme.palette.textMuted,
+    },
+    body: {
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.cocoa700,
+    },
+    errorTitle: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.danger,
+    },
+    messageSuccess: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.success,
+    },
+    messageDanger: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.danger,
+    },
+    infoRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      marginTop: spacing.sm,
+    },
+    infoLabel: {
+      fontSize: fontSize.body,
+      color: theme.palette.textMuted,
+      flexShrink: 1,
+    },
+    infoValue: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    disclaimer: {
+      marginTop: spacing.md,
+    },
+    disclaimerTitle: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.warning,
+      marginBottom: spacing.sm,
+    },
+    helpText: {
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.cocoa700,
+    },
+  });

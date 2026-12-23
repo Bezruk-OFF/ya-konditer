@@ -1,6 +1,8 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { fontSize, hitSlopSize, palette, radius, spacing } from './theme';
+import { fontSize, hitSlopSize, radius, spacing } from './theme';
+import { useThemedStyles } from './useThemedStyles';
+import type { ThemeValue } from './ThemeProvider';
 
 /**
  * Компактный переключатель-«чип» для наборов фильтров.
@@ -30,6 +32,8 @@ export function Chip({
   accessibilityLabel,
   accessibilityHint,
 }: ChipProps) {
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -47,29 +51,31 @@ export function Chip({
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surface,
-  },
-  selected: {
-    backgroundColor: palette.caramelSoft,
-    borderColor: palette.caramel,
-  },
-  pressed: {
-    opacity: 0.75,
-  },
-  label: {
-    fontSize: fontSize.small,
-    fontWeight: '600',
-    color: palette.cocoa700,
-  },
-  selectedLabel: {
-    color: palette.cocoa900,
-  },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    base: {
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surface,
+    },
+    selected: {
+      backgroundColor: theme.palette.caramelSoft,
+      borderColor: theme.palette.caramel,
+    },
+    pressed: {
+      opacity: 0.75,
+    },
+    label: {
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+    selectedLabel: {
+      color: theme.palette.cocoa900,
+    },
+  });

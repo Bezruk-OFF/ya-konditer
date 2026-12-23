@@ -7,7 +7,9 @@ import type { DateOnly } from '@/lib/dates';
 import type { OrderSummary } from '@/data/repositories/shared';
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Строка заказа для экранов «Сегодня» и «Календарь».
@@ -45,6 +47,8 @@ export function TodayOrderRow({
   context = 'today',
   onPress,
 }: TodayOrderRowProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const inCalendar = context === 'calendar';
   const due = inCalendar ? formatShortDate(order.dueDate) : describeDueDate(order.dueDate, today);
   const time = order.dueTime === null ? '' : `, ${order.dueTime}`;
@@ -96,45 +100,47 @@ export function TodayOrderRow({
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-  },
-  calendarRow: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-  },
-  info: {
-    flex: 1,
-    gap: spacing.xs,
-    minWidth: 0,
-  },
-  calendarInfo: {
-    flex: 0,
-  },
-  client: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  meta: {
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  money: {
-    alignItems: 'flex-end',
-    gap: spacing.xs,
-    maxWidth: '45%',
-  },
-  calendarMoney: {
-    maxWidth: '100%',
-    alignItems: 'flex-start',
-  },
-  moneyLabel: {
-    fontSize: fontSize.caption,
-    color: palette.textMuted,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.md,
+    },
+    calendarRow: {
+      flexDirection: 'column',
+      alignItems: 'stretch',
+    },
+    info: {
+      flex: 1,
+      gap: spacing.xs,
+      minWidth: 0,
+    },
+    calendarInfo: {
+      flex: 0,
+    },
+    client: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    meta: {
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    money: {
+      alignItems: 'flex-end',
+      gap: spacing.xs,
+      maxWidth: '45%',
+    },
+    calendarMoney: {
+      maxWidth: '100%',
+      alignItems: 'flex-start',
+    },
+    moneyLabel: {
+      fontSize: fontSize.caption,
+      color: theme.palette.textMuted,
+    },
+  });

@@ -2,7 +2,9 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Фото изделия в списке и форме (§7 `plans/STAGE-3-CLIENTS.md`).
@@ -30,6 +32,8 @@ export type ProductPhotoProps = {
 };
 
 export function ProductPhoto({ uri, size = 64, label }: ProductPhotoProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const [failed, setFailed] = useState(false);
   const hasPhoto = uri !== null && uri.trim() !== '' && !failed;
   const box = { width: size, height: size };
@@ -59,24 +63,26 @@ export function ProductPhoto({ uri, size = 64, label }: ProductPhotoProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  image: {
-    borderRadius: radius.md,
-    backgroundColor: palette.surfaceMuted,
-  },
-  placeholder: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    borderStyle: 'dashed',
-    backgroundColor: palette.surfaceMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xs,
-  },
-  placeholderText: {
-    fontSize: fontSize.caption,
-    color: palette.textMuted,
-    textAlign: 'center',
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    image: {
+      borderRadius: radius.md,
+      backgroundColor: theme.palette.surfaceMuted,
+    },
+    placeholder: {
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      borderStyle: 'dashed',
+      backgroundColor: theme.palette.surfaceMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.xs,
+    },
+    placeholderText: {
+      fontSize: fontSize.caption,
+      color: theme.palette.textMuted,
+      textAlign: 'center',
+    },
+  });

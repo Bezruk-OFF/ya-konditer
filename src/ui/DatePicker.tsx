@@ -2,7 +2,10 @@ import { useId } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { formatDateDots, formatLongDate, isDateOnly, type DateOnly } from '@/lib/dates';
-import { fontSize, hitSlopSize, palette, radius, spacing } from './theme';
+import { fontSize, hitSlopSize, radius, spacing } from './theme';
+import { useTheme } from './ThemeProvider';
+import { useThemedStyles } from './useThemedStyles';
+import type { ThemeValue } from './ThemeProvider';
 
 export type DatePickerProps = {
   label: string;
@@ -34,6 +37,8 @@ export function DatePicker({
   labelHidden,
 }: DatePickerProps) {
   const id = useId();
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
   const display = value ? (format === 'dots' ? formatDateDots(value) : formatLongDate(value)) : '';
   // Под полем показываем только выбранную дату: подсказка-заглушка не нужна.
   const hint = error ?? display;
@@ -75,13 +80,13 @@ export function DatePicker({
             width: 'auto',
             minHeight: hitSlopSize,
             minWidth: 0,
-            color: palette.cocoa900,
-            background: palette.surface,
+            color: theme.palette.cocoa900,
+            background: theme.palette.surface,
             fontFamily: 'inherit',
             fontSize: fontSize.body,
             padding: spacing.sm,
             borderRadius: radius.md,
-            border: `1px solid ${error ? palette.danger : palette.borderStrong}`,
+            border: `1px solid ${error ? theme.palette.danger : theme.palette.borderStrong}`,
           }}
         />
       </View>
@@ -98,11 +103,13 @@ export function DatePicker({
   );
 }
 
-const styles = StyleSheet.create({
-  field: { gap: spacing.xs },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  label: { color: palette.cocoa900, fontSize: fontSize.small, fontWeight: '600' },
-  inlineLabel: { color: palette.cocoa700, fontSize: fontSize.body },
-  hint: { color: palette.cocoa700, fontSize: fontSize.small },
-  error: { color: palette.danger, fontSize: fontSize.small },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    field: { gap: spacing.xs },
+    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    label: { color: theme.palette.cocoa900, fontSize: fontSize.small, fontWeight: '600' },
+    inlineLabel: { color: theme.palette.cocoa700, fontSize: fontSize.body },
+    hint: { color: theme.palette.cocoa700, fontSize: fontSize.small },
+    error: { color: theme.palette.danger, fontSize: fontSize.small },
+  });

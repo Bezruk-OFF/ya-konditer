@@ -4,7 +4,9 @@ import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
 import type { ClientAddressView, CreateAddressInput } from '@/data/repositories/addresses';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { ADDRESS_LABEL_ORDER, ADDRESS_LABEL_TITLES } from '../../addressLabels';
 import { ChoiceButton } from './ChoiceButton';
@@ -97,6 +99,8 @@ export function AddressEditor({
   onSetDefault,
   errorAt,
 }: AddressEditorProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   // Новая строка — локальное состояние редактора: она не входит в черновик
   // клиента и сохраняется собственной мутацией. `editingId` переключает строку
   // из режима показа в режим правки, чтобы список читался без «полей везде».
@@ -353,35 +357,37 @@ export function AddressEditor({
   );
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.sm },
-  sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.cocoa700, lineHeight: 20 },
-  empty: { fontSize: fontSize.small, color: palette.textMuted },
-  card: {
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-  },
-  titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
-  addressTitle: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  defaultBadge: {
-    fontSize: fontSize.caption,
-    fontWeight: '600',
-    color: palette.cocoa900,
-    backgroundColor: palette.caramelSoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    overflow: 'hidden',
-  },
-  text: { fontSize: fontSize.body, color: palette.cocoa900, lineHeight: 22 },
-  meta: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  labelRow: { gap: spacing.xs },
-  labelCaption: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
-  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    section: { gap: spacing.sm },
+    sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.cocoa700, lineHeight: 20 },
+    empty: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    card: {
+      gap: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      backgroundColor: theme.palette.surface,
+    },
+    titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+    addressTitle: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    defaultBadge: {
+      fontSize: fontSize.caption,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+      backgroundColor: theme.palette.caramelSoft,
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs,
+      overflow: 'hidden',
+    },
+    text: { fontSize: fontSize.body, color: theme.palette.cocoa900, lineHeight: 22 },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    labelRow: { gap: spacing.xs },
+    labelCaption: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
+    choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  });

@@ -1,6 +1,8 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
 
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Кнопка приложения.
@@ -33,6 +35,10 @@ export function Button({
   style,
 }: ButtonProps) {
   const isInactive = disabled || loading;
+  const theme = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const variantStyles = useThemedStyles(createVariantStyles);
+  const labelStyles = useThemedStyles(createLabelStyles);
 
   return (
     <Pressable
@@ -52,7 +58,9 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={variant === 'primary' ? palette.surface : palette.cocoa500} />
+        <ActivityIndicator
+          color={variant === 'primary' ? theme.palette.surface : theme.palette.cocoa500}
+        />
       ) : (
         <Text style={[styles.label, labelStyles[variant]]}>{title}</Text>
       )}
@@ -60,41 +68,50 @@ export function Button({
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    minHeight: hitSlopSize,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-  },
-  fullWidth: {
-    alignSelf: 'stretch',
-  },
-  pressed: {
-    opacity: 0.75,
-  },
-  inactive: {
-    opacity: 0.45,
-  },
-  label: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-  },
-});
-
-const variantStyles: Record<ButtonVariant, ViewStyle> = {
-  primary: { backgroundColor: palette.cocoa500, borderColor: palette.cocoa500 },
-  secondary: { backgroundColor: palette.surface, borderColor: palette.borderStrong },
-  ghost: { backgroundColor: 'transparent', borderColor: 'transparent' },
-  danger: { backgroundColor: palette.dangerSoft, borderColor: palette.danger },
+/**
+ * Стили-фабрика (этап D, EDIT-8 §5.2). Прежде объект вычислялся на уровне
+ * модуля с «замороженной» светлой палитрой; теперь цвета берутся из
+ * runtime-темы, а результат кэшируется [`useThemedStyles`](useThemedStyles.ts:1).
+ */
+const createStyles = (theme: ThemeValue) => {
+  void theme;
+  return StyleSheet.create({
+    base: {
+      minHeight: hitSlopSize,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderRadius: radius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+    },
+    fullWidth: {
+      alignSelf: 'stretch',
+    },
+    pressed: {
+      opacity: 0.75,
+    },
+    inactive: {
+      opacity: 0.45,
+    },
+    label: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+    },
+  });
 };
 
-const labelStyles = StyleSheet.create({
-  primary: { color: palette.surface },
-  secondary: { color: palette.cocoa700 },
-  ghost: { color: palette.cocoa500 },
-  danger: { color: palette.danger },
+const createVariantStyles = (theme: ThemeValue): Record<ButtonVariant, ViewStyle> => ({
+  primary: { backgroundColor: theme.palette.cocoa500, borderColor: theme.palette.cocoa500 },
+  secondary: { backgroundColor: theme.palette.surface, borderColor: theme.palette.borderStrong },
+  ghost: { backgroundColor: 'transparent', borderColor: 'transparent' },
+  danger: { backgroundColor: theme.palette.dangerSoft, borderColor: theme.palette.danger },
 });
+
+const createLabelStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    primary: { color: theme.palette.surface },
+    secondary: { color: theme.palette.cocoa700 },
+    ghost: { color: theme.palette.cocoa500 },
+    danger: { color: theme.palette.danger },
+  });

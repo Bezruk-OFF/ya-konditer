@@ -121,6 +121,10 @@ export const SETTINGS_KEYS = [
   // и сумма режима в копейках.
   'prepayment_threshold_mode',
   'prepayment_threshold_amount',
+  // Правка №3: режим темы и светлая схема оформления. Ключи без DDL:
+  // таблица «ключ — значение», набор ключей — типовой enum Drizzle.
+  'theme_mode',
+  'theme_scheme',
   // Этап 6: онбординг и флаг запроса разрешения ОС. Глобальный ключ
   // `order_reminders_enabled` удалён правкой №6: роль мастер-выключателя
   // перешла к флагу заказа (`orders.reminder_enabled`). Его существующая

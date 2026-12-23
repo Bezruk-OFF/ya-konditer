@@ -8,7 +8,9 @@ import { formatShortDate } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { ADDRESS_LABEL_TITLES } from '../addressLabels';
 import { isClientBadgeVisible } from '../clientBadge';
@@ -62,6 +64,8 @@ export function ClientCard({
   onOpenError,
   busy = false,
 }: ClientCardProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   // Статус считается из истории: выданные заказы учитываются, отменённые — нет.
   const statusOrders = statusOrdersOf(orders);
   const status = clientStatus(statusOrders, today);
@@ -175,26 +179,28 @@ export function ClientCard({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { gap: spacing.md },
-  name: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  badgeRow: { marginTop: spacing.sm },
-  meta: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  warning: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.small,
-    color: palette.warning,
-    lineHeight: 20,
-  },
-  text: { fontSize: fontSize.body, color: palette.cocoa900 },
-  blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  actions: { marginTop: spacing.md, gap: spacing.sm },
-  addressRow: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-    gap: spacing.xs,
-  },
-  addressActions: { marginTop: spacing.md },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    container: { gap: spacing.md },
+    name: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    badgeRow: { marginTop: spacing.sm },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    warning: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.small,
+      color: theme.palette.warning,
+      lineHeight: 20,
+    },
+    text: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    actions: { marginTop: spacing.md, gap: spacing.sm },
+    addressRow: {
+      marginTop: spacing.md,
+      paddingTop: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+      gap: spacing.xs,
+    },
+    addressActions: { marginTop: spacing.md },
+  });

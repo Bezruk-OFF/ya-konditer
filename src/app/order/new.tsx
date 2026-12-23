@@ -5,9 +5,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import { OrderWizard } from '@/features/orders/components/OrderWizard';
 import { EmptyState } from '@/ui/EmptyState';
-import { palette, spacing } from '@/ui/theme';
+import { spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 export default function NewOrderRoute() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const { dueDate, clientId } = useLocalSearchParams<{
     dueDate?: string | string[];
     clientId?: string | string[];
@@ -31,11 +35,13 @@ export default function NewOrderRoute() {
   return <OrderWizard dueDate={dueDate} clientId={presetClientId} />;
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: spacing.lg,
-    backgroundColor: palette.background,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: spacing.lg,
+      backgroundColor: theme.palette.background,
+    },
+  });

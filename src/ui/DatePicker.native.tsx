@@ -6,7 +6,9 @@ import { formatDateDots, formatLongDate, parseDateOnly, toDateOnly } from '@/lib
 import { Button } from './Button';
 import type { DatePickerProps } from './DatePicker';
 import { Sheet, SheetTriggerContext } from './Sheet';
-import { fontSize, hitSlopSize, palette, radius, spacing } from './theme';
+import { fontSize, hitSlopSize, radius, spacing } from './theme';
+import { useThemedStyles } from './useThemedStyles';
+import type { ThemeValue } from './ThemeProvider';
 
 export function DatePicker({
   label,
@@ -21,6 +23,7 @@ export function DatePicker({
   labelHidden,
 }: DatePickerProps) {
   const [pending, setPending] = useState<Date | null>(null);
+  const styles = useThemedStyles(createStyles);
   const trigger = useRef<ComponentRef<typeof Pressable>>(null);
   const minimumDate = minDate ? (parseDateOnly(minDate) ?? undefined) : undefined;
   const maximumDate = maxDate ? (parseDateOnly(maxDate) ?? undefined) : undefined;
@@ -108,26 +111,28 @@ export function DatePicker({
   );
 }
 
-const styles = StyleSheet.create({
-  field: { gap: spacing.xs },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  label: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
-  inlineLabel: { color: palette.cocoa700, fontSize: fontSize.body },
-  control: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    minWidth: 0,
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surface,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  value: { color: palette.cocoa900, fontSize: fontSize.body },
-  invalid: { borderColor: palette.danger },
-  error: { color: palette.danger, fontSize: fontSize.small },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    field: { gap: spacing.xs },
+    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    label: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
+    inlineLabel: { color: theme.palette.cocoa700, fontSize: fontSize.body },
+    control: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 0,
+      minWidth: 0,
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surface,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    value: { color: theme.palette.cocoa900, fontSize: fontSize.body },
+    invalid: { borderColor: theme.palette.danger },
+    error: { color: theme.palette.danger, fontSize: fontSize.small },
+  });

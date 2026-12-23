@@ -3,7 +3,9 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { ProductView } from '@/data/repositories/products';
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { ProductPhoto } from './ProductPhoto';
 
@@ -29,6 +31,8 @@ export type ProductListItemProps = {
 };
 
 export function ProductListItem({ product, onPress }: ProductListItemProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const name = product.name.trim() === '' ? 'Без названия' : product.name;
   const category = product.category === null ? '' : product.category.trim();
 
@@ -66,25 +70,27 @@ export function ProductListItem({ product, onPress }: ProductListItemProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
-  info: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  name: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  categoryRow: { flexDirection: 'row', flexWrap: 'wrap' },
-  category: {
-    fontSize: fontSize.small,
-    color: palette.cocoa700,
-  },
-  categoryLabel: { flexShrink: 1 },
-  archiveRow: { flexDirection: 'row' },
-  archiveBadge: {
-    alignSelf: 'flex-start',
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.border,
-  },
-  archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
+    info: { flex: 1, gap: spacing.xs, minWidth: 0 },
+    name: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    categoryRow: { flexDirection: 'row', flexWrap: 'wrap' },
+    category: {
+      fontSize: fontSize.small,
+      color: theme.palette.cocoa700,
+    },
+    categoryLabel: { flexShrink: 1 },
+    archiveRow: { flexDirection: 'row' },
+    archiveBadge: {
+      alignSelf: 'flex-start',
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      backgroundColor: theme.palette.surface,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+    },
+    archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.textMuted },
+  });

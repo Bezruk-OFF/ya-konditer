@@ -16,7 +16,9 @@ import {
 } from '@/features/clients/hooks';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
 import { useOrder, useSettings, useToday, useUpdateOrder } from '@/features/orders/hooks';
@@ -62,6 +64,9 @@ function goBack() {
 }
 
 export default function EditOrderRoute() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -79,6 +84,8 @@ export default function EditOrderRoute() {
 }
 
 function EditOrderContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const params = useLocalSearchParams<{ id?: string }>();
   const id = params.id === undefined || params.id === '' ? undefined : params.id;
 
@@ -231,6 +238,8 @@ function EditOrderForm({
   busy: boolean;
   onSubmit: (draft: OrderDraft) => Promise<void>;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const [initialDraft] = useState(() => orderDraftFromDetail(detail));
   const form = useForm<OrderDraft>({ defaultValues: initialDraft, shouldUnregister: false });
   const draft = useWatch({ control: form.control }) as OrderDraft;
@@ -343,6 +352,9 @@ function EditOrderForm({
 
 /** Оболочка с шапкой для состояний «загрузка/не найдено/закрыто». */
 function Screen({ title, children }: { title: string; children: React.ReactNode }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <View style={styles.content}>
@@ -359,6 +371,9 @@ function Screen({ title, children }: { title: string; children: React.ReactNode 
 }
 
 function BackButton({ onPress }: { onPress: () => void }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Text
       accessibilityRole="button"
@@ -371,12 +386,14 @@ function BackButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  header: { gap: spacing.sm },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  stateText: { fontSize: fontSize.body, color: palette.textMuted },
-  footer: { marginTop: spacing.md },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.sm },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    stateText: { fontSize: fontSize.body, color: theme.palette.textMuted },
+    footer: { marginTop: spacing.md },
+  });

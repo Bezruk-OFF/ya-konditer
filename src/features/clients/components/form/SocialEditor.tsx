@@ -1,7 +1,9 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Field } from '@/ui/Field';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { ChoiceButton } from './ChoiceButton';
 import type { SocialDraft } from '../../clientDraft';
@@ -25,6 +27,9 @@ export type SocialEditorProps = {
 };
 
 export function SocialEditor({ rows, errorAt, onChange, onRemove, onAdd }: SocialEditorProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Соцсети и контакты</Text>
@@ -69,18 +74,20 @@ export function SocialEditor({ rows, errorAt, onChange, onRemove, onAdd }: Socia
   );
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.sm },
-  sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: { fontSize: fontSize.small, color: palette.cocoa700, lineHeight: 20 },
-  empty: { fontSize: fontSize.small, color: palette.textMuted },
-  card: {
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-  },
-  controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    section: { gap: spacing.sm },
+    sectionTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: { fontSize: fontSize.small, color: theme.palette.cocoa700, lineHeight: 20 },
+    empty: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    card: {
+      gap: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      backgroundColor: theme.palette.surface,
+    },
+    controls: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  });

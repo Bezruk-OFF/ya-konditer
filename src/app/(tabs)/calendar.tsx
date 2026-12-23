@@ -51,7 +51,9 @@ import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 import { WheelDatePicker } from '@/ui/WheelDatePicker';
 
 const NO_ORDERS: OrderSummary[] = [];
@@ -92,6 +94,9 @@ function readErrorDescription(error: unknown): string {
 }
 
 export default function CalendarScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {isDatabaseSupported() ? (
@@ -112,6 +117,9 @@ export default function CalendarScreen() {
 }
 
 function CalendarContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета иконки/индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const {
     month,
     selectedDate,
@@ -290,7 +298,7 @@ function CalendarContent() {
                   <Ionicons
                     name="settings-outline"
                     size={fontSize.title}
-                    color={palette.cocoa700}
+                    color={theme.palette.cocoa700}
                   />
                 </Pressable>
               </View>
@@ -347,7 +355,7 @@ function CalendarContent() {
                 </Card>
               ) : selectedLoad === undefined ? (
                 <View style={styles.loading}>
-                  <ActivityIndicator color={palette.cocoa500} />
+                  <ActivityIndicator color={theme.palette.cocoa500} />
                   <Text accessibilityLiveRegion="polite" style={styles.text}>
                     {isUpdating ? 'Обновляем календарь…' : 'Загружаем календарь…'}
                   </Text>
@@ -435,6 +443,8 @@ function CalendarContent() {
 }
 
 function OrderSeparator() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   return <View style={styles.separator} />;
 }
 
@@ -460,29 +470,36 @@ function CalendarOrderRow({
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  content: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
-  header: { gap: spacing.md, paddingBottom: spacing.md },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-  },
-  title: { color: palette.cocoa900, fontSize: fontSize.display, fontWeight: '700', flexShrink: 1 },
-  settingsButton: {
-    minWidth: hitSlopSize,
-    minHeight: hitSlopSize,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.sm,
-  },
-  pressed: { opacity: 0.7 },
-  sectionTitle: { color: palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '600' },
-  text: { color: palette.cocoa700, fontSize: fontSize.body },
-  state: { gap: spacing.sm },
-  loading: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },
-  separator: { height: spacing.sm },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    content: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
+    header: { gap: spacing.md, paddingBottom: spacing.md },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+    },
+    title: {
+      color: theme.palette.cocoa900,
+      fontSize: fontSize.display,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    settingsButton: {
+      minWidth: hitSlopSize,
+      minHeight: hitSlopSize,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.sm,
+    },
+    pressed: { opacity: 0.7 },
+    sectionTitle: { color: theme.palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '600' },
+    text: { color: theme.palette.cocoa700, fontSize: fontSize.body },
+    state: { gap: spacing.sm },
+    loading: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },
+    separator: { height: spacing.sm },
+  });

@@ -14,7 +14,9 @@
 
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import type { SignificantDateEvent } from '../calendarSignificantDates';
 
@@ -26,6 +28,9 @@ export type CalendarSignificantDatesProps = {
 };
 
 export function CalendarSignificantDates({ events, onOpenClient }: CalendarSignificantDatesProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (events.length === 0) return null;
 
   return (
@@ -60,34 +65,36 @@ export function CalendarSignificantDates({ events, onOpenClient }: CalendarSigni
   );
 }
 
-const styles = StyleSheet.create({
-  block: { gap: spacing.sm },
-  blockTitle: { color: palette.cocoa700, fontSize: fontSize.small, fontWeight: '600' },
-  rows: {
-    backgroundColor: palette.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: palette.border,
-    overflow: 'hidden',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    minHeight: hitSlopSize,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-  },
-  pressed: { backgroundColor: palette.surfaceMuted },
-  marker: {
-    width: spacing.sm,
-    height: spacing.xs,
-    borderRadius: radius.pill,
-    backgroundColor: palette.significantDate,
-  },
-  textBlock: { flexShrink: 1, gap: spacing.xs },
-  title: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  meta: { fontSize: fontSize.small, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    block: { gap: spacing.sm },
+    blockTitle: { color: theme.palette.cocoa700, fontSize: fontSize.small, fontWeight: '600' },
+    rows: {
+      backgroundColor: theme.palette.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      overflow: 'hidden',
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      minHeight: hitSlopSize,
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+    },
+    pressed: { backgroundColor: theme.palette.surfaceMuted },
+    marker: {
+      width: spacing.sm,
+      height: spacing.xs,
+      borderRadius: radius.pill,
+      backgroundColor: theme.palette.significantDate,
+    },
+    textBlock: { flexShrink: 1, gap: spacing.xs },
+    title: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted },
+  });

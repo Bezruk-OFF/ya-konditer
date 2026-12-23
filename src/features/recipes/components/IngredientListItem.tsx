@@ -3,7 +3,9 @@ import type { IngredientView } from '@/data/repositories/ingredients';
 import { formatKopecks } from '@/domain/money';
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 import { baseUnitLabel, formatQuantity } from '../ingredientLabels';
 
 /**
@@ -28,6 +30,8 @@ export type IngredientListItemProps = {
 };
 
 export function IngredientListItem({ ingredient, onPress }: IngredientListItemProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const name = ingredient.name.trim() === '' ? 'Без названия' : ingredient.name;
   // Базовое значение цены — всегда базовая единица (г/мл/шт.): у легаси-записей
   // с `kg`/`l` цена всё равно хранится за базовую единицу.
@@ -66,21 +70,23 @@ export function IngredientListItem({ ingredient, onPress }: IngredientListItemPr
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
-  info: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  name: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  pack: { fontSize: fontSize.small, color: palette.cocoa700 },
-  priceBlock: { alignItems: 'flex-end', gap: spacing.xs },
-  perUnit: { fontSize: fontSize.caption, color: palette.textMuted },
-  archiveBadge: {
-    alignSelf: 'flex-start',
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.border,
-  },
-  archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
+    info: { flex: 1, gap: spacing.xs, minWidth: 0 },
+    name: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    pack: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+    priceBlock: { alignItems: 'flex-end', gap: spacing.xs },
+    perUnit: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+    archiveBadge: {
+      alignSelf: 'flex-start',
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      backgroundColor: theme.palette.surface,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+    },
+    archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.textMuted },
+  });

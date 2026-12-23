@@ -11,7 +11,9 @@ import { formatLongDate } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { Button } from './Button';
 import { Sheet } from './Sheet';
-import { fontSize, hitSlopSize, palette, radius, spacing } from './theme';
+import { fontSize, hitSlopSize, radius, spacing } from './theme';
+import { useThemedStyles } from './useThemedStyles';
+import type { ThemeValue } from './ThemeProvider';
 
 /**
  * Названия месяцев в именительном падеже — для отдельного выбора месяца.
@@ -88,6 +90,7 @@ function WheelDatePickerInner({
   onCancel: () => void;
   title: string;
 }) {
+  const styles = useThemedStyles(createStyles);
   const parts = dateOnlyToWheelParts(value);
   // Год ленты чипов отсчитывается от местного текущего года. `today()`
   // обёрнут в `wheelToday()`, поэтому здесь нет собственного `new Date()`.
@@ -235,86 +238,88 @@ function WheelDatePickerInner({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    gap: spacing.lg,
-  },
-  sectionLabel: {
-    fontSize: fontSize.small,
-    fontWeight: '600',
-    color: palette.cocoa700,
-    marginBottom: spacing.sm,
-  },
-  yearRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingVertical: spacing.xs,
-    paddingRight: spacing.lg,
-  },
-  yearChip: {
-    minWidth: 72,
-    minHeight: hitSlopSize,
-    paddingHorizontal: spacing.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    borderRadius: radius.pill,
-    backgroundColor: palette.surface,
-  },
-  yearChipText: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa700,
-  },
-  monthsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  monthChip: {
-    flexGrow: 1,
-    flexBasis: '28%',
-    minHeight: hitSlopSize,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    borderRadius: radius.md,
-    backgroundColor: palette.surface,
-  },
-  monthChipText: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa700,
-  },
-  chipSelected: {
-    backgroundColor: palette.caramelSoft,
-    borderColor: palette.cocoa500,
-    borderWidth: 2,
-  },
-  chipTextSelected: {
-    color: palette.cocoa900,
-    fontWeight: '700',
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-  summary: {
-    fontSize: fontSize.body,
-    fontWeight: '600',
-    color: palette.cocoa900,
-  },
-  footerContainer: {
-    gap: spacing.sm,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  actionButton: {
-    flex: 1,
-  },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    container: {
+      gap: spacing.lg,
+    },
+    sectionLabel: {
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+      marginBottom: spacing.sm,
+    },
+    yearRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      paddingVertical: spacing.xs,
+      paddingRight: spacing.lg,
+    },
+    yearChip: {
+      minWidth: 72,
+      minHeight: hitSlopSize,
+      paddingHorizontal: spacing.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      borderRadius: radius.pill,
+      backgroundColor: theme.palette.surface,
+    },
+    yearChipText: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+    monthsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    monthChip: {
+      flexGrow: 1,
+      flexBasis: '28%',
+      minHeight: hitSlopSize,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.sm,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      borderRadius: radius.md,
+      backgroundColor: theme.palette.surface,
+    },
+    monthChipText: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+    chipSelected: {
+      backgroundColor: theme.palette.caramelSoft,
+      borderColor: theme.palette.cocoa500,
+      borderWidth: 2,
+    },
+    chipTextSelected: {
+      color: theme.palette.cocoa900,
+      fontWeight: '700',
+    },
+    pressed: {
+      opacity: 0.7,
+    },
+    summary: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+    },
+    footerContainer: {
+      gap: spacing.sm,
+    },
+    actionButtons: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    actionButton: {
+      flex: 1,
+    },
+  });

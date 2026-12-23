@@ -23,6 +23,13 @@
 import { z } from 'zod';
 
 import { DEFAULT_TAX_SETTINGS } from '@/domain/tax';
+import {
+  DEFAULT_THEME_MODE,
+  DEFAULT_THEME_SCHEME,
+  THEME_MODES,
+  THEME_SCHEMES,
+} from '@/domain/theme';
+import type { ThemeMode, ThemeScheme } from '@/domain/theme';
 
 import { SETTINGS_KEYS, settings } from './schema';
 import type { PrepaymentThresholdMode, RevenueBasis, SettingsKey, TaxMode } from './schema';
@@ -69,6 +76,10 @@ export interface SettingsValues {
    * (применяется при `prepayment_threshold_mode = amount`).
    */
   prepayment_threshold_amount: number;
+  /** Режим темы: светлая, тёмная или по системе (правка №3). */
+  theme_mode: ThemeMode;
+  /** Идентификатор светлой схемы оформления (правка №3). */
+  theme_scheme: ThemeScheme;
   tax_in_net_profit: boolean;
   /** Неотрицательное безопасное целое, копейки в час. */
   labor_rate_per_hour: number;
@@ -240,6 +251,23 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     defaultValue: 0,
     parseRaw: numberParser((value) => Number.isSafeInteger(value) && value >= 0),
     serialize: (value) => String(value),
+  },
+  theme_mode: {
+    schema: z.enum(THEME_MODES),
+    // Дефолт «по системе»: согласован с app.json userInterfaceStyle automatic.
+    // До загрузки снимка провайдер использует ту же предварительную тему (§2 п. 9).
+    defaultValue: DEFAULT_THEME_MODE,
+    parseRaw: (raw) =>
+      (THEME_MODES as readonly string[]).includes(raw) ? (raw as ThemeMode) : null,
+    serialize: (value) => value,
+  },
+  theme_scheme: {
+    schema: z.enum(THEME_SCHEMES),
+    // Дефолт воспроизводит текущую палитру: обновление не меняет вид.
+    defaultValue: DEFAULT_THEME_SCHEME,
+    parseRaw: (raw) =>
+      (THEME_SCHEMES as readonly string[]).includes(raw) ? (raw as ThemeScheme) : null,
+    serialize: (value) => value,
   },
   tax_in_net_profit: {
     schema: z.boolean(),

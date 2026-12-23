@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 
-import { palette, radius, spacing } from '@/ui/theme';
+import { radius, spacing } from '@/ui/theme';
+import { useThemedStyles } from '@/ui/useThemedStyles';
+import type { ThemeValue } from '@/ui/ThemeProvider';
 
 /**
  * Карточка — основной контейнер приложения.
@@ -21,6 +23,7 @@ export type CardProps = {
 };
 
 export function Card({ children, onPress, style, muted = false }: CardProps) {
+  const styles = useThemedStyles(createStyles);
   const cardStyle = [styles.base, muted && styles.muted, style];
 
   if (onPress === undefined) {
@@ -38,19 +41,21 @@ export function Card({ children, onPress, style, muted = false }: CardProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    backgroundColor: palette.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: palette.border,
-    padding: spacing.lg,
-  },
-  muted: {
-    backgroundColor: palette.surfaceMuted,
-    borderColor: 'transparent',
-  },
-  pressed: {
-    backgroundColor: palette.surfaceMuted,
-  },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    base: {
+      backgroundColor: theme.palette.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      padding: spacing.lg,
+    },
+    muted: {
+      backgroundColor: theme.palette.surfaceMuted,
+      borderColor: 'transparent',
+    },
+    pressed: {
+      backgroundColor: theme.palette.surfaceMuted,
+    },
+  });

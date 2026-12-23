@@ -4,7 +4,9 @@ import { formatKopecks } from '@/domain/money';
 import type { Unit } from '@/domain/units';
 import { MoneyText } from '@/ui/MoneyText';
 import { Field } from '@/ui/Field';
-import { fontSize, hitSlopSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { compatibleUnits, packageLabel, unitLabel } from '../ingredientLabels';
 import type { RecipeItemDraft } from '../recipeDraft';
@@ -49,6 +51,8 @@ export function RecipeItemRow({
   onChangeWaste,
   onRemove,
 }: RecipeItemRowProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const units = compatibleUnits(item.ingredientUnit);
   const hasIngredient = item.ingredientId !== '';
   const ingredientError = errors?.ingredientId;
@@ -168,70 +172,75 @@ export function RecipeItemRow({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    gap: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.border,
-    backgroundColor: palette.surface,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  index: { fontSize: fontSize.small, fontWeight: '600', color: palette.textMuted },
-  remove: {
-    minHeight: spacing.xl,
-    minWidth: hitSlopSize,
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-  },
-  removeText: { fontSize: fontSize.small, fontWeight: '600', color: palette.danger },
-  picker: {
-    minHeight: hitSlopSize,
-    justifyContent: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surfaceMuted,
-  },
-  pickerPressed: { opacity: 0.8 },
-  pickerText: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  pickerPlaceholder: { color: palette.textMuted, fontWeight: '500' },
-  pickerHint: { fontSize: fontSize.caption, color: palette.textMuted },
-  fieldsRow: { flexDirection: 'row', gap: spacing.md },
-  fieldGrow: { flex: 1, minWidth: 0 },
-  unitBlock: { gap: spacing.sm },
-  unitLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa900 },
-  units: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  unitChip: {
-    minHeight: hitSlopSize,
-    minWidth: hitSlopSize,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: palette.borderStrong,
-    backgroundColor: palette.surface,
-  },
-  unitChipSelected: { backgroundColor: palette.caramelSoft, borderColor: palette.caramel },
-  unitChipText: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  unitChipTextSelected: { color: palette.cocoa900 },
-  dimmed: { opacity: 0.7 },
-  costRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  costLabel: { fontSize: fontSize.small, color: palette.textMuted },
-  costPlaceholder: { fontSize: fontSize.body, color: palette.textMuted },
-  error: { fontSize: fontSize.small, color: palette.danger },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    card: {
+      gap: spacing.md,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+      backgroundColor: theme.palette.surface,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    index: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.textMuted },
+    remove: {
+      minHeight: spacing.xl,
+      minWidth: hitSlopSize,
+      justifyContent: 'center',
+      alignItems: 'flex-end',
+    },
+    removeText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.danger },
+    picker: {
+      minHeight: hitSlopSize,
+      justifyContent: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surfaceMuted,
+    },
+    pickerPressed: { opacity: 0.8 },
+    pickerText: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    pickerPlaceholder: { color: theme.palette.textMuted, fontWeight: '500' },
+    pickerHint: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+    fieldsRow: { flexDirection: 'row', gap: spacing.md },
+    fieldGrow: { flex: 1, minWidth: 0 },
+    unitBlock: { gap: spacing.sm },
+    unitLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
+    units: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    unitChip: {
+      minHeight: hitSlopSize,
+      minWidth: hitSlopSize,
+      justifyContent: 'center',
+      paddingHorizontal: spacing.md,
+      borderRadius: radius.pill,
+      borderWidth: 1,
+      borderColor: theme.palette.borderStrong,
+      backgroundColor: theme.palette.surface,
+    },
+    unitChipSelected: {
+      backgroundColor: theme.palette.caramelSoft,
+      borderColor: theme.palette.caramel,
+    },
+    unitChipText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    unitChipTextSelected: { color: theme.palette.cocoa900 },
+    dimmed: { opacity: 0.7 },
+    costRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    costLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    costPlaceholder: { fontSize: fontSize.body, color: theme.palette.textMuted },
+    error: { fontSize: fontSize.small, color: theme.palette.danger },
+  });

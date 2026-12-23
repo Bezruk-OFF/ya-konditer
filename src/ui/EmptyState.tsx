@@ -1,7 +1,9 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/ui/Button';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useThemedStyles } from '@/ui/useThemedStyles';
+import type { ThemeValue } from '@/ui/ThemeProvider';
 
 /**
  * Пустое состояние списка.
@@ -20,6 +22,8 @@ export type EmptyStateProps = {
 };
 
 export function EmptyState({ title, description, actionTitle, onAction }: EmptyStateProps) {
+  const styles = useThemedStyles(createStyles);
+
   return (
     <View style={styles.container}>
       <Text style={styles.title}>{title}</Text>
@@ -32,26 +36,28 @@ export function EmptyState({ title, description, actionTitle, onAction }: EmptyS
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-    paddingVertical: spacing.xxl,
-    paddingHorizontal: spacing.lg,
-  },
-  title: {
-    fontSize: fontSize.subtitle,
-    fontWeight: '600',
-    color: palette.cocoa900,
-    textAlign: 'center',
-  },
-  description: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.body,
-    lineHeight: 22,
-    color: palette.textMuted,
-    textAlign: 'center',
-  },
-  action: {
-    marginTop: spacing.lg,
-  },
-});
+/** Стили-фабрика: цвета из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    container: {
+      alignItems: 'center',
+      paddingVertical: spacing.xxl,
+      paddingHorizontal: spacing.lg,
+    },
+    title: {
+      fontSize: fontSize.subtitle,
+      fontWeight: '600',
+      color: theme.palette.cocoa900,
+      textAlign: 'center',
+    },
+    description: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.textMuted,
+      textAlign: 'center',
+    },
+    action: {
+      marginTop: spacing.lg,
+    },
+  });

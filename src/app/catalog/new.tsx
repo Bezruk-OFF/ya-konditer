@@ -5,7 +5,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import { ProductForm } from '@/features/catalog/components/ProductForm';
 import { EmptyState } from '@/ui/EmptyState';
-import { palette, spacing } from '@/ui/theme';
+import { spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Маршрут создания изделия — §7 `plans/STAGE-3-CLIENTS.md`.
@@ -15,6 +17,9 @@ import { palette, spacing } from '@/ui/theme';
  * Черновик формы живёт в локальном хранилище и переживает перезапуск.
  */
 export default function NewProductRoute() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen}>
@@ -40,11 +45,13 @@ export default function NewProductRoute() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: spacing.lg,
-    backgroundColor: palette.background,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: spacing.lg,
+      backgroundColor: theme.palette.background,
+    },
+  });

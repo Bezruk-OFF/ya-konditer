@@ -27,7 +27,9 @@ import { addDaysToDateOnly, formatDateRange, type DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import {
   useFinanceSummary,
@@ -50,6 +52,9 @@ import { parseExpenseDraft, type ExpenseDraft } from '@/features/finance/expense
 import { useSetting, useToday } from '@/features/orders/hooks';
 
 export default function FinanceScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top']}>
@@ -70,6 +75,9 @@ export default function FinanceScreen() {
 }
 
 function FinanceContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const today = useToday();
   const basis = useSetting('revenue_basis');
 
@@ -172,7 +180,7 @@ function FinanceContent() {
 
         {isLoading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text style={styles.stateText}>Считаем финансы…</Text>
           </View>
         ) : isError ? (
@@ -263,20 +271,22 @@ function FinanceContent() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  subtitle: { marginTop: spacing.xs, fontSize: fontSize.body, color: palette.textMuted },
-  centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
-  stateText: { fontSize: fontSize.body, color: palette.textMuted, lineHeight: 22 },
-  errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.danger },
-  retry: { marginTop: spacing.md },
-  updating: { fontSize: fontSize.small, color: palette.textMuted },
-  footnote: {
-    marginTop: spacing.md,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    subtitle: { marginTop: spacing.xs, fontSize: fontSize.body, color: theme.palette.textMuted },
+    centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
+    stateText: { fontSize: fontSize.body, color: theme.palette.textMuted, lineHeight: 22 },
+    errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.danger },
+    retry: { marginTop: spacing.md },
+    updating: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    footnote: {
+      marginTop: spacing.md,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+  });

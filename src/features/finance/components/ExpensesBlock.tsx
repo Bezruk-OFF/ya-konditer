@@ -20,7 +20,9 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { expenseCategoryLabel, expenseCategoryRows } from '../financeView';
 
@@ -48,6 +50,8 @@ export function ExpensesBlock({
   onEdit,
   onRemove,
 }: ExpensesBlockProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const categoryRows = expenseCategoryRows(byCategory);
 
   return (
@@ -132,52 +136,54 @@ export function ExpensesBlock({
   );
 }
 
-const styles = StyleSheet.create({
-  head: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  title: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.cocoa900 },
-  hint: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.small,
-    color: palette.textMuted,
-    lineHeight: 20,
-  },
-  categories: { marginTop: spacing.md, gap: spacing.xs },
-  categoryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  categoryLabel: { fontSize: fontSize.body, color: palette.cocoa700 },
-  categoryLabelEmpty: { color: palette.textMuted },
-  subtitle: {
-    marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-    fontSize: fontSize.small,
-    fontWeight: '600',
-    color: palette.cocoa700,
-  },
-  list: { marginTop: spacing.sm, gap: spacing.sm },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    flexWrap: 'wrap',
-  },
-  info: { flex: 1, minWidth: 120, gap: 2 },
-  rowTitle: { fontSize: fontSize.body, color: palette.cocoa900 },
-  meta: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  action: { minHeight: hitSlopSize, justifyContent: 'center' },
-  actionText: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa500 },
-  removeText: { fontSize: fontSize.small, fontWeight: '600', color: palette.danger },
-  add: { marginTop: spacing.lg },
-  footnote: { marginTop: spacing.sm, fontSize: fontSize.small, color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    head: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
+    hint: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.small,
+      color: theme.palette.textMuted,
+      lineHeight: 20,
+    },
+    categories: { marginTop: spacing.md, gap: spacing.xs },
+    categoryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      paddingVertical: spacing.xs,
+    },
+    categoryLabel: { fontSize: fontSize.body, color: theme.palette.cocoa700 },
+    categoryLabelEmpty: { color: theme.palette.textMuted },
+    subtitle: {
+      marginTop: spacing.lg,
+      paddingTop: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+      fontSize: fontSize.small,
+      fontWeight: '600',
+      color: theme.palette.cocoa700,
+    },
+    list: { marginTop: spacing.sm, gap: spacing.sm },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      flexWrap: 'wrap',
+    },
+    info: { flex: 1, minWidth: 120, gap: 2 },
+    rowTitle: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    action: { minHeight: hitSlopSize, justifyContent: 'center' },
+    actionText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa500 },
+    removeText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.danger },
+    add: { marginTop: spacing.lg },
+    footnote: { marginTop: spacing.sm, fontSize: fontSize.small, color: theme.palette.textMuted },
+  });

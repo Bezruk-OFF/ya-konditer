@@ -540,6 +540,9 @@ export function buildDemoData(baseDate: DateOnly, now: Date = new Date()): DemoD
     // Правка №5: режим порога предоплаты и сумма режима (дефолты реестра).
     { key: 'prepayment_threshold_mode', value: 'percent', updatedAt: nowIso },
     { key: 'prepayment_threshold_amount', value: '0', updatedAt: nowIso },
+    // Правка №3: режим темы и светлая схема (дефолты реестра).
+    { key: 'theme_mode', value: 'system', updatedAt: nowIso },
+    { key: 'theme_scheme', value: 'cocoa', updatedAt: nowIso },
     // Этап 6: онбординг и флаг запроса разрешения ОС (дефолты реестра).
     // Глобальный ключ `order_reminders_enabled` удалён правкой №6 — роль
     // мастер-выключателя перешла к флагу заказа `orders.reminder_enabled`.

@@ -28,7 +28,9 @@ import {
   readAcknowledgement,
 } from '@/features/orders/orderCard';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 /**
  * Карточка заказа — пункт 5 плана и §5 `plans/STAGE-2-ORDERS.md`.
@@ -54,6 +56,9 @@ function orderKey(id: string): string {
 
 /** На web без доступного SQLite показываем честное «данные недоступны». */
 export default function OrderScreen() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
@@ -74,6 +79,9 @@ export default function OrderScreen() {
 }
 
 function OrderContent() {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const params = useLocalSearchParams<{ id?: string }>();
   const id = params.id === undefined || params.id === '' ? undefined : params.id;
 
@@ -278,7 +286,7 @@ function OrderContent() {
 
         {showInitialLoading ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={palette.cocoa500} />
+            <ActivityIndicator color={theme.palette.cocoa500} />
             <Text style={styles.stateText}>Загружаем заказ…</Text>
           </View>
         ) : isError ? (
@@ -369,6 +377,9 @@ function OrderContent() {
 
 /** Кнопка «Назад» в шапке карточки. */
 function BackButton({ onPress }: { onPress: () => void }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+
   return (
     <Text
       accessibilityRole="button"
@@ -381,19 +392,21 @@ function BackButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  header: { gap: spacing.sm },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  updating: { fontSize: fontSize.small, color: palette.textMuted },
-  centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
-  stateText: { fontSize: fontSize.body, color: palette.textMuted },
-  errorCard: {
-    backgroundColor: palette.dangerSoft,
-    borderRadius: 12,
-    padding: spacing.md,
-  },
-  errorText: { fontSize: fontSize.body, color: palette.danger },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.sm },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    updating: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
+    stateText: { fontSize: fontSize.body, color: theme.palette.textMuted },
+    errorCard: {
+      backgroundColor: theme.palette.dangerSoft,
+      borderRadius: 12,
+      padding: spacing.md,
+    },
+    errorText: { fontSize: fontSize.body, color: theme.palette.danger },
+  });

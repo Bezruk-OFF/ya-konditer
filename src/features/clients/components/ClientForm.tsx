@@ -20,7 +20,9 @@ import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { Field } from '@/ui/Field';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { clientWriteError } from '../clientMessages';
 import {
@@ -99,6 +101,8 @@ function draftKeyOf(clientId: string | null): string {
 }
 
 export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const { detail, isError, settled, reload } = useClientDetail(clientId ?? undefined);
   const suggestions = useDateTitleSuggestions();
   const { submit, busy } = useSaveClient();
@@ -655,31 +659,38 @@ function nextRowKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  keyboard: { flex: 1 },
-  content: {
-    width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-    gap: spacing.lg,
-  },
-  header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { flexShrink: 1, fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.danger },
-  warning: { fontSize: fontSize.small, color: palette.warning, lineHeight: 20 },
-  text: { fontSize: fontSize.body, color: palette.cocoa900, lineHeight: 22 },
-  hint: { fontSize: fontSize.small, color: palette.cocoa700, lineHeight: 20 },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    minHeight: 44,
-    marginTop: spacing.md,
-  },
-  switchLabel: { flexShrink: 1, fontSize: fontSize.body, color: palette.cocoa900 },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    keyboard: { flex: 1 },
+    content: {
+      width: '100%',
+      maxWidth: 720,
+      alignSelf: 'center',
+      padding: spacing.lg,
+      paddingBottom: spacing.xxl,
+      gap: spacing.lg,
+    },
+    header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: {
+      flexShrink: 1,
+      fontSize: fontSize.display,
+      fontWeight: '700',
+      color: theme.palette.cocoa900,
+    },
+    errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.danger },
+    warning: { fontSize: fontSize.small, color: theme.palette.warning, lineHeight: 20 },
+    text: { fontSize: fontSize.body, color: theme.palette.cocoa900, lineHeight: 22 },
+    hint: { fontSize: fontSize.small, color: theme.palette.cocoa700, lineHeight: 20 },
+    switchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      minHeight: 44,
+      marginTop: spacing.md,
+    },
+    switchLabel: { flexShrink: 1, fontSize: fontSize.body, color: theme.palette.cocoa900 },
+  });

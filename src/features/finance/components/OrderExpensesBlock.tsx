@@ -22,7 +22,9 @@ import { formatShortDate } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, hitSlopSize, palette, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import type { ExpenseView } from '@/data/repositories/expenses';
 
@@ -46,6 +48,8 @@ export type OrderExpensesBlockProps = {
 };
 
 export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBlockProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   // Хук читает закэшированные затраты заказа и считает чистую модель.
   const { model, settled, isLoading } = useOrderExpenses(orderId, source, today);
   const save = useSaveExpense();
@@ -199,41 +203,43 @@ export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBloc
   );
 }
 
-const styles = StyleSheet.create({
-  block: {
-    marginTop: spacing.lg,
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-    gap: spacing.xs,
-  },
-  blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  note: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  meta: { fontSize: fontSize.small, color: palette.textMuted, lineHeight: 20 },
-  list: { marginTop: spacing.sm, gap: spacing.sm },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    flexWrap: 'wrap',
-  },
-  info: { flex: 1, minWidth: 120, gap: 2 },
-  rowTitle: { fontSize: fontSize.body, color: palette.cocoa900 },
-  amount: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa900 },
-  action: { minHeight: hitSlopSize, justifyContent: 'center' },
-  actionText: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa500 },
-  removeText: { fontSize: fontSize.small, fontWeight: '600', color: palette.danger },
-  lines: {
-    marginTop: spacing.md,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.border,
-  },
-  profitNote: {
-    marginTop: spacing.xs,
-    fontSize: fontSize.caption,
-    color: palette.textMuted,
-    lineHeight: 16,
-  },
-  add: { marginTop: spacing.md },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    block: {
+      marginTop: spacing.lg,
+      paddingTop: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+      gap: spacing.xs,
+    },
+    blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    note: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    meta: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
+    list: { marginTop: spacing.sm, gap: spacing.sm },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      flexWrap: 'wrap',
+    },
+    info: { flex: 1, minWidth: 120, gap: 2 },
+    rowTitle: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    amount: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
+    action: { minHeight: hitSlopSize, justifyContent: 'center' },
+    actionText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa500 },
+    removeText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.danger },
+    lines: {
+      marginTop: spacing.md,
+      paddingTop: spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
+    },
+    profitNote: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.caption,
+      color: theme.palette.textMuted,
+      lineHeight: 16,
+    },
+    add: { marginTop: spacing.md },
+  });

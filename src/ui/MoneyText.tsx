@@ -1,7 +1,9 @@
 import { StyleSheet, Text, type TextStyle } from 'react-native';
 
 import { formatKopecks, type Kopecks } from '@/domain/money';
-import { palette, fontSize } from '@/ui/theme';
+import { fontSize } from '@/ui/theme';
+import { useThemedStyles } from '@/ui/useThemedStyles';
+import type { ThemeValue } from '@/ui/ThemeProvider';
 
 /**
  * Отображение суммы в интерфейсе.
@@ -22,32 +24,40 @@ export type MoneyTextProps = {
 };
 
 export function MoneyText({ value, size = 'body', tone = 'default', style }: MoneyTextProps) {
+  // Размер берётся из статических токенов, цвет — из runtime-темы: смена темы
+  // перекрашивает сумму, не меняя её кегль (этап D, EDIT-8 §5.2).
+  const sizeStyles = useThemedStyles(createSizeStyles);
+  const toneStyles = useThemedStyles(createToneStyles);
+
   return (
     <Text
       // Сумма должна читаться как одно целое: разрыв строки между числом и ₽ выглядит небрежно.
       numberOfLines={1}
-      style={[sizeStyles[size], toneStyles[tone], styles.base, style]}
+      style={[sizeStyles[size], toneStyles[tone], baseStyle, style]}
     >
       {formatKopecks(value)}
     </Text>
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyle = StyleSheet.create({
   base: {
     fontWeight: '600',
   },
-});
+}).base;
 
-const sizeStyles = StyleSheet.create({
-  body: { fontSize: fontSize.body },
-  title: { fontSize: fontSize.title },
-  display: { fontSize: fontSize.display, fontWeight: '700' },
-});
+const createSizeStyles = () =>
+  StyleSheet.create({
+    body: { fontSize: fontSize.body },
+    title: { fontSize: fontSize.title },
+    display: { fontSize: fontSize.display, fontWeight: '700' },
+  });
 
-const toneStyles = StyleSheet.create({
-  default: { color: palette.cocoa900 },
-  muted: { color: palette.textMuted, fontWeight: '500' },
-  success: { color: palette.success },
-  danger: { color: palette.danger },
-});
+/** Смысловые цвета — из runtime-темы, кэш — [`useThemedStyles`](useThemedStyles.ts:1). */
+const createToneStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    default: { color: theme.palette.cocoa900 },
+    muted: { color: theme.palette.textMuted, fontWeight: '500' },
+    success: { color: theme.palette.success },
+    danger: { color: theme.palette.danger },
+  });

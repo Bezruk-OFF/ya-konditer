@@ -12,8 +12,9 @@ import { ClientsServiceProvider } from '@/features/clients/CompositionProvider';
 import { FinanceServiceProvider } from '@/features/finance/CompositionProvider';
 import { OnboardingGate } from '@/features/onboarding/components/OnboardingGate';
 import { OrdersServiceProvider } from '@/features/orders/CompositionProvider';
+import { useThemeSettings } from '@/features/orders/hooks';
 import { RecipesServiceProvider } from '@/features/recipes/CompositionProvider';
-import { palette } from '@/ui/theme';
+import { ThemeProvider, useTheme } from '@/ui/ThemeProvider';
 
 /**
  * Анимация исчезновения заставки: короткое плавное затухание.
@@ -33,26 +34,40 @@ SplashScreen.setOptions({ duration: 400, fade: true });
  * 2. `DatabaseProvider` создаёт экземпляр Drizzle и раздаёт его экранам.
  * 3. `OrdersServiceProvider` собирает сервис заказов и единый кэш поверх этой
  *    базы: «Сегодня», «Календарь» и карточка читают один снимок (§4).
- * 4. Остальные провайдеры — жесты и безопасные зоны — про интерфейс.
+ * 4. `SettingsThemeProvider` читает режим и светлую схему из снимка настроек
+ *    и раздаёт эффективную палитру (правка №3, EDIT-8 §4.1). Провайдер живёт
+ *    **внутри** слоя данных (там доступен снимок настроек) и **снаружи**
+ *    навигации, чтобы `Stack`, `Tabs` и `StatusBar` видели контекст темы.
+ * 5. Остальные провайдеры — жесты и безопасные зоны — про интерфейс.
  *
  * На web база подключается только при подтверждённой поддержке браузером
  * (см. `isDatabaseSupported`). Иначе `SQLiteProvider` не монтируется вовсе:
  * он открывает базу сразу при рендере и упал бы раньше любых проверок,
  * показывая вместо интерфейса невнятную ошибку миграции. Так web остаётся
- * режимом предпросмотра вёрстки, а работа с данными — на Android.
+ * режимом предпросмотра вёрстки, а работа с данными — на Android. Тема на web
+ * без базы раздаётся предварительной `system`-темой: настроек ещё нет.
  *
  * GestureHandlerRootView обязателен для жестов (свайп по карточке заказа,
  * перетаскивание позиции в составе) и должен оборачивать всё приложение.
  */
-export default function RootLayout() {
-  const screens = (
+
+/** Экраны приложения: читают эффективную тему для `StatusBar` и фона стека. */
+function AppScreens() {
+  const theme = useTheme();
+
+  return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <StatusBar style="dark" />
+        {/*
+          ПЕРЕСМОТР (правка №3, EDIT-8 §4.2). Прежний хардкод
+          `<StatusBar style="dark" />` заменён на стиль по эффективной теме:
+          в светлой теме содержимое строки тёмное, в тёмной — светлое.
+        */}
+        <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
         <Stack
           screenOptions={{
             headerShown: false,
-            contentStyle: { backgroundColor: palette.background },
+            contentStyle: { backgroundColor: theme.palette.background },
           }}
         >
           <Stack.Screen name="(tabs)" />
@@ -89,9 +104,34 @@ export default function RootLayout() {
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
+}
 
+/**
+ * Тонкая обёртка, читающая тему из снимка настроек (§4.1 EDIT-8).
+ *
+ * Разделена с [`ThemeProvider`](ThemeProvider.tsx:…), чтобы визуальный
+ * примитив не зависел от слоя данных и не создавал циклический импорт
+ * `ui` → `features`. До загрузки снимка `loaded === false`, и `ThemeProvider`
+ * показывает предварительную `system`-тему — «мигания» при старте нет (§2 п. 9).
+ */
+function SettingsThemeProvider({ children }: { children: React.ReactNode }) {
+  const { mode, scheme, loaded } = useThemeSettings();
+
+  return (
+    <ThemeProvider mode={mode} lightScheme={scheme} loaded={loaded}>
+      {children}
+    </ThemeProvider>
+  );
+}
+
+export default function RootLayout() {
   if (!isDatabaseSupported()) {
-    return screens;
+    // Web без базы: настроек нет, тема берётся предварительной `system`.
+    return (
+      <ThemeProvider>
+        <AppScreens />
+      </ThemeProvider>
+    );
   }
 
   return (
@@ -114,11 +154,16 @@ export default function RootLayout() {
                     инвалидирует сводку, ряд, топы и затраты заказа; снимки
                     заказов неприкосновенны (§7.1). */}
                 <FinanceServiceProvider>
-                  {screens}
-                  {/* Гейт онбординга живёт внутри провайдеров: ему нужен снимок
-                      настроек, чтобы решить «показывать ли» (§10.2). Сам он
-                      ничего не рисует — только уводит на `/onboarding` один раз. */}
-                  <OnboardingGate />
+                  {/* Тема читается из снимка настроек внутри слоя данных:
+                      провайдер видит `theme_mode`/`theme_scheme` и раздаёт
+                      эффективную палитру навигации (правка №3, EDIT-8 §4.1). */}
+                  <SettingsThemeProvider>
+                    <AppScreens />
+                    {/* Гейт онбординга живёт внутри провайдеров: ему нужен снимок
+                        настроек, чтобы решить «показывать ли» (§10.2). Сам он
+                        ничего не рисует — только уводит на `/onboarding` один раз. */}
+                    <OnboardingGate />
+                  </SettingsThemeProvider>
                 </FinanceServiceProvider>
               </RecipesServiceProvider>
             </CatalogServiceProvider>

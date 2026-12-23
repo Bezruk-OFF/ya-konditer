@@ -4,7 +4,9 @@ import type { ProductView } from '@/data/repositories/products';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { ProductPhoto } from './ProductPhoto';
 
@@ -45,6 +47,8 @@ export function ProductCard({
   onRestore,
   busy = false,
 }: ProductCardProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const name = product.name.trim() === '' ? 'Без названия' : product.name;
   const category = product.category === null ? '' : product.category.trim();
 
@@ -124,32 +128,39 @@ export function ProductCard({
   );
 }
 
-const styles = StyleSheet.create({
-  container: { gap: spacing.md },
-  headerRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
-  headerInfo: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  name: { fontSize: fontSize.title, fontWeight: '700', color: palette.cocoa900 },
-  category: { fontSize: fontSize.small, color: palette.cocoa700 },
-  priceRow: { marginTop: spacing.xs, gap: spacing.xs },
-  priceLabel: { fontSize: fontSize.caption, color: palette.textMuted },
-  archiveBadge: {
-    alignSelf: 'flex-start',
-    marginTop: spacing.sm,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    backgroundColor: palette.surface,
-    borderWidth: 1,
-    borderColor: palette.border,
-  },
-  archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: palette.textMuted },
-  warning: {
-    marginTop: spacing.sm,
-    fontSize: fontSize.small,
-    color: palette.warning,
-    lineHeight: 20,
-  },
-  actions: { marginTop: spacing.md, gap: spacing.sm },
-  blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  text: { marginTop: spacing.xs, fontSize: fontSize.body, lineHeight: 22, color: palette.cocoa700 },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    container: { gap: spacing.md },
+    headerRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
+    headerInfo: { flex: 1, gap: spacing.xs, minWidth: 0 },
+    name: { fontSize: fontSize.title, fontWeight: '700', color: theme.palette.cocoa900 },
+    category: { fontSize: fontSize.small, color: theme.palette.cocoa700 },
+    priceRow: { marginTop: spacing.xs, gap: spacing.xs },
+    priceLabel: { fontSize: fontSize.caption, color: theme.palette.textMuted },
+    archiveBadge: {
+      alignSelf: 'flex-start',
+      marginTop: spacing.sm,
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+      backgroundColor: theme.palette.surface,
+      borderWidth: 1,
+      borderColor: theme.palette.border,
+    },
+    archiveLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.textMuted },
+    warning: {
+      marginTop: spacing.sm,
+      fontSize: fontSize.small,
+      color: theme.palette.warning,
+      lineHeight: 20,
+    },
+    actions: { marginTop: spacing.md, gap: spacing.sm },
+    blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    text: {
+      marginTop: spacing.xs,
+      fontSize: fontSize.body,
+      lineHeight: 22,
+      color: theme.palette.cocoa700,
+    },
+  });

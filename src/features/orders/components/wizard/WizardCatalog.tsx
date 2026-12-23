@@ -8,7 +8,9 @@ import { formatKopecks } from '@/domain/money';
 import { Button } from '@/ui/Button';
 import { Field } from '@/ui/Field';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 import { useClientOptions, useProductOptions } from '../../hooks';
 import { clientsQueryKey, productsQueryKey } from '../../keys';
 import { nonNegativeDraftMoney, orderWizardError } from '../../orderWizard';
@@ -81,10 +83,14 @@ function SearchOptions<T>({
   emptyTitle: string;
   emptyDescription: string;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+
   if (result.phase === 'loading')
     return (
       <View style={styles.loading}>
-        <ActivityIndicator color={palette.cocoa500} />
+        <ActivityIndicator color={theme.palette.cocoa500} />
         <Text accessibilityLiveRegion="polite" style={styles.message}>
           Ищем в справочнике…
         </Text>
@@ -133,6 +139,8 @@ export function WizardClientStep({
   onOpenChange: (visible: boolean) => void;
   onQuickBusy: (busy: boolean) => void;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const { options, search, create } = useClientOptions();
   const [query, setQuery] = useState('');
   const trigger = useRef<ComponentRef<typeof Pressable>>(null);
@@ -292,6 +300,8 @@ function CatalogSheet({
   defaultName?: string;
   children?: ReactNode;
 }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const client = kind === 'client';
   const {
     control,
@@ -400,14 +410,16 @@ function CatalogSheet({
   );
 }
 
-const styles = StyleSheet.create({
-  stack: { gap: spacing.sm },
-  loading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.sm,
-  },
-  message: { color: palette.cocoa700, fontSize: fontSize.small, flexShrink: 1 },
-  selected: { color: palette.cocoa900, fontSize: fontSize.body, fontWeight: '700' },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    stack: { gap: spacing.sm },
+    loading: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.sm,
+    },
+    message: { color: theme.palette.cocoa700, fontSize: fontSize.small, flexShrink: 1 },
+    selected: { color: theme.palette.cocoa900, fontSize: fontSize.body, fontWeight: '700' },
+  });

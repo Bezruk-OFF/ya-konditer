@@ -20,7 +20,9 @@ import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { Field } from '@/ui/Field';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, palette, spacing } from '@/ui/theme';
+import { fontSize, spacing } from '@/ui/theme';
+import type { ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { catalogWriteError } from '../catalogMessages';
 import { useCatalogCategories, useCatalogProduct, useSaveProduct } from '../hooks';
@@ -76,6 +78,8 @@ function draftKeyOf(productId: string | null): string {
 }
 
 export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
   const { product, isError, settled, reload } = useCatalogProduct(productId);
   const { categories } = useCatalogCategories();
   const { submit, busy } = useSaveProduct();
@@ -425,26 +429,28 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: palette.background },
-  keyboard: { flex: 1 },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-  header: { gap: spacing.sm },
-  back: { fontSize: fontSize.body, fontWeight: '600', color: palette.cocoa500 },
-  title: { fontSize: fontSize.display, fontWeight: '700', color: palette.cocoa900 },
-  text: { fontSize: fontSize.body, lineHeight: 22, color: palette.cocoa700 },
-  errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: palette.danger },
-  blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: palette.cocoa700 },
-  chips: { gap: spacing.sm },
-  chipsLabel: { fontSize: fontSize.small, color: palette.textMuted },
-  chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  pricePreview: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  pricePreviewLabel: { fontSize: fontSize.small, color: palette.textMuted },
-  photoRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
-  photoHint: { flex: 1 },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.palette.background },
+    keyboard: { flex: 1 },
+    content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    header: { gap: spacing.sm },
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    text: { fontSize: fontSize.body, lineHeight: 22, color: theme.palette.cocoa700 },
+    errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.danger },
+    blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    chips: { gap: spacing.sm },
+    chipsLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    pricePreview: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    pricePreviewLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    photoRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
+    photoHint: { flex: 1 },
+  });

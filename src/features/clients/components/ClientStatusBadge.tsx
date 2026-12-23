@@ -2,7 +2,9 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { CLIENT_STATUS_LABELS } from '@/domain/clientStatus';
 import type { ClientStatus } from '@/domain/clientStatus';
-import { fontSize, palette, radius, spacing } from '@/ui/theme';
+import { fontSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
+import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { clientBadgeKinds } from '../clientBadge';
 
@@ -28,18 +30,21 @@ export type ClientStatusBadgeProps = {
   archived?: boolean;
 };
 
-/** Единственный используемый тон: «Новый» и «Текущий» больше не рисуются. */
-const STALE_TONE = { background: palette.warningSoft, text: palette.warning };
-
 export function ClientStatusBadge({ status, archived = false }: ClientStatusBadgeProps) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и тон — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   const kinds = clientBadgeKinds(status, archived);
   if (kinds.length === 0) return null;
+
+  // Единственный используемый тон: «Новый» и «Текущий» больше не рисуются.
+  const staleTone = { background: theme.palette.warningSoft, text: theme.palette.warning };
 
   return (
     <View style={styles.row}>
       {kinds.includes('stale') ? (
-        <View style={[styles.badge, { backgroundColor: STALE_TONE.background }]}>
-          <Text style={[styles.label, { color: STALE_TONE.text }]}>
+        <View style={[styles.badge, { backgroundColor: staleTone.background }]}>
+          <Text style={[styles.label, { color: staleTone.text }]}>
             {CLIENT_STATUS_LABELS.stale}
           </Text>
         </View>
@@ -53,15 +58,17 @@ export function ClientStatusBadge({ status, archived = false }: ClientStatusBadg
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  badge: {
-    alignSelf: 'flex-start',
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  archived: { backgroundColor: palette.surfaceMuted },
-  label: { fontSize: fontSize.small, fontWeight: '600' },
-  archivedLabel: { color: palette.textMuted },
-});
+/** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
+const createStyles = (theme: ThemeValue) =>
+  StyleSheet.create({
+    row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+    badge: {
+      alignSelf: 'flex-start',
+      borderRadius: radius.pill,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.xs,
+    },
+    archived: { backgroundColor: theme.palette.surfaceMuted },
+    label: { fontSize: fontSize.small, fontWeight: '600' },
+    archivedLabel: { color: theme.palette.textMuted },
+  });
