@@ -20,7 +20,7 @@ import { isActiveStatus, ORDER_STATUSES } from '@/domain/orderStatus';
 import type { OrderStatus } from '@/domain/orderStatus';
 import type { OrderFilters, SortDirection } from '@/data/repositories/shared';
 
-/** Активные статусы: не выдан и не отменён. Вход фильтров «Сегодня»/календаря. */
+/** Активные статусы: не выдан и не отменён. Вход фильтров «Сегодня». */
 export const ACTIVE_STATUSES: OrderStatus[] = ORDER_STATUSES.filter(isActiveStatus);
 
 /** Размер выдачи быстрого поиска справочников по умолчанию. */
@@ -71,11 +71,20 @@ export function todayQueryKey(day: DateOnly): string {
   return ordersQueryKey(todayFilters(day), 'today');
 }
 
-/** Фильтры календаря: активные заказы месяца в хронологическом порядке. */
+/**
+ * Фильтры календаря: **все** заказы месяца в хронологическом порядке
+ * (правка №16 EDIT-16, §3.1).
+ *
+ * Статус не ограничивается: список дня показывает работу и историю
+ * (выданные/отменённые) вместе. «Загрузку» дня считает группировка — только по
+ * активным (§3.2), поэтому здесь фильтр по статусу не нужен. Отсутствие
+ * `statuses` означает «без ограничения» (см. `orders.list`), а не пустой набор,
+ * и попадает в ключ кэша как токен `*`: прежние календарные страницы
+ * (с активными статусами) не переиспользуются по ошибке.
+ */
 export function calendarFilters(month: DateOnly): OrderFilters {
   const first = startOfMonthDateOnly(month);
   return {
-    statuses: ACTIVE_STATUSES,
     dueFrom: first,
     dueTo: endOfMonthDateOnly(first),
     sort: 'due_asc',

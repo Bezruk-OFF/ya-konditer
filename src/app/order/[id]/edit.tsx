@@ -69,7 +69,7 @@ export default function EditOrderRoute() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <EmptyState
             title="Данные недоступны в этом режиме"
@@ -278,78 +278,87 @@ function EditOrderForm({
 
   return (
     <FormProvider {...form}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-      >
-        <View style={styles.header}>
-          <BackButton onPress={goBack} />
-          <Text accessibilityRole="header" style={styles.title}>
-            Редактирование заказа
-          </Text>
-        </View>
+      {/*
+        ПЕРЕСМОТР (правка №19, EDIT-24, визуальный гейт). Форма рисует собственную
+        прокрутку отдельно от `Screen`, поэтому нижний край безопасной зоны
+        задаётся здесь: `edges` с `'bottom'` — кнопка «Сохранить заказ» в потоке
+        и больше не упирается в системную шторку.
+      */}
+      <SafeAreaView style={styles.screen} edges={['bottom']}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          <View style={styles.header}>
+            <BackButton onPress={goBack} />
+            <Text accessibilityRole="header" style={styles.title}>
+              Редактирование заказа
+            </Text>
+          </View>
 
-        <WizardHint>
-          {fullAccess
-            ? 'Клиент не меняется. Доступны срок, состав, скидка, доставка, повод и заметка.'
-            : 'После выдачи доступны только повод и заметка.'}
-        </WizardHint>
+          <WizardHint>
+            {fullAccess
+              ? 'Клиент не меняется. Доступны срок, состав, скидка, доставка, повод и заметка.'
+              : 'После выдачи доступны только повод и заметка.'}
+          </WizardHint>
 
-        {can('items') ? (
-          <WizardItemsStep
-            draft={draft}
-            amounts={amounts}
-            error={fieldError}
-            productOpen={productOpen}
-            onProductOpen={() => setProductOpen(true)}
-            onProductClose={() => setProductOpen(false)}
-            onQuickBusy={setQuickBusy}
-          />
-        ) : null}
-
-        {can('due') || can('delivery') || can('discount') ? (
-          <WizardDetailsStep
-            draft={draft}
-            amounts={amounts}
-            error={fieldError}
-            busy={busy || quickBusy}
-            addresses={addresses}
-            addressesLoading={addressesLoading}
-            reasonSuggestions={can('reason') ? reasonSuggestions : []}
-          />
-        ) : (
-          <WizardSection
-            title="Повод и заметка"
-            description="У выданного заказа можно изменить только повод и заметку."
-          >
-            <DraftField name="reason" label="Повод (необязательно)" disabled={busy} />
-            <DraftField
-              name="note"
-              label="Заметка к заказу (необязательно)"
-              multiline
-              disabled={busy}
+          {can('items') ? (
+            <WizardItemsStep
+              draft={draft}
+              amounts={amounts}
+              error={fieldError}
+              productOpen={productOpen}
+              onProductOpen={() => setProductOpen(true)}
+              onProductClose={() => setProductOpen(false)}
+              onQuickBusy={setQuickBusy}
             />
-          </WizardSection>
-        )}
+          ) : null}
 
-        <WizardError
-          message={
-            attempted && amounts.issues.length > 0 ? 'Проверьте отмеченные поля.' : undefined
-          }
-        />
-        {!settingsLoaded ? <WizardHint>Загружаем настройки…</WizardHint> : null}
+          {can('due') || can('delivery') || can('discount') ? (
+            <WizardDetailsStep
+              draft={draft}
+              amounts={amounts}
+              error={fieldError}
+              busy={busy || quickBusy}
+              addresses={addresses}
+              addressesLoading={addressesLoading}
+              reasonSuggestions={can('reason') ? reasonSuggestions : []}
+            />
+          ) : (
+            <WizardSection
+              title="Повод и заметка"
+              description="У выданного заказа можно изменить только повод и заметку."
+            >
+              <DraftField name="reason" label="Повод (необязательно)" disabled={busy} />
+              <DraftField
+                name="note"
+                label="Заметка к заказу (необязательно)"
+                multiline
+                disabled={busy}
+              />
+            </WizardSection>
+          )}
 
-        <View style={styles.footer}>
-          <Button
-            title="Сохранить заказ"
-            onPress={() => void save()}
-            loading={busy}
-            disabled={quickBusy}
-            fullWidth
+          <WizardError
+            message={
+              attempted && amounts.issues.length > 0 ? 'Проверьте отмеченные поля.' : undefined
+            }
           />
-        </View>
-      </ScrollView>
+          {!settingsLoaded ? <WizardHint>Загружаем настройки…</WizardHint> : null}
+
+          <View style={styles.footer}>
+            <Button
+              title="Сохранить заказ"
+              onPress={() => void save()}
+              loading={busy}
+              disabled={quickBusy}
+              fullWidth
+            />
+          </View>
+        </ScrollView>
+      </SafeAreaView>
     </FormProvider>
   );
 }
@@ -360,7 +369,7 @@ function Screen({ title, children }: { title: string; children: React.ReactNode 
   const styles = useThemedStyles(createStyles);
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.content}>
         <View style={styles.header}>
           <BackButton onPress={goBack} />
@@ -394,6 +403,7 @@ function BackButton({ onPress }: { onPress: () => void }) {
 const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.palette.background },
+    scroll: { flex: 1 },
     content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
     header: { gap: spacing.sm },
     back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },

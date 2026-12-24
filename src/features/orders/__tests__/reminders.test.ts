@@ -23,6 +23,7 @@ function makeRow(overrides: Partial<OrderReminderRow> = {}): OrderReminderRow {
     clientName: 'Мария',
     reminderEnabled: true,
     reminderDaysBefore: 1,
+    reminderTime: null,
     notificationIds: [],
     ...overrides,
   };
@@ -58,10 +59,24 @@ describe('orderReminderPlans: планы уведомлений заказа', (
       status: 'in_progress',
       dueDate: '2026-06-20',
       dueTime: null,
+      reminderTime: null,
       reminderEnabled: true,
       reminderDaysBefore: 1,
       clientName: 'Мария',
     });
+  });
+
+  it('rowToReminderOrder прокидывает время напоминания (правка №15, EDIT-20)', () => {
+    const order = rowToReminderOrder(makeRow({ reminderTime: '15:30' }));
+    expect(order.reminderTime).toBe('15:30');
+  });
+
+  it('NotificationPlan.moment соответствует доменному моменту с временем заказа', () => {
+    const plans = orderReminderPlans(makeRow({ reminderTime: '15:30' }), TODAY);
+
+    // advance и due_day показываются в 15:30 (dueTime не задан).
+    expect(plans.every((plan) => plan.moment.getHours() === 15)).toBe(true);
+    expect(plans.every((plan) => plan.moment.getMinutes() === 30)).toBe(true);
   });
 });
 

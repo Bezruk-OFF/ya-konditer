@@ -69,6 +69,11 @@ export default function ClientsScreen() {
 function ClientsContent() {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
+  /*
+    ПЕРЕСМОТР (правка №19, EDIT-24, визуальный гейт). Это ТАБ-экран: нижний inset
+    уже учтён таб-баром, поэтому `edges` без `'bottom'` и FAB без прибавки
+    `insets.bottom` — иначе отступ удваивается.
+  */
   const theme = useTheme();
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, CLIENT_DETAIL_ROUTE);
@@ -235,5 +240,6 @@ const createStyles = (theme: ThemeValue) =>
       textAlign: 'center',
       paddingTop: spacing.md,
     },
+    /** Таб-экран: нижний inset уже учтён таб-баром (EDIT-24, визуальный гейт). */
     fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
   });

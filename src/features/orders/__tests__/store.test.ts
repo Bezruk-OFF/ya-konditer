@@ -118,13 +118,32 @@ describe('ключи кэша', () => {
     expect(todayQueryKey(TODAY).startsWith('today|')).toBe(true);
   });
 
-  it('календарь: активные заказы месяца, границы — первое и последнее число', () => {
+  it('календарь: все статусы месяца (EDIT-16 §3.1), границы — первое и последнее число', () => {
     const filters = calendarFilters('2026-12-15');
-    expect(filters.statuses).toEqual(ACTIVE_STATUSES);
+    // Фильтр по статусу снят: приходят и выданные, и отменённые (без ограничения = undefined).
+    expect(filters.statuses).toBeUndefined();
     expect(filters.dueFrom).toBe('2026-12-01');
     expect(filters.dueTo).toBe('2026-12-31');
     // Месяц нормализуется к первому числу: ключ от 15-го и от 1-го совпадает.
     expect(calendarQueryKey('2026-12-15')).toBe(calendarQueryKey('2026-12-01'));
+  });
+
+  it('ключ календаря изменился: набор статусов больше не ACTIVE_STATUSES (EDIT-16 §3.1)', () => {
+    const oldActiveKey = ordersQueryKey(
+      {
+        statuses: ACTIVE_STATUSES,
+        dueFrom: '2026-12-01',
+        dueTo: '2026-12-31',
+        sort: 'due_asc',
+      },
+      'calendar',
+    );
+
+    // Новый календарный ключ не совпадает со старым «только активные»:
+    // устаревшие страницы кэша не переиспользуются по ошибке.
+    expect(calendarQueryKey('2026-12-15')).not.toBe(oldActiveKey);
+    // Отсутствие статусов кодируется токеном `*`, а не перечислением активных.
+    expect(calendarQueryKey('2026-12-15')).toContain('calendar|*|');
   });
 
   it('активные статусы выводятся из домена, а не задаются вторым массивом', () => {

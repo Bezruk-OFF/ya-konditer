@@ -269,16 +269,18 @@ describe('«Календарь»: заказы и загруженность', (
     });
   });
 
-  it('группирует активные по дате выдачи, сохраняет порядок и не учитывает дни вне месяца', () => {
+  it('кладёт в список дня все статусы, а загрузку считает только по активным (EDIT-16 §3.1–3.2)', () => {
     const paidPast = order('a', day, { dueTime: '09:00', payments: [{ amount: 100_000 }] });
     const later = order('b', day, { status: 'ready', dueTime: '18:00' });
     const noTime = order('c', day);
+    const given = order('given', day, { status: 'delivered', dueTime: '11:00' });
+    const cancelled = order('cancelled', day, { status: 'cancelled', dueTime: '12:00' });
     const rows = [
       order('previous-month', '2026-11-30'),
       order('first-day', '2026-12-01'),
       paidPast,
-      order('given', day, { status: 'delivered', dueTime: '11:00' }),
-      order('cancelled', day, { status: 'cancelled', dueTime: '12:00' }),
+      given,
+      cancelled,
       later,
       noTime,
       order('last-day', '2026-12-31'),
@@ -286,7 +288,9 @@ describe('«Календарь»: заказы и загруженность', (
     ];
     const { ordersByDate, dayLoads } = groupCalendarOrders(rows, '2026-12-15', 4);
 
-    expect(ordersByDate[day]).toEqual([paidPast, later, noTime]);
+    // Список дня — все статусы: работа и история вместе, порядок запроса сохранён.
+    expect(ordersByDate[day]).toEqual([paidPast, given, cancelled, later, noTime]);
+    // Загрузка и подсветка — только по активным: выданный и отменённый не «грузят» день.
     expect(dayLoads[day]).toEqual({ count: 3, freePlaces: 1, category: 'available' });
     expect(Object.keys(dayLoads)).toHaveLength(31);
     expect(dayLoads['2026-12-01']?.count).toBe(1);
@@ -294,6 +298,42 @@ describe('«Календарь»: заказы и загруженность', (
     expect(dayLoads['2026-12-06']?.count).toBe(0);
     expect(dayLoads['2026-11-30']).toBeUndefined();
     expect(dayLoads['2027-01-01']).toBeUndefined();
+  });
+
+  it('терминальные статусы не меняют категорию подсветки дня (EDIT-16 §3.2)', () => {
+    const active = (id: string) => order(id, day, { status: 'in_progress' });
+    const onlyActive = groupCalendarOrders([active('a'), active('b')], day, 3);
+
+    // Тот же активный состав плюс выданный и отменённый (по краям) — загрузка не меняется.
+    const withHistory = groupCalendarOrders(
+      [
+        active('a'),
+        order('delivered', day, { status: 'delivered' }),
+        order('cancelled', day, { status: 'cancelled' }),
+        active('b'),
+      ],
+      day,
+      3,
+    );
+
+    expect(onlyActive.dayLoads[day]).toEqual({ count: 2, freePlaces: 1, category: 'available' });
+    expect(withHistory.dayLoads[day]).toEqual(onlyActive.dayLoads[day]);
+    expect(withHistory.ordersByDate[day]).toHaveLength(4);
+  });
+
+  it('выданные и отменённые не создают ложный «перегруз» (EDIT-16 §3.2)', () => {
+    const rows = [
+      order('a', day, { status: 'in_progress' }),
+      order('b', day, { status: 'in_progress' }),
+      order('c', day, { status: 'delivered' }),
+      order('d', day, { status: 'delivered' }),
+      order('e', day, { status: 'cancelled' }),
+    ];
+    const { ordersByDate, dayLoads } = groupCalendarOrders(rows, day, 2);
+
+    // Все пять в списке, но активных только два — лимит ровно занят, а не перегруз.
+    expect(ordersByDate[day]).toHaveLength(5);
+    expect(dayLoads[day]).toEqual({ count: 2, freePlaces: 0, category: 'full' });
   });
 });
 

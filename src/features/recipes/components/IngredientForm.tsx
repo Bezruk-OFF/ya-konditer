@@ -139,7 +139,7 @@ export function IngredientForm({ ingredientId, onSaved, onLeave }: IngredientFor
   const priceUnderstood = evaluation.packSizeInBase !== null && evaluation.packSizeInBase > 0;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <KeyboardAvoidingView
         style={styles.keyboard}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}

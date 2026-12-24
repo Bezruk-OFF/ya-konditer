@@ -6,7 +6,6 @@ import { runOnJS } from 'react-native-reanimated';
 import {
   buildCalendarWeeks,
   CALENDAR_LOAD_LABELS,
-  calendarWeekBounds,
   shiftCalendarMonth,
   VERTICAL_SWIPE_ACTIVATION_OFFSET,
   VERTICAL_SWIPE_HORIZONTAL_FAIL,
@@ -14,7 +13,7 @@ import {
 } from '@/features/orders/calendar';
 import type { CalendarDayLoad } from '@/features/orders/calendar';
 import type { CalendarViewMode } from '@/features/orders/calendarState';
-import { formatDateRange, formatLongDate, formatMonthTitle } from '@/lib/dates';
+import { formatLongDate, formatMonthTitle } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
@@ -61,7 +60,11 @@ export interface CalendarMonthProps {
   onExpandWeek?: (date?: DateOnly) => void;
   /** Возвращает к виду месяца. Вызывается свайпом вниз по сетке. */
   onCollapseWeek?: () => void;
-  /** Переход к предыдущей/следующей неделе месяца. Стрелки ‹ › сохранены (§2 п. 6). */
+  /**
+   * Переход к предыдущей/следующей неделе месяца. Вызывается горизонтальным
+   * свайпом по сетке (§4.6 EDIT-16): видимые стрелки `‹ ›` удалены, но навигация
+   * по неделям сохранена — недельный вид не переоткрывается (EDIT-7).
+   */
   onShiftWeek?: (direction: -1 | 1) => void;
   /**
    * Дни со значимыми датами клиентов. Для них рисуем простой маркер-точку без
@@ -97,12 +100,14 @@ export interface CalendarMonthProps {
    */
   externalScrollGesture?: ExternalScrollGesture;
   /**
-   * РАЗВИЛКА R1 (§8 `plans/EDIT-7-CALENDAR-SETTINGS.md`), НЕ фиксируется.
-   * Вариант 2: `showLoadLegend` — легенда остаётся под сеткой в компактном виде.
-   * Вариант 1: `showLoadLegend = false` — легенда живёт только на экране
-   * «Настройки календаря»; с сетки подпись также убирается. Переход между
-   * вариантами не требует переделки данных и навигации. Выбор — после
-   * визуального сравнения в Expo Go.
+   * Компактная легенда загрузки под сеткой (развилка R1, вариант 2). Показывается
+   * только когда категории вычислимы, то есть при включённом дневном лимите.
+   *
+   * **ПЕРЕСМОТР (правка №11, EDIT-16 §4.2 + визуальный гейт, Правило 8).**
+   * Спецификация предлагала убрать легенду с сетки вместе с подсказкой. Заказчик
+   * на визуальном гейте попросил вернуть легенду вниз календаря: подсказка
+   * «Под датой…» остаётся удалённой, а расшифровка загрузки видна на экране дня
+   * при включённом лимите. Переключение — по [`LOAD_LEGEND_ON_CALENDAR`].
    */
   showLoadLegend?: boolean;
 }
@@ -128,7 +133,7 @@ export function CalendarMonth({
   showHolidays = true,
   verticalSwipeEnabled = false,
   externalScrollGesture,
-  showLoadLegend = true,
+  showLoadLegend = false,
 }: CalendarMonthProps) {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета загрузки — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
@@ -139,7 +144,6 @@ export function CalendarMonth({
   const compact = gridWidth < 7 * hitSlopSize || fontScale > 1.3;
   const days = weeks.flat().filter((cell) => cell.isCurrentMonth);
   const activeWeek = weeks[Math.min(Math.max(weekIndex, 0), weeks.length - 1)] ?? weeks[0] ?? [];
-  const weekBounds = calendarWeekBounds(activeWeek);
 
   // Свайп влево/вправо ТОЛЬКО по сетке календаря. В виде месяца он меняет месяц,
   // в виде недели — переходит к соседней неделе.
@@ -217,16 +221,6 @@ export function CalendarMonth({
   );
 
   /**
-   * Показываем категории загрузки и свободные места только когда они
-   * вычислимы. При выключенном дневном лимите загрузки идут без `category`
-   * и `freePlaces` — тогда остаётся только число заказов. Пустая карта
-   * (данные ещё не пришли) не считается «выключено»: легенда сохраняется.
-   */
-  const loads = Object.values(dayLoads);
-  const withLoad =
-    loads.length === 0 || loads.some((load) => load !== undefined && load.category !== null);
-
-  /**
    * Число заказов под датой. Правило живёт в
    * [`formatDayCount`](./CalendarLoadLegend.tsx:1) рядом с метками загрузки:
    * пустой день — ровно `'0'` без значка категории (РЕВИЗИЯ 3, A2),
@@ -234,6 +228,16 @@ export function CalendarMonth({
    * разметка сетки и списка дней осталась читаемой.
    */
   const countLabel = formatDayCount;
+
+  /**
+   * Легенду показываем только когда категории вычислимы: при выключенном
+   * дневном лимите загрузки идут без `category`/`freePlaces`, и подсказка теряет
+   * смысл. Пустая карта (данные ещё не пришли) не считается «выключено» — легенда
+   * сохраняется, чтобы не мигала при загрузке.
+   */
+  const loads = Object.values(dayLoads);
+  const withLoad =
+    loads.length === 0 || loads.some((load) => load !== undefined && load.category !== null);
 
   const dayLabel = (date: DateOnly) => {
     const load = dayLoads[date];
@@ -379,35 +383,12 @@ export function CalendarMonth({
       </GestureDetector>
 
       {/*
-        Кнопки «Развернуть неделю» и «К месяцу» удалены в правке №2 (§1 п. A):
-        вид переключается вертикальным свайпом по сетке. Стрелки ‹ › и диапазон
-        недели в режиме недели сохранены (§2 п. 6).
+        ПЕРЕСМОТР (правка №11, EDIT-16 §4.6): блок стрелок `‹ ›` и диапазона
+        недели удалён с сетки — он дублировал навигацию. Недельный вид остаётся
+        доступен свайпами (EDIT-7 не переоткрывается): вертикальный свайп
+        раскрывает/сворачивает неделю, горизонтальный листает недели
+        (`onShiftWeek` сохранён в жесте, не удалён).
       */}
-      {viewMode === 'week' ? (
-        <View style={styles.weekBar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Предыдущая неделя"
-            onPress={() => onShiftWeek?.(-1)}
-            hitSlop={hitSlopSize / 4}
-            style={({ pressed }) => [styles.weekNavButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.weekNavGlyph}>‹</Text>
-          </Pressable>
-          <Text accessibilityRole="header" style={styles.weekRange} numberOfLines={2}>
-            {weekBounds === null ? '' : formatDateRange(weekBounds.from, weekBounds.to)}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Следующая неделя"
-            onPress={() => onShiftWeek?.(1)}
-            hitSlop={hitSlopSize / 4}
-            style={({ pressed }) => [styles.weekNavButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.weekNavGlyph}>›</Text>
-          </Pressable>
-        </View>
-      ) : null}
 
       {viewMode === 'month' && compact ? (
         <View style={styles.dayPicker}>
@@ -451,20 +432,14 @@ export function CalendarMonth({
       ) : null}
 
       {/*
-        РАЗВИЛКА R1 (§8): подпись и легенда скрываются, когда выбран вариант 1
-        (легенда живёт на экране настроек календаря). Оба рендера сохранены —
-        ни один не удаляется до решения, принятого по показу на телефоне.
+        ПЕРЕСМОТР (правка №11, EDIT-16 §4.2 + визуальный гейт, Правило 8):
+        подсказка «Под датой — число заказов и отметка загрузки» убрана как шум —
+        число заказов читается прямо в ячейке. Компактная легенда возвращена
+        вниз сетки при включённом лимите (`withLoad`): заказчик на визуальном
+        гейте попросил сохранить расшифровку загрузки на экране дня. Полный
+        вариант легенды остаётся в настройках календаря.
       */}
-      {showLoadLegend ? (
-        <>
-          <Text style={styles.caption}>
-            {withLoad
-              ? 'Под датой — число заказов и отметка загрузки'
-              : 'Под датой — число заказов. Дневной лимит выключен'}
-          </Text>
-          {withLoad ? <CalendarLoadLegend style={styles.legend} /> : null}
-        </>
-      ) : null}
+      {showLoadLegend && withLoad ? <CalendarLoadLegend style={styles.legend} /> : null}
     </Card>
   );
 }
@@ -545,29 +520,6 @@ const createStyles = (theme: ThemeValue) =>
     },
     today: { borderBottomColor: theme.palette.cocoa500 },
     pressed: { opacity: 0.7 },
-    weekBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
-      marginTop: spacing.sm,
-    },
-    weekNavButton: {
-      minWidth: hitSlopSize,
-      minHeight: hitSlopSize,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: theme.palette.borderStrong,
-      borderRadius: radius.sm,
-    },
-    weekNavGlyph: { color: theme.palette.cocoa700, fontSize: fontSize.title, fontWeight: '700' },
-    weekRange: {
-      flex: 1,
-      textAlign: 'center',
-      color: theme.palette.cocoa900,
-      fontSize: fontSize.small,
-      fontWeight: '700',
-    },
     caption: { color: theme.palette.cocoa700, fontSize: fontSize.small, marginTop: spacing.md },
     legend: { marginTop: spacing.sm },
     dayPicker: { gap: spacing.sm },

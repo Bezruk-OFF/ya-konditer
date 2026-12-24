@@ -1,5 +1,5 @@
 import { router, Stack, useFocusEffect, usePreventRemove } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import {
   BackHandler,
@@ -12,7 +12,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RepositoryError } from '@/data/repositories/types';
 import { selectClientOption } from '@/features/clients/clientsList';
@@ -26,7 +26,7 @@ import { useStore } from 'zustand';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { Sheet, SheetTriggerContext } from '@/ui/Sheet';
-import { fontSize, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
 import type { ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 import { formatLongDate, startOfMonthDateOnly } from '@/lib/dates';
@@ -47,7 +47,7 @@ import {
   type WizardStep,
 } from '../orderWizard';
 import { WizardClientStep } from './wizard/WizardCatalog';
-import { AmountRow, Choice, WizardError, WizardHint } from './wizard/WizardFields';
+import { AmountRow, WizardError, WizardHint } from './wizard/WizardFields';
 import { WizardDetailsStep, WizardItemsStep } from './wizard/WizardSteps';
 
 export function OrderWizard({
@@ -60,6 +60,8 @@ export function OrderWizard({
 }) {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
   const styles = useThemedStyles(createStyles);
+  // Нижний inset нужен футеру, прижатому к низу экрана (EDIT-24 §3.2).
+  const insets = useSafeAreaInsets();
   // Клиентские варианты — из того же кэша, что карточка и список клиентов.
   const clientsStore = useClientsStore();
   const clientOptions = useStore(clientsStore, (current) => current.options);
@@ -270,7 +272,14 @@ export function OrderWizard({
   return (
     <FormProvider {...form}>
       <Stack.Screen options={{ gestureEnabled: false }} />
-      <SafeAreaView style={styles.screen}>
+      {/*
+        ПЕРЕСМОТР (правка №19, EDIT-24 §3.2). Футер мастера прижат к низу экрана,
+        поэтому нижний inset безопасной зоны отдан не `edges` (он приподнял бы
+        весь экран), а самому футеру: `paddingBottom` считается на месте как
+        `spacing.sm + insets.bottom`. Верхний/боковые края остаются у
+        `SafeAreaView`.
+      */}
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
         <KeyboardAvoidingView
           style={styles.keyboard}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -282,7 +291,7 @@ export function OrderWizard({
             contentContainerStyle={styles.content}
           >
             <View style={styles.header}>
-              <Choice label="Назад" onPress={back} disabled={saving} triggerRef={backTrigger} />
+              <WizardBackButton onPress={back} disabled={saving} triggerRef={backTrigger} />
               <Text accessibilityRole="header" style={styles.title}>
                 Новый заказ
               </Text>
@@ -365,7 +374,7 @@ export function OrderWizard({
             ) : null}
           </ScrollView>
           <View style={styles.footer}>
-            <View style={styles.footerContent}>
+            <View style={[styles.footerContent, { paddingBottom: spacing.sm + insets.bottom }]}>
               {step > 0 ? <AmountRow label="Итого" value={amounts.totalAmount} emphasis /> : null}
               {busy ? (
                 <Text accessibilityLiveRegion="polite" style={styles.message}>
@@ -405,6 +414,38 @@ export function OrderWizard({
   );
 }
 
+/**
+ * Кнопка «Назад» мастера (EDIT-21 §3.2): общий навигационный текст приложения
+ * (как в карточке заказа и каталоге), а не кнопка-выбор `Choice`. Фокус шита
+ * выхода восстанавливается через `triggerRef`.
+ */
+function WizardBackButton({
+  onPress,
+  disabled,
+  triggerRef,
+}: {
+  onPress: () => void;
+  disabled?: boolean;
+  triggerRef?: Ref<ComponentRef<typeof Pressable>>;
+}) {
+  const styles = useThemedStyles(createStyles);
+
+  return (
+    <Pressable
+      ref={triggerRef}
+      accessibilityRole="button"
+      accessibilityLabel="Назад"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      hitSlop={hitSlopSize / 4}
+      onPress={onPress}
+      style={({ pressed }) => [styles.backButton, pressed && styles.backPressed]}
+    >
+      <Text style={styles.back}>Назад</Text>
+    </Pressable>
+  );
+}
+
 /** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
 const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
@@ -419,6 +460,10 @@ const createStyles = (theme: ThemeValue) =>
       gap: spacing.lg,
     },
     header: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    // EDIT-21 §3.2: «Назад» — как общая навигация (order/[id].tsx, catalog/index.tsx).
+    back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
+    backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
+    backPressed: { opacity: 0.7 },
     title: {
       color: theme.palette.cocoa900,
       fontSize: fontSize.display,
@@ -446,7 +491,8 @@ const createStyles = (theme: ThemeValue) =>
       maxWidth: 720,
       alignSelf: 'center',
       paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.sm,
+      /** Нижний отступ добавляется на месте с inset (EDIT-24 §3.2), верхний — здесь. */
+      paddingTop: spacing.sm,
       gap: spacing.sm,
     },
     message: { color: theme.palette.cocoa700, fontSize: fontSize.small },

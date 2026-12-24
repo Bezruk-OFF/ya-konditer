@@ -30,6 +30,7 @@ export function rowToReminderOrder(row: OrderReminderRow): OrderReminderOrder {
     status: row.status,
     dueDate: row.dueDate,
     dueTime: row.dueTime,
+    reminderTime: row.reminderTime,
     reminderEnabled: row.reminderEnabled,
     reminderDaysBefore: row.reminderDaysBefore,
     clientName: row.clientName,

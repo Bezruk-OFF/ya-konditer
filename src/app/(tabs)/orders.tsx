@@ -1,15 +1,16 @@
 import { FlashList } from '@shopify/flash-list';
 import { router, useSitemap, type Href } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
 
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import type { OrderFilters, OrderSummary } from '@/data/repositories/shared';
 import { RepositoryError } from '@/data/repositories/types';
-import { ORDER_STATUS_LABELS } from '@/domain/orderStatus';
-import { OrderListItem } from '@/features/orders/components/OrderListItem';
+import { ORDER_STATUS_LABELS, isOrderStatus, type OrderStatus } from '@/domain/orderStatus';
+import { OrderListCard } from '@/features/orders/components/OrderListCard';
+import { PeriodPickerSheet } from '@/features/orders/components/PeriodPickerSheet';
 import { useOrdersStore } from '@/features/orders/CompositionProvider';
 import { useOrderBalance, useOrders } from '@/features/orders/hooks';
 import { ordersQueryKey } from '@/features/orders/keys';
@@ -20,11 +21,13 @@ import {
   toOrderFilters,
 } from '@/features/orders/ordersList';
 import { useOrdersListState } from '@/features/orders/ordersListState';
+import { formatDateDots, type DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
-import { DatePicker } from '@/ui/DatePicker';
+import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, radius, spacing } from '@/ui/theme';
+import { Menu, type MenuAnchor, type MenuOption } from '@/ui/Menu';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
 import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 
@@ -32,23 +35,33 @@ import { useThemedStyles } from '@/ui/useThemedStyles';
  * Экран «Заказы» — пункт 3 плана и §5 `plans/STAGE-2-ORDERS.md`.
  *
  * Список всех заказов с фильтрами по статусу и включительному периоду дат
- * выдачи совместно с поиском по клиенту; строки идут **от более ранней даты
- * к более поздней**. По умолчанию — «Все»: без статуса, дат и поиска.
+ * выдачи; строки идут **от более ранней даты к более поздней**. По умолчанию
+ * панель показывает «В работе» без границ периода.
+ *
+ * ПЕРЕСМОТР (правка №12, EDIT-17 §2/§3 + визуальный гейт, Правило 8). Правка
+ * приняла вариант A (ряд чипов статусов + два поля дат). На приёмке заказчик
+ * попросил другую подачу: слева — статус компактным **выпадающим меню**, которое
+ * раскрывается под элементом и рисуется поверх блоков ([`Menu`](../../src/ui/Menu.tsx:1));
+ * справа — слово **«Период»** без рамок и фона (простая ссылка) на одной строке
+ * со статусом; выбранные даты показываются **строкой ниже**. Календарь периода
+ * открывается листом с двумя вкладками «Начало»/«Конец»
+ * ([`PeriodPickerSheet`](../../src/features/orders/components/PeriodPickerSheet.tsx:1)).
+ * Поле поиска по клиенту удалено как дублирующее. Модель не изменилась: вкладки
+ * пишут те же `dueFrom`/`dueTo`, согласованность проверяет прежний
+ * [`periodError`](../../src/features/orders/ordersList.ts:134), правила фильтров
+ * и состояние вкладки сохранены: [`ordersList`](../../src/features/orders/ordersList.ts:1),
+ * [`ordersListState`](../../src/features/orders/ordersListState.ts:1).
  *
  * Данные берутся из общего кэша: первая страница — через [`useOrders`](../../src/features/orders/hooks.ts:145),
  * следующие — догрузкой по `page`, а строки склеиваются по порядку страниц,
  * который вернул репозиторий (по 50 записей). Деньги не считаются на экране:
  * строка показывает готовый доменный баланс (§7), формула остатка одна.
- *
- * Чистая логика фильтров и состояния вкладки живёт в
- * [`ordersList`](../../src/features/orders/ordersList.ts:1) и
- * [`ordersListState`](../../src/features/orders/ordersListState.ts:1) — они
- * покрыты Node-тестами, а экран только соединяет их с интерфейсом.
  */
 
 const ORDER_DETAIL_ROUTE = '/order/[id]';
 const NEW_ORDER_ROUTE = '/order/new';
-const SEARCH_DEBOUNCE_MS = 300;
+/** Значение пункта «Все статусы» в меню: пустой набор означает «без фильтра». */
+const ALL_STATUSES = 'all';
 
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
 
@@ -63,7 +76,7 @@ function readErrorDescription(error: unknown): string {
   const code = error instanceof RepositoryError ? error.code : undefined;
   switch (code) {
     case 'validation':
-      return 'Параметры фильтра отклонены. Проверьте период и поиск.';
+      return 'Параметры фильтра отклонены. Проверьте период.';
     case 'not_found':
       return 'Записи исчезли. Повторите чтение.';
     case 'conflict':
@@ -74,6 +87,33 @@ function readErrorDescription(error: unknown): string {
     default:
       return 'Локальная база не ответила. Повторите чтение.';
   }
+}
+
+/**
+ * Подпись статуса в компактном элементе панели.
+ *
+ * Пустой набор статусов — это «Все»: фильтра по статусу нет
+ * ([`selectAllStatuses`](../../src/features/orders/ordersList.ts:90)). Один
+ * статус показывается своим названием, несколько — перечислением в доменном
+ * порядке, как их хранит состояние.
+ */
+function statusFilterLabel(statuses: readonly OrderStatus[]): string {
+  if (statuses.length === 0) return 'Все';
+  return statuses.map((status) => ORDER_STATUS_LABELS[status]).join(', ');
+}
+
+/**
+ * Подпись выбранного периода для строки под статусом.
+ *
+ * Пока границы не заданы, строки нет — на экране остаётся только слово
+ * «Период» (визуальный гейт). Точечный формат `дд.мм.гггг` совпадает с полями
+ * дат в остальных формах.
+ */
+function periodValueLabel(from: DateOnly | '', to: DateOnly | ''): string {
+  if (from !== '' && to !== '') return `${formatDateDots(from)} — ${formatDateDots(to)}`;
+  if (from !== '') return `с ${formatDateDots(from)}`;
+  if (to !== '') return `по ${formatDateDots(to)}`;
+  return '';
 }
 
 /** На web без доступного SQLite показываем честное «данные недоступны». */
@@ -101,9 +141,13 @@ export default function OrdersScreen() {
 }
 
 function OrdersContent() {
-  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказка поиска — от runtime-палитры.
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили панели — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
-  const theme = useTheme();
+  /*
+    ПЕРЕСМОТР (правка №19, EDIT-24, визуальный гейт). Это ТАБ-экран: нижний inset
+    уже учтён таб-баром (`(tabs)/_layout.tsx`), поэтому нижний край в `edges` и
+    прибавка `insets.bottom` к FAB не нужны — иначе отступ удваивается.
+  */
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, ORDER_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_ORDER_ROUTE);
@@ -115,32 +159,57 @@ function OrdersContent() {
   const dueTo = useOrdersListState((state) => state.dueTo);
   const query = useOrdersListState((state) => state.query);
   const toggleStatus = useOrdersListState((state) => state.toggleStatus);
+  const selectAllStatus = useOrdersListState((state) => state.selectAllStatus);
   const setDueFrom = useOrdersListState((state) => state.setDueFrom);
   const setDueTo = useOrdersListState((state) => state.setDueTo);
-  const setQuery = useOrdersListState((state) => state.setQuery);
   const reset = useOrdersListState((state) => state.reset);
 
-  // Поле поиска показываем из локального состояния, а в хранилище пишем с
-  // задержкой: список не перечитывается на каждую букву, но ввод не «лагает».
-  const [queryInput, setQueryInput] = useState(query);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Меню статусов: раскрывается под кнопкой поверх блоков (§3 п. 1, визуальный
+  // гейт). Координаты якоря берём у вёрстки, поэтому список не привязан к вставкам.
+  const menuTriggerRef = useRef<ComponentRef<typeof View>>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [periodOpen, setPeriodOpen] = useState(false);
 
-  useEffect(() => () => clearTimeout(debounceRef.current), []);
+  const openStatusMenu = () => {
+    const node = menuTriggerRef.current;
+    if (node === null) return;
+    node.measureInWindow((x, y, width, height) => {
+      setMenuAnchor({ x, y, width, height });
+      setStatusMenuOpen(true);
+    });
+  };
 
-  const handleQueryChange = (text: string) => {
-    setQueryInput(text);
-    clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => setQuery(text), SEARCH_DEBOUNCE_MS);
+  const statusOptions: MenuOption[] = useMemo(
+    () => [
+      { value: ALL_STATUSES, label: 'Все статусы' },
+      ...FILTER_STATUSES.map((status) => ({ value: status, label: ORDER_STATUS_LABELS[status] })),
+    ],
+    [],
+  );
+
+  /** Одиночный выбор переключает статус; «Все статусы» снимает фильтр. */
+  const handleStatusSelect = (value: string) => {
+    if (value === ALL_STATUSES) selectAllStatus();
+    else if (isOrderStatus(value)) toggleStatus(value);
+    setStatusMenuOpen(false);
+  };
+
+  /** Границы периода сохраняются прежними сеттерами: своей модели не заводим. */
+  const handlePeriodConfirm = (nextFrom: DateOnly | '', nextTo: DateOnly | '') => {
+    setDueFrom(nextFrom);
+    setDueTo(nextTo);
   };
 
   const handleReset = () => {
-    clearTimeout(debounceRef.current);
-    setQueryInput('');
+    setStatusMenuOpen(false);
+    setPeriodOpen(false);
     reset();
   };
 
   const rangeError = periodError(dueFrom, dueTo);
   const periodInvalid = rangeError !== null;
+  const periodValue = periodValueLabel(dueFrom, dueTo);
 
   // Некорректный период не применяется: показываем остальные фильтры и подсказку.
   const effectiveValues = useMemo(
@@ -153,14 +222,14 @@ function OrdersContent() {
 
   const baseFilters = useMemo(() => toOrderFilters(effectiveValues), [effectiveValues]);
   // Смена набора условий — новый ключ: тело списка перемонтируется и начинает
-  // с первой страницы, а поле поиска остаётся в панели и не теряет фокус.
+  // с первой страницы, а панель фильтров остаётся на месте.
   const signature = ordersQueryKey(baseFilters);
   const filtersActive = hasActiveFilters(effectiveValues);
   const showReset = hasActiveFilters({
     statuses,
     dueFrom: dueFrom.trim(),
     dueTo: dueTo.trim(),
-    query: queryInput,
+    query,
   });
 
   const createOrder = () => {
@@ -186,56 +255,58 @@ function OrdersContent() {
           ) : null}
         </View>
 
-        <View style={styles.chips}>
-          {FILTER_STATUSES.map((status) => (
-            <StatusChip
-              key={status}
-              label={ORDER_STATUS_LABELS[status]}
-              selected={statuses.includes(status)}
-              onPress={() => toggleStatus(status)}
-            />
-          ))}
-        </View>
-
-        <View style={styles.periodRow}>
-          <View style={styles.periodField}>
-            <DatePicker
-              label="Дата выдачи с"
-              inlineLabel="с"
-              labelHidden
-              format="dots"
-              value={dueFrom === '' ? null : dueFrom}
-              onChange={setDueFrom}
+        <View style={styles.filtersRow}>
+          <View ref={menuTriggerRef} collapsable={false} style={styles.statusField}>
+            <Chip
+              label={statusFilterLabel(statuses)}
+              selected={statuses.length > 0}
+              accessibilityLabel={`Статус заказов: ${statusFilterLabel(statuses)}`}
+              accessibilityHint="Открыть список статусов заказов"
+              onPress={openStatusMenu}
             />
           </View>
-          <View style={styles.periodField}>
-            <DatePicker
-              label="Дата выдачи по"
-              inlineLabel="по"
-              labelHidden
-              format="dots"
-              value={dueTo === '' ? null : dueTo}
-              onChange={setDueTo}
-            />
-          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              periodValue === '' ? 'Период не задан' : `Период: ${periodValue}`
+            }
+            accessibilityHint="Выбрать начало и конец периода в календаре"
+            hitSlop={hitSlopSize / 4}
+            onPress={() => setPeriodOpen(true)}
+            style={({ pressed }) => [styles.periodLink, pressed && styles.periodLinkPressed]}
+          >
+            <Text style={styles.periodLinkLabel}>Период</Text>
+          </Pressable>
         </View>
+        {periodValue !== '' ? <Text style={styles.periodValue}>{periodValue}</Text> : null}
         {rangeError !== null ? (
           <Text accessibilityRole="alert" style={styles.filterError}>
             {rangeError}
           </Text>
         ) : null}
-
-        <TextInput
-          accessibilityLabel="Поиск по клиенту"
-          placeholder="Поиск: имя или телефон"
-          placeholderTextColor={theme.palette.textMuted}
-          value={queryInput}
-          onChangeText={handleQueryChange}
-          style={styles.input}
-          autoCapitalize="none"
-          returnKeyType="search"
-        />
       </View>
+
+      {/* Выпадающее меню статусов: «Все статусы» снимает фильтр, остальные переключаются. */}
+      <Menu
+        visible={statusMenuOpen}
+        title="Статус заказов"
+        options={statusOptions}
+        isSelected={(value) =>
+          value === ALL_STATUSES ? statuses.length === 0 : statuses.includes(value as OrderStatus)
+        }
+        onSelect={handleStatusSelect}
+        onClose={() => setStatusMenuOpen(false)}
+        anchor={menuAnchor}
+      />
+
+      {/* Период: календарь с вкладками «Начало»/«Конец» пишет те же dueFrom/dueTo. */}
+      <PeriodPickerSheet
+        visible={periodOpen}
+        from={dueFrom}
+        to={dueTo}
+        onClose={() => setPeriodOpen(false)}
+        onConfirm={handlePeriodConfirm}
+      />
 
       <OrdersListBody
         key={signature}
@@ -378,7 +449,7 @@ function OrdersListBody({
         ) : (
           <EmptyState
             title="По фильтрам ничего не найдено"
-            description="Измените статус, период или поиск либо сбросьте фильтры."
+            description="Измените статус или период либо сбросьте фильтры."
             actionTitle="Сбросить фильтры"
             onAction={onReset}
           />
@@ -413,37 +484,11 @@ function OrdersListBody({
   );
 }
 
-/** Чип статуса: «Все» — пустой набор, остальные — переключаются по одному. */
-function StatusChip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
-  const styles = useThemedStyles(createStyles);
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}
-    >
-      <Text style={[styles.chipLabel, selected && styles.chipLabelSelected]}>{label}</Text>
-    </Pressable>
-  );
-}
-
 /** Строка списка: подписка на готовый баланс по ID, деньги не пересчитываются. */
 function OrderRow({ order, onPress }: { order: OrderSummary; onPress?: (id: string) => void }) {
   const balance = useOrderBalance(order.id);
   if (balance === undefined) return null;
-  return <OrderListItem order={order} balance={balance} onPress={onPress} />;
+  return <OrderListCard order={order} balance={balance} context="orders" onPress={onPress} />;
 }
 
 function OrderSeparator() {
@@ -462,40 +507,23 @@ const createStyles = (theme: ThemeValue) =>
     content: { paddingHorizontal: spacing.lg, paddingBottom: 96, paddingTop: spacing.sm },
     title: { color: theme.palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
     reset: { color: theme.palette.cocoa500, fontSize: fontSize.body, fontWeight: '600' },
-    input: {
-      backgroundColor: theme.palette.surface,
-      borderColor: theme.palette.borderStrong,
-      borderWidth: 1,
-      borderRadius: radius.md,
-      color: theme.palette.cocoa900,
-      fontSize: fontSize.body,
-      minHeight: 44,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.sm,
-    },
-    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-    chip: {
-      backgroundColor: theme.palette.surface,
-      borderColor: theme.palette.borderStrong,
-      borderWidth: 1,
-      borderRadius: radius.pill,
-      minHeight: 44,
-      justifyContent: 'center',
-      paddingHorizontal: spacing.lg,
-    },
-    chipSelected: {
-      backgroundColor: theme.palette.caramelSoft,
-      borderColor: theme.palette.caramel,
-    },
-    chipLabel: { color: theme.palette.cocoa700, fontSize: fontSize.small, fontWeight: '600' },
-    chipLabelSelected: { color: theme.palette.cocoa900 },
-    periodRow: {
+    /**
+     * Панель фильтров в одну строку (визуальный гейт): слева статус-чип, справа
+     * текстовая ссылка «Период» (без рамок и фона). Даты периода показываются
+     * отдельной строкой ниже, а не внутри ссылки.
+     */
+    filtersRow: {
       flexDirection: 'row',
-      alignItems: 'flex-start',
-      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'nowrap',
       gap: spacing.sm,
     },
-    periodField: { flexGrow: 1, flexBasis: 128, minWidth: 0 },
+    statusField: { flexShrink: 1, minWidth: 0 },
+    periodLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.xs },
+    periodLinkPressed: { opacity: 0.6 },
+    periodLinkLabel: { color: theme.palette.cocoa500, fontSize: fontSize.body, fontWeight: '600' },
+    periodValue: { color: theme.palette.cocoa700, fontSize: fontSize.small },
     filterError: { color: theme.palette.danger, fontSize: fontSize.caption },
     updating: {
       color: theme.palette.textMuted,
@@ -509,5 +537,6 @@ const createStyles = (theme: ThemeValue) =>
     separator: { height: spacing.sm },
     footer: { gap: spacing.md, paddingTop: spacing.md },
     footerText: { color: theme.palette.textMuted, fontSize: fontSize.small, textAlign: 'center' },
+    /** Таб-экран: нижний inset уже учтён таб-баром (EDIT-24, визуальный гейт). */
     fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
   });

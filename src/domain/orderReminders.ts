@@ -42,8 +42,14 @@ import { isTimeOnly } from '@/lib/time';
 
 import type { OrderStatus } from './orderStatus';
 
-/** Час местного времени для напоминаний в дни без `due_time` (§5.3, A4). */
-export const DEFAULT_REMINDER_HOUR = 9;
+/**
+ * Час местного времени по умолчанию для напоминаний (правка №15, EDIT-20).
+ *
+ * Роль константы — дефолт поля `orders.reminder_time` и фолбэк домена: час
+ * берётся из `order.reminderTime`, а если оно пусто/невалидно — отсюда, либо
+ * из `options.hour`. Значение `12` воспроизводит дефолт «полдень».
+ */
+export const DEFAULT_REMINDER_HOUR = 12;
 
 /**
  * Вид напоминания о сроке заказа.
@@ -61,6 +67,11 @@ export interface OrderReminderOrder {
   dueDate: DateOnly;
   /** Желаемое время выдачи `HH:mm` или `null`. */
   dueTime: string | null;
+  /**
+   * Время напоминания `HH:mm` или `null` (правка №15, EDIT-20). Пусто или
+   * невалидно — домен берёт `options.hour ?? DEFAULT_REMINDER_HOUR`.
+   */
+  reminderTime: string | null;
   /** Флаг заказа `orders.reminder_enabled`: нужно ли напоминание. */
   reminderEnabled: boolean;
   /** Число дней до срока `orders.reminder_days_before`, целое ≥ 0. */
@@ -73,7 +84,7 @@ export interface OrderReminderOrder {
 export interface OrderReminderOptions {
   /** Местный «сегодня»; в тестах подменяется. */
   today: DateOnly;
-  /** Час напоминания для дней без `due_time`. По умолчанию 9. */
+  /** Час напоминания, если у заказа не задано своё время. По умолчанию 12. */
   hour?: number;
 }
 
@@ -135,11 +146,17 @@ function reminderDay(order: OrderReminderOrder, kind: OrderReminderKind): DateOn
 }
 
 /**
- * Момент запуска для дня показа: час либо из `due_time`, если оно задано
- * и валидно, иначе — `hour` (по умолчанию 9:00). `null` — день некорректен.
+ * Момент запуска для дня показа.
+ *
+ * Приоритет времени (правка №15, EDIT-20):
+ * 1. `due_time`, если `useTime` включён (вид `due_day`) и оно валидно — решение
+ *    этапа 6 не переоткрывается: выдача показывается во время выдачи;
+ * 2. `order.reminderTime`, если задано и валидно;
+ * 3. `hour` (по умолчанию `DEFAULT_REMINDER_HOUR`, 12:00).
  *
  * `useTime` включается только для вида `due_day`: `advance` не привязан
- * к времени выдачи и всегда показывается в 9:00.
+ * к времени выдачи и показывается во время напоминания (или дефолт). `null` —
+ * день некорректен.
  */
 function reminderMomentFor(
   day: DateOnly,
@@ -153,6 +170,13 @@ function reminderMomentFor(
   let resolvedHour = hour;
   let minute = 0;
 
+  // Время напоминания заказа — фолбэк для дней без `due_time` и вида `advance`.
+  if (isTimeOnly(order.reminderTime)) {
+    resolvedHour = Number(order.reminderTime.slice(0, 2));
+    minute = Number(order.reminderTime.slice(3, 5));
+  }
+
+  // `due_time` приоритетнее для вида `due_day` (решение этапа 6).
   if (useTime && isTimeOnly(order.dueTime)) {
     resolvedHour = Number(order.dueTime.slice(0, 2));
     minute = Number(order.dueTime.slice(3, 5));

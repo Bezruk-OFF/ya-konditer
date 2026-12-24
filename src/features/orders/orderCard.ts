@@ -362,6 +362,8 @@ export interface OrderReminderInput {
   status: OrderStatus;
   dueDate: DateOnly;
   dueTime: string | null;
+  /** Время напоминания `orders.reminder_time` (`HH:mm`) или `null` (правка №15). */
+  reminderTime: string | null;
   /** Флаг заказа `orders.reminder_enabled` (правка №6). */
   reminderEnabled: boolean;
   /** Число дней до срока `orders.reminder_days_before`. */

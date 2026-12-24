@@ -27,7 +27,6 @@ import { CalendarSignificantDates } from '@/features/clients/components/Calendar
 import { useCalendarSignificantDates } from '@/features/clients/hooks';
 import {
   buildCalendarWeeks,
-  CALENDAR_LOAD_LABELS,
   calendarWeekBounds,
   groupCalendarOrders,
   wheelToday,
@@ -35,7 +34,7 @@ import {
 import { useCalendarState } from '@/features/orders/calendarState';
 import { CalendarMonth } from '@/features/orders/components/CalendarMonth';
 import { LOAD_LEGEND_ON_CALENDAR } from '@/features/orders/components/CalendarLoadLegend';
-import { TodayOrderRow } from '@/features/orders/components/TodayOrderRow';
+import { OrderListCard } from '@/features/orders/components/OrderListCard';
 import { useOrdersStore } from '@/features/orders/CompositionProvider';
 import {
   useCalendarHolidays,
@@ -65,7 +64,14 @@ const ORDER_DETAIL_ROUTE = '/order/[id]';
 const CLIENT_DETAIL_ROUTE = '/client/[id]';
 const CALENDAR_SETTINGS_ROUTE = '/calendar-settings';
 
-/** Единственная точка развилки R1 (§8): см. `LOAD_LEGEND_ON_CALENDAR`. */
+/**
+ * Компактная легенда загрузки под сеткой (развилка R1, вариант 2).
+ *
+ * **ПЕРЕСМОТР (правка №11, EDIT-16 §4.2 + визуальный гейт, Правило 8).**
+ * Спецификация предлагала убрать легенду с экрана дня; заказчик на визуальном
+ * гейте попросил вернуть её вниз календаря при включённом дневном лимите.
+ * Подсказка «Под датой…» при этом остаётся удалённой.
+ */
 const showLoadLegend = LOAD_LEGEND_ON_CALENDAR;
 
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
@@ -97,6 +103,9 @@ export default function CalendarScreen() {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
   const styles = useThemedStyles(createStyles);
 
+  // ПЕРЕСМОТР (правка №19, EDIT-24, визуальный гейт). Это ТАБ-экран: нижний
+  // inset уже учтён таб-баром, поэтому `'bottom'` в `edges` не добавляется —
+  // иначе появляется лишний пустой блок над нижним меню.
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       {isDatabaseSupported() ? (
@@ -191,8 +200,11 @@ function CalendarContent() {
     () => (ready ? groupCalendarOrders(rows, month, limit, limitEnabled) : undefined),
     [ready, rows, month, limit, limitEnabled],
   );
-  const selectedLoad = grouping?.dayLoads[selectedDate];
   const selectedOrders = grouping?.ordersByDate[selectedDate] ?? NO_ORDERS;
+  // Готовность дня определяет группировка: блок загрузки дня убран с экрана
+  // (EDIT-16 §4.2), поэтому «данные пришли» = построена группировка месяца.
+  const dayReady = grouping !== undefined;
+  const dayHasOrders = selectedOrders.length > 0;
   const isUpdating = isStale || (hasPage && isLoading) || (settings.loaded && settings.isLoading);
   const title = `${formatDateWithWeekday(selectedDate)}${selectedDate === today ? ' · Сегодня' : ''}`;
 
@@ -250,6 +262,41 @@ function CalendarContent() {
   return (
     <View style={styles.screen}>
       {/*
+        ПЕРЕСМОТР (правка №11, EDIT-16 §4.1 + визуальный гейт, Правило 8):
+        фиксированной остаётся ТОЛЬКО шапка «Календарь» с шестернёй (образец —
+        EDIT-15 §3.1 на «Сегодня»). Сетку месяца заказчик попросил вернуть в
+        прокрутку: она уезжает вместе со списком дня, заголовок — нет. Фон и
+        нижняя граница отделяют шапку от прокручиваемого контента.
+      */}
+      <View style={styles.header}>
+        <View style={styles.headerRow}>
+          <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+            Календарь
+          </Text>
+          {/*
+            Иконочная кнопка БЕЗ текста (§4.3): вход в «Настройки календаря».
+            `accessibilityLabel` обязателен — иконка сама по себе не озвучивается.
+            Зона нажатия не меньше `hitSlopSize`.
+          */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Настройки календаря"
+            accessibilityHint="Дневной лимит, значимые даты и выходные дни"
+            onPress={openSettings}
+            disabled={!canOpenSettings}
+            hitSlop={hitSlopSize / 4}
+            style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}
+          >
+            <Ionicons
+              name="settings-outline"
+              size={fontSize.title}
+              color={theme.palette.cocoa700}
+            />
+          </Pressable>
+        </View>
+      </View>
+
+      {/*
         Нативный скролл списка обёрнут RNGH-жестом `Gesture.Native()` (§3.2,
         РЕВИЗИЯ 2): в отличие от `FlashListRef`, у этого жеста есть валидный
         `handlerTag`, поэтому external-relation вертикального свайпа сетки
@@ -262,6 +309,7 @@ function CalendarContent() {
       <GestureDetector gesture={nativeScrollGesture}>
         <FlashList
           ref={listRef}
+          style={styles.list}
           data={selectedOrders}
           keyExtractor={(order) => order.id}
           contentContainerStyle={styles.content}
@@ -276,32 +324,13 @@ function CalendarContent() {
             />
           )}
           ListHeaderComponent={
-            <View style={styles.header}>
-              <View style={styles.headerRow}>
-                <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
-                  Календарь
-                </Text>
-                {/*
-                Иконочная кнопка БЕЗ текста (§4.3): вход в «Настройки календаря».
-                `accessibilityLabel` обязателен — иконка сама по себе не озвучивается.
-                Зона нажатия не меньше `hitSlopSize`.
+            <View style={styles.daySection}>
+              {/*
+                Сетка месяца прокручивается вместе со списком дня (визуальный
+                гейт, Правило 8): заказчик попросил вернуть её в скролл. Число
+                заказов дня читается в ячейке, компактная легенда загрузки
+                остаётся под сеткой при включённом лимите.
               */}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Настройки календаря"
-                  accessibilityHint="Дневной лимит, значимые даты и выходные дни"
-                  onPress={openSettings}
-                  disabled={!canOpenSettings}
-                  hitSlop={hitSlopSize / 4}
-                  style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}
-                >
-                  <Ionicons
-                    name="settings-outline"
-                    size={fontSize.title}
-                    color={theme.palette.cocoa700}
-                  />
-                </Pressable>
-              </View>
               <CalendarMonth
                 month={month}
                 selectedDate={selectedDate}
@@ -353,7 +382,7 @@ function CalendarContent() {
                     />
                   </View>
                 </Card>
-              ) : selectedLoad === undefined ? (
+              ) : !dayReady ? (
                 <View style={styles.loading}>
                   <ActivityIndicator color={theme.palette.cocoa500} />
                   <Text accessibilityLiveRegion="polite" style={styles.text}>
@@ -362,31 +391,12 @@ function CalendarContent() {
                 </View>
               ) : (
                 <>
-                  <Card muted>
-                    <View style={styles.state}>
-                      {selectedLoad.category !== null && selectedLoad.freePlaces !== null ? (
-                        <>
-                          <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
-                            {CALENDAR_LOAD_LABELS[selectedLoad.category]}
-                          </Text>
-                          <Text style={styles.text}>
-                            Заказов: {selectedLoad.count} · Свободных мест:{' '}
-                            {selectedLoad.freePlaces}
-                          </Text>
-                        </>
-                      ) : (
-                        <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
-                          Заказов: {selectedLoad.count}
-                        </Text>
-                      )}
-                      {/*
-                      Подсказки о дневном лимите переехали в «Настройки календаря»
-                      (§5, блок 4): на экране дня остаётся только фактическая
-                      загрузка выбранного дня.
-                    */}
-                    </View>
-                  </Card>
-                  {selectedLoad.count === 0 ? (
+                  {/*
+                    ПЕРЕСМОТР (правка №11, EDIT-16 §4.3): пустой день — ОДИН
+                    блок с действием. Прежний дубль (пустое состояние + нижний
+                    CTA) убран; при непустом дне действие показывает нижний CTA.
+                  */}
+                  {!dayHasOrders ? (
                     <EmptyState
                       title="На этот день заказов нет"
                       description={
@@ -398,17 +408,10 @@ function CalendarContent() {
                       onAction={canCreate ? createOrder : undefined}
                     />
                   ) : null}
-                  <View style={styles.state}>
-                    <Button
-                      title="Новый заказ"
-                      onPress={createOrder}
-                      disabled={!canCreate}
-                      fullWidth
-                    />
-                    {!canCreate ? (
-                      <Text style={styles.text}>Создание заказов пока недоступно.</Text>
-                    ) : null}
-                  </View>
+                  {/*
+                    Значимые даты остаются непосредственно перед списком дня
+                    (как и было): это подсказка о выбранной дате.
+                  */}
                   {significantDatesEnabled ? (
                     <CalendarSignificantDates
                       events={significantEvents}
@@ -417,6 +420,19 @@ function CalendarContent() {
                   ) : null}
                 </>
               )}
+            </View>
+          }
+          ListFooterComponent={
+            <View style={styles.footer}>
+              {/*
+                ПЕРЕСМОТР (правка №11, EDIT-16 §4.4): главное действие «Новый
+                заказ» стоит внизу, после списка, — под большим пальцем и не
+                оттесняет данные дня. При пустом дне действие показывает пустое
+                состояние, поэтому одновременно они не показываются.
+              */}
+              {canCreate && dayHasOrders ? (
+                <Button title="Новый заказ" onPress={createOrder} fullWidth />
+              ) : null}
             </View>
           }
         />
@@ -460,11 +476,11 @@ function CalendarOrderRow({
   const balance = useOrderBalance(order.id);
   if (balance === undefined) return null;
   return (
-    <TodayOrderRow
+    <OrderListCard
       order={order}
       balance={balance}
-      today={today}
       context="calendar"
+      today={today}
       onPress={onPress}
     />
   );
@@ -474,8 +490,19 @@ function CalendarOrderRow({
 const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.palette.background },
-    content: { paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.xxl },
-    header: { gap: spacing.md, paddingBottom: spacing.md },
+    /**
+     * ПЕРЕСМОТР (правка №11, EDIT-16 §4.1 + визуальный гейт, Правило 8):
+     * фиксирована только строка заголовка — сетка уехала в прокрутку. Фон и
+     * нижняя граница отделяют шапку от уезжающего контента.
+     */
+    header: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.md,
+      backgroundColor: theme.palette.background,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.palette.border,
+    },
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -497,9 +524,20 @@ const createStyles = (theme: ThemeValue) =>
       borderRadius: radius.sm,
     },
     pressed: { opacity: 0.7 },
+    /** Список дня занимает всё оставшееся под фиксированной шапкой. */
+    list: { flex: 1 },
+    content: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxl },
+    /**
+     * Шапка списка: сетка сверху, ниже — заголовок дня. `paddingBottom` даёт
+     * симметричный отступ строке даты снизу (визуальный гейт, Правило 8):
+     * сверху её отделял `gap`, снизу отступ отсутствовал, и первая карточка
+     * прижималась к тексту.
+     */
+    daySection: { gap: spacing.md, paddingBottom: spacing.md },
     sectionTitle: { color: theme.palette.cocoa900, fontSize: fontSize.subtitle, fontWeight: '600' },
     text: { color: theme.palette.cocoa700, fontSize: fontSize.body },
     state: { gap: spacing.sm },
     loading: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xl },
+    footer: { gap: spacing.md, paddingTop: spacing.md },
     separator: { height: spacing.sm },
   });

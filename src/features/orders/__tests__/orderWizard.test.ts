@@ -432,6 +432,7 @@ describe('черновик редактирования из карточки (�
       note: 'Со свечами',
       reminderEnabled: true,
       reminderDaysBefore: 1,
+      reminderTime: null,
       notificationIds: [],
       createdAt: '2026-12-01T00:00:00.000Z',
       updatedAt: '2026-12-01T00:00:00.000Z',

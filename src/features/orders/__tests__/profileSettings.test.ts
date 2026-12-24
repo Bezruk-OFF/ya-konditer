@@ -18,7 +18,8 @@
  */
 
 import { RepositoryError } from '@/data/repositories/types';
-import type { OrderSummary } from '@/data/repositories/shared';
+import type { CreateOrderInput, OrderFilters, OrderSummary } from '@/data/repositories/shared';
+import type { OrderStatus } from '@/domain/orderStatus';
 import { createTestContext, insertClient } from '@/data/__tests__/support/node-sqlite';
 import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
@@ -60,11 +61,21 @@ function makeStore(ctx: TestContext) {
   return { api, service };
 }
 
+/** Простое создание заказа для проверки состава календарной выборки. */
+function orderInput(clientId: string, dueDate = '2026-12-06'): CreateOrderInput {
+  return {
+    clientId,
+    items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 300_000 }],
+    dueDate,
+    fulfillment: 'pickup',
+  };
+}
+
 /** Сводка заказа на заданную дату выдачи для расчёта представления календаря. */
-function summary(id: string, dueDate: string): OrderSummary {
+function summary(id: string, dueDate: string, status: OrderStatus = 'in_progress'): OrderSummary {
   return {
     id,
-    status: 'in_progress',
+    status,
     clientId: 'c1',
     clientName: 'Мария',
     clientArchived: false,
@@ -120,6 +131,56 @@ describe('ЛК: сохранение настроек без перечитыв�
     expect(state.settings).toEqual(settingsBefore);
     expect(state.dataRevision).toBe(revisionBefore);
     expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
+  });
+});
+
+describe('Календарь (EDIT-16 §3.1–3.2): список дня — все статусы, счётчик — по активным', () => {
+  it('запрос календаря читает все статусы, а не только активные', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api, service } = makeStore(ctx);
+
+    const captured: OrderFilters[] = [];
+    const original = service.orders.list;
+    service.orders.list = (filters) => {
+      captured.push(filters ?? {});
+      return original(filters);
+    };
+
+    await api.loadCalendar('2026-12-06');
+
+    // В запрос уходит фильтр без ограничения по статусу: приходят выданные/отменённые.
+    expect(captured[0]?.statuses).toBeUndefined();
+    expect(captured[0]?.dueFrom).toBe('2026-12-01');
+    expect(captured[0]?.dueTo).toBe('2026-12-31');
+  });
+
+  it('реальный запрос календаря возвращает и активные, и терминальные заказы', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    const active = await api.createOrder(orderInput('c1', '2026-12-06'));
+    const delivered = await api.createOrder(orderInput('c1', '2026-12-06'));
+    await api.loadCalendar('2026-12-06');
+
+    // «Новый» автоматически становится «В работе»; выдаём второй заказ.
+    await api.changeStatus(delivered.id, {
+      to: 'delivered',
+      expectedStatus: 'in_progress',
+      acknowledgedBalance: { paid: 0, due: 300_000 },
+    });
+    await api.loadCalendar('2026-12-06', { force: true });
+
+    const rows = api.selectors.calendarOrders(api.getState(), '2026-12-06');
+    const ids = rows.map((row) => row.id);
+    // Оба заказа дня видны: активный и выданный (не только «В работе»).
+    expect(ids).toContain(active.id);
+    expect(ids).toContain(delivered.id);
+
+    const { dayLoads } = groupCalendarOrders(rows, '2026-12-06', 3);
+    // Счётчик/подсветка — только по активному: выданный не «грузит» день.
+    expect(dayLoads['2026-12-06']).toEqual({ count: 1, freePlaces: 2, category: 'available' });
   });
 });
 

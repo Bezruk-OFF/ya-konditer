@@ -1,4 +1,14 @@
-import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useState } from 'react';
 
 import type { BalanceOrder } from '@/domain/balance';
@@ -26,6 +36,12 @@ import { formatDateTime } from '@/lib/dates';
  * Реализация — обычный `Modal` React Native, чтобы не добавлять зависимость
  * вне объёма подзадачи; поведение (проверка суммы, блокировка на сохранении,
  * отмена без записи) соответствует контракту публичного [`Sheet`](../../../ui/Sheet.tsx:1).
+ *
+ * ПЕРЕСМОТР (EDIT-22, §2.2/§3): реакция на системную клавиатуру приведена в
+ * соответствие [`Sheet`](../../../ui/Sheet.tsx:109) — содержимое обёрнуто в
+ * `KeyboardAvoidingView` + `ScrollView`, а контейнер получил `maxHeight`/
+ * `flexShrink`. Раньше при поднятой клавиатуре окно сдвигалось целиком и верх
+ * формы (заголовок и поле «Сумма») уходил за экран — ввод был не виден.
  */
 
 /** Подписи способов оплаты. */
@@ -107,85 +123,95 @@ function PaymentForm({
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
-      <View style={styles.backdrop}>
+      {/* ПЕРЕСМОТР (EDIT-22): подъём/прокрутка при клавиатуре — образец публичного Sheet. */}
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <View style={styles.sheet}>
-          <Text style={styles.title}>Добавить оплату</Text>
-          <Text style={styles.hint}>
-            Остаток к оплате: {formatKopecks(due)}. Сохраняется фактически полученная сумма.
-          </Text>
-
-          <Text style={styles.label}>Сумма, ₽</Text>
-          <TextInput
-            accessibilityLabel="Сумма оплаты"
-            placeholder="Например, 500"
-            placeholderTextColor={theme.palette.textMuted}
-            value={amount}
-            onChangeText={setAmount}
-            keyboardType="decimal-pad"
-            style={[styles.input, amountInvalid && styles.inputError]}
-            editable={!busy}
-          />
-          {amountInvalid ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {parsed.error}
-            </Text>
-          ) : preview !== null ? (
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={styles.content}
+          >
+            <Text style={styles.title}>Добавить оплату</Text>
             <Text style={styles.hint}>
-              После платежа: остаток {formatKopecks(preview.due)}
-              {preview.overpaid > 0 ? `, переплата ${formatKopecks(preview.overpaid)}` : ''}.
+              Остаток к оплате: {formatKopecks(due)}. Сохраняется фактически полученная сумма.
             </Text>
-          ) : null}
 
-          <Text style={styles.label}>Способ</Text>
-          <View style={styles.methods}>
-            {PAYMENT_METHODS.map((candidate) => (
-              <Pressable
-                key={candidate}
-                accessibilityRole="button"
-                accessibilityState={{ selected: method === candidate }}
-                accessibilityLabel={METHOD_LABELS[candidate]}
-                disabled={busy}
-                onPress={() => setMethod(candidate)}
-                style={[styles.method, method === candidate && styles.methodSelected]}
-              >
-                <Text
-                  style={[styles.methodLabel, method === candidate && styles.methodLabelSelected]}
-                >
-                  {METHOD_LABELS[candidate]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-
-          <Text style={styles.label}>Заметка (необязательно)</Text>
-          <TextInput
-            accessibilityLabel="Заметка к платежу"
-            placeholder="Комментарий"
-            placeholderTextColor={theme.palette.textMuted}
-            value={note}
-            onChangeText={setNote}
-            style={styles.input}
-            editable={!busy}
-          />
-
-          {error !== null && error !== undefined ? (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          ) : null}
-
-          <View style={styles.actions}>
-            <Button title="Сохранить платёж" onPress={save} loading={busy} fullWidth />
-            <Button
-              title="Отмена"
-              variant="secondary"
-              onPress={onClose}
-              disabled={busy}
-              fullWidth
+            <Text style={styles.label}>Сумма, ₽</Text>
+            <TextInput
+              accessibilityLabel="Сумма оплаты"
+              placeholder="Например, 500"
+              placeholderTextColor={theme.palette.textMuted}
+              value={amount}
+              onChangeText={setAmount}
+              keyboardType="decimal-pad"
+              style={[styles.input, amountInvalid && styles.inputError]}
+              editable={!busy}
             />
-          </View>
+            {amountInvalid ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {parsed.error}
+              </Text>
+            ) : preview !== null ? (
+              <Text style={styles.hint}>
+                После платежа: остаток {formatKopecks(preview.due)}
+                {preview.overpaid > 0 ? `, переплата ${formatKopecks(preview.overpaid)}` : ''}.
+              </Text>
+            ) : null}
+
+            <Text style={styles.label}>Способ</Text>
+            <View style={styles.methods}>
+              {PAYMENT_METHODS.map((candidate) => (
+                <Pressable
+                  key={candidate}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: method === candidate }}
+                  accessibilityLabel={METHOD_LABELS[candidate]}
+                  disabled={busy}
+                  onPress={() => setMethod(candidate)}
+                  style={[styles.method, method === candidate && styles.methodSelected]}
+                >
+                  <Text
+                    style={[styles.methodLabel, method === candidate && styles.methodLabelSelected]}
+                  >
+                    {METHOD_LABELS[candidate]}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.label}>Заметка (необязательно)</Text>
+            <TextInput
+              accessibilityLabel="Заметка к платежу"
+              placeholder="Комментарий"
+              placeholderTextColor={theme.palette.textMuted}
+              value={note}
+              onChangeText={setNote}
+              style={styles.input}
+              editable={!busy}
+            />
+
+            {error !== null && error !== undefined ? (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            ) : null}
+
+            <View style={styles.actions}>
+              <Button title="Сохранить платёж" onPress={save} loading={busy} fullWidth />
+              <Button
+                title="Отмена"
+                variant="secondary"
+                onPress={onClose}
+                disabled={busy}
+                fullWidth
+              />
+            </View>
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -208,10 +234,17 @@ const createStyles = (theme: ThemeValue) =>
       justifyContent: 'flex-end',
       backgroundColor: theme.palette.overlay,
     },
+    // ПЕРЕСМОТР (EDIT-22, §3): контейнер ограничен по высоте и может сжиматься,
+    // чтобы при поднятой клавиатуре прокручивалось содержимое, а не вылезала форма.
     sheet: {
+      width: '100%',
+      maxHeight: '91%',
+      flexShrink: 1,
       backgroundColor: theme.palette.background,
       borderTopLeftRadius: radius.lg,
       borderTopRightRadius: radius.lg,
+    },
+    content: {
       padding: spacing.lg,
       paddingBottom: spacing.xxl,
       gap: spacing.sm,

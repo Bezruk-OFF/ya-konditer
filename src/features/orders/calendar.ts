@@ -245,7 +245,15 @@ export function verticalSwipeIntent(
 }
 
 /**
- * Список дня и счётчик используют один набор активных заказов по сроку выдачи.
+ * Список дня и счётчик загрузки разделены (правка №16 EDIT-16, §3.2).
+ *
+ * `ordersByDate` наполняется **всеми** заказами дня по сроку выдачи — «В работе»,
+ * «Выданные», «Отменённые» — чтобы история была видна в списке вместе с работой.
+ * А `dayLoads` считает **только активные** (`isActiveStatus`): выданные и
+ * отменённые не создают ложный «перегруз» и не занимают места дневного лимита.
+ * Формула загрузки остаётся одна — `calculateCalendarDayLoad`; меняется лишь её
+ * вход (число активных заказов дня).
+ *
  * Хронологический порядок месячного запроса сохраняется, деньги не копируются.
  */
 export function groupCalendarOrders(
@@ -264,12 +272,15 @@ export function groupCalendarOrders(
     ordersByDate[addDaysToDateOnly(first, offset)] = [];
   }
 
+  // Список дня — все статусы: работа и история в одном хронологическом порядке.
   for (const order of rows) {
-    if (isActiveStatus(order.status)) ordersByDate[order.dueDate]?.push(order);
+    ordersByDate[order.dueDate]?.push(order);
   }
 
+  // Счётчик и подсветка — только по активным: терминальные статусы «не грузят» день.
   for (const [date, orders] of Object.entries(ordersByDate)) {
-    dayLoads[date] = calculateCalendarDayLoad(orders.length, limit, limitEnabled);
+    const activeCount = orders.filter((order) => isActiveStatus(order.status)).length;
+    dayLoads[date] = calculateCalendarDayLoad(activeCount, limit, limitEnabled);
   }
 
   return { ordersByDate, dayLoads };

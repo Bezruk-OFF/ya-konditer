@@ -48,9 +48,11 @@ import { useThemedStyles } from '@/ui/useThemedStyles';
  *    а заменено: содержимое легенды перенесено ВНУТРЬ секции «Дневной лимит» и
  *    присоединено внизу блока — сразу под переключателем «Показывать лимит в
  *    календаре». Отдельной секции «Обозначения загрузки» больше нет. Оба варианта
- *    R1 сохранены структурно: тот же компонент [`CalendarLoadLegend`] стоит здесь
- *    в полном виде (`variant="full"`), а компактный «вариант 2» по-прежнему
- *    показывается под сеткой календаря по [`LOAD_LEGEND_ON_CALENDAR`].
+ *    Оба варианта R1 сохранены структурно: тот же компонент [`CalendarLoadLegend`]
+ *    стоит здесь в полном виде (`variant="full"`), а компактный «вариант 2»
+ *    по-прежнему показывается под сеткой календаря по [`LOAD_LEGEND_ON_CALENDAR`].
+ *    **ПЕРЕСМОТР (правка №11, EDIT-16 §4.2 + визуальный гейт):** с сетки убрана
+ *    только подсказка «Под датой…»; сама легенда оставлена.
  *    Видимость — по значению `daily_order_limit_enabled` (B5): легенда скрыта,
  *    когда лимит выключен, и появляется, когда включён.
  *
@@ -104,7 +106,7 @@ export default function CalendarSettingsScreen() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
         <ScrollView contentContainerStyle={styles.content}>
           <Text accessibilityRole="header" style={styles.title}>
             Настройки календаря
@@ -132,7 +134,7 @@ function CalendarSettingsContent() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.headerRow}>
           <Button title="Назад" variant="ghost" onPress={goBack} />
@@ -548,11 +550,19 @@ function LimitHintsSection({ settings }: { settings: ReturnType<typeof useSettin
  * переключателем «Показывать лимит в календаре» (см. [`DailyLimitSection`]).
  * «Вариант 2» (компактная легенда под сеткой) сохранён в
  * [`CalendarMonth`](../features/orders/components/CalendarMonth.tsx:1) и
- * включается одним значением `LOAD_LEGEND_ON_CALENDAR`. Структура R1 «один
- * компонент, две точки показа» не изменилась — изменилось только место вызова.
+ * включается одним значением `LOAD_LEGEND_ON_CALENDAR`.
+ *
+ * **ПЕРЕСМОТР (правка №11, EDIT-16 §4.2 + визуальный гейт).** С сетки календаря
+ * убрана только подсказка «Под датой…»; компактная легенда возвращена вниз
+ * календаря по просьбе заказчика. Развилка R1 (EDIT-7) не переоткрывается:
+ * структура «один компонент, две точки показа» сохранена.
  */
 
-/** Кнопка стрелки месяца: та же форма, что у стрелок недели в сетке календаря. */
+/**
+ * Кнопка стрелки месяца. ПЕРЕСМОТР (правка №11, EDIT-16 §4.6): стрелки `‹ ›`
+ * недели в сетке календаря удалены, поэтому форма кнопки больше не «повторяет»
+ * их — это самостоятельный элемент навигации по месяцам в настройках.
+ */
 function MonthNavButton({
   label,
   glyph,

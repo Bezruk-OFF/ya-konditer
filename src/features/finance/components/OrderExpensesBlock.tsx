@@ -14,16 +14,15 @@
  * расходы — другие категории.
  */
 
+import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { formatKopecks } from '@/domain/money';
 import { formatShortDate } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
-import { Button } from '@/ui/Button';
-import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
-import type { ThemeValue } from '@/ui/ThemeProvider';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
+import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import type { ExpenseView } from '@/data/repositories/expenses';
@@ -31,12 +30,7 @@ import type { ExpenseView } from '@/data/repositories/expenses';
 import { useOrderExpenses, useSaveExpense } from '../hooks';
 import type { OrderExpensesSource } from '../hooks';
 import { parseExpenseDraft, type ExpenseDraft } from '../expenseDraft';
-import {
-  expenseCategoryLabel,
-  ORDER_EXPENSES_NOTE,
-  ORDER_PROFIT_NOTE,
-  orderExpenseLines,
-} from '../financeView';
+import { expenseCategoryLabel, orderExpenseLines } from '../financeView';
 import { ExpenseFormSheet } from './ExpenseFormSheet';
 import { MoneyLineRow } from './MoneyLineRow';
 
@@ -50,6 +44,7 @@ export type OrderExpensesBlockProps = {
 export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBlockProps) {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
   const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
   // Хук читает закэшированные затраты заказа и считает чистую модель.
   const { model, settled, isLoading } = useOrderExpenses(orderId, source, today);
   const save = useSaveExpense();
@@ -121,19 +116,36 @@ export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBloc
     ]);
   };
 
+  // EDIT-19 §1, п. 7–8: «Дополнительные затраты заказа» и «Чистая прибыль» —
+  // два визуальных блока. Модель [`orderExpenseLines()`](../financeView.ts:894)
+  // НЕ меняется (её ключи и порядок покрыты тестами): строки делятся на уровне
+  // рендера, а подсказки снимаются здесь же (EDIT-19 §3, п. 5–6).
+  const lines = orderExpenseLines(model);
+  const costLines = lines.filter((line) => line.key !== 'tax' && line.key !== 'net-profit');
+  const profitLines = lines.filter((line) => line.key === 'tax' || line.key === 'net-profit');
+
   return (
     <View style={styles.block}>
-      <Text style={styles.blockTitle}>Затраты заказа</Text>
-      <Text style={styles.note}>{ORDER_EXPENSES_NOTE}</Text>
+      {/* Заголовок и компактная кнопка-иконка добавления в одной строке (EDIT-19 гейт). */}
+      <View style={styles.blockHeader}>
+        <Text style={styles.blockTitle}>Дополнительные затраты заказа</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Добавить затрату"
+          accessibilityHint="Упаковка, декор или доставка по заказу"
+          disabled={save.busy}
+          hitSlop={hitSlopSize / 4}
+          onPress={openAdd}
+          style={({ pressed }) => [styles.addButton, pressed && styles.pressedAction]}
+        >
+          <Ionicons name="add" size={fontSize.title} color={theme.palette.cocoa900} />
+        </Pressable>
+      </View>
 
+      {/* Подсказки пустого состояния убраны по просьбе заказчика (EDIT-19 гейт). */}
       {isLoading && !settled ? (
         <Text style={styles.meta}>Загружаем затраты…</Text>
-      ) : model.rows.length === 0 ? (
-        <EmptyState
-          title="Затрат по заказу пока нет"
-          description="Добавьте упаковку, декор или доставку — они войдут в полную себестоимость заказа и в прибыль периода."
-        />
-      ) : (
+      ) : model.rows.length === 0 ? null : (
         <View style={styles.list}>
           {model.rows.map((row) => (
             <View key={row.id} style={styles.row}>
@@ -169,20 +181,17 @@ export function OrderExpensesBlock({ orderId, source, today }: OrderExpensesBloc
       )}
 
       <View style={styles.lines}>
-        {orderExpenseLines(model).map((line) => (
-          <MoneyLineRow key={line.key} line={line} />
+        {costLines.map((line) => (
+          <MoneyLineRow key={line.key} line={{ ...line, hint: undefined }} />
         ))}
-        {/* Промежуточный расчёт налога и предварительной прибыли — справка, не факт. */}
-        <Text style={styles.profitNote}>{ORDER_PROFIT_NOTE}</Text>
       </View>
 
-      <Button
-        title="Добавить затрату"
-        variant="secondary"
-        onPress={openAdd}
-        style={styles.add}
-        disabled={save.busy}
-      />
+      {/* Чистая прибыль — без заголовка, строки по центру (EDIT-19 гейт). */}
+      <View style={styles.profitBlock}>
+        {profitLines.map((line) => (
+          <MoneyLineRow key={line.key} line={{ ...line, hint: undefined }} align="center" />
+        ))}
+      </View>
 
       <ExpenseFormSheet
         visible={formOpen}
@@ -213,8 +222,13 @@ const createStyles = (theme: ThemeValue) =>
       borderTopColor: theme.palette.border,
       gap: spacing.xs,
     },
+    blockHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
     blockTitle: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
-    note: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
     meta: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
     list: { marginTop: spacing.sm, gap: spacing.sm },
     row: {
@@ -235,11 +249,20 @@ const createStyles = (theme: ThemeValue) =>
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.palette.border,
     },
-    profitNote: {
-      marginTop: spacing.xs,
-      fontSize: fontSize.caption,
-      color: theme.palette.textMuted,
-      lineHeight: 16,
+    profitBlock: {
+      marginTop: spacing.lg,
+      paddingTop: spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.palette.border,
     },
-    add: { marginTop: spacing.md },
+    // Кнопка-иконка с контрастным фоном: заметнее, зона нажатия — `hitSlopSize`.
+    addButton: {
+      minHeight: hitSlopSize,
+      minWidth: hitSlopSize,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.pill,
+      backgroundColor: theme.palette.caramelSoft,
+    },
+    pressedAction: { opacity: 0.7 },
   });

@@ -22,6 +22,7 @@ function makeOrder(overrides: Partial<OrderReminderOrder> = {}): OrderReminderOr
     status: 'in_progress',
     dueDate: '2026-12-15',
     dueTime: null,
+    reminderTime: null,
     reminderEnabled: true,
     reminderDaysBefore: 1,
     clientName: 'Мария',
@@ -120,7 +121,10 @@ describe('напоминания заказа: прошедшее время', (
 });
 
 describe('напоминания заказа: момент показа', () => {
-  it('без due_time использует 9:00 местного времени для advance', () => {
+  it('без due_time использует 12:00 местного времени (DEFAULT_REMINDER_HOUR)', () => {
+    // Правка №15 (EDIT-20): дефолт сменился с 9:00 на 12:00.
+    expect(DEFAULT_REMINDER_HOUR).toBe(12);
+
     const [advance] = orderReminders(makeOrder(), OPTIONS);
 
     expect(advance?.moment.getHours()).toBe(DEFAULT_REMINDER_HOUR);
@@ -135,14 +139,14 @@ describe('напоминания заказа: момент показа', () =>
     expect(dueDay?.moment).toEqual(new Date(2026, 11, 15, 14, 30, 0, 0));
   });
 
-  it('advance игнорирует due_time и показывается в 9:00', () => {
+  it('advance игнорирует due_time и показывается в дефолтном часе', () => {
     const [advance] = orderReminders(makeOrder({ dueTime: '18:45' }), OPTIONS);
 
     expect(advance?.kind).toBe('advance');
     expect(advance?.moment).toEqual(new Date(2026, 11, 14, DEFAULT_REMINDER_HOUR, 0, 0, 0));
   });
 
-  it('некорректное due_time не ломает расчёт — берётся 9:00', () => {
+  it('некорректное due_time не ломает расчёт — берётся дефолтный час', () => {
     const reminders = orderReminders(makeOrder({ dueTime: '25:99' }), OPTIONS);
     const dueDay = reminders.find((reminder) => reminder.kind === 'due_day');
 
@@ -153,6 +157,37 @@ describe('напоминания заказа: момент показа', () =>
     const [advance] = orderReminders(makeOrder(), { today: TODAY, hour: 8 });
 
     expect(advance?.moment.getHours()).toBe(8);
+  });
+
+  it('время напоминания заказа задаёт час для advance (правка №15, EDIT-20)', () => {
+    const [advance] = orderReminders(makeOrder({ reminderTime: '15:30' }), OPTIONS);
+
+    expect(advance?.kind).toBe('advance');
+    expect(advance?.moment).toEqual(new Date(2026, 11, 14, 15, 30, 0, 0));
+  });
+
+  it('время напоминания заказа задаёт час для дня выдачи без due_time', () => {
+    const reminders = orderReminders(makeOrder({ reminderTime: '08:15' }), OPTIONS);
+    const dueDay = reminders.find((reminder) => reminder.kind === 'due_day');
+
+    expect(dueDay?.moment).toEqual(new Date(2026, 11, 15, 8, 15, 0, 0));
+  });
+
+  it('валидный due_time приоритетнее времени напоминания для дня выдачи', () => {
+    // Решение этапа 6 не переоткрывается: выдача показывается во время выдачи.
+    const reminders = orderReminders(
+      makeOrder({ dueTime: '14:30', reminderTime: '09:00' }),
+      OPTIONS,
+    );
+    const dueDay = reminders.find((reminder) => reminder.kind === 'due_day');
+
+    expect(dueDay?.moment).toEqual(new Date(2026, 11, 15, 14, 30, 0, 0));
+  });
+
+  it('невалидное время напоминания не ломает расчёт — берётся дефолт', () => {
+    const [advance] = orderReminders(makeOrder({ reminderTime: '25:99' }), OPTIONS);
+
+    expect(advance?.moment).toEqual(new Date(2026, 11, 14, DEFAULT_REMINDER_HOUR, 0, 0, 0));
   });
 
   it('orderReminderMoment отдаёт локальный Date и null для неподходящего вида', () => {

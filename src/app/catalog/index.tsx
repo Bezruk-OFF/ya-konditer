@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import type { CatalogFilters, CatalogSort, CatalogStatus } from '@/data/repositories/products';
@@ -30,7 +30,7 @@ import { Card } from '@/ui/Card';
 import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
 import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 
@@ -55,8 +55,6 @@ import { useThemedStyles } from '@/ui/useThemedStyles';
 
 const PRODUCT_DETAIL_ROUTE = '/catalog/[id]';
 const NEW_PRODUCT_ROUTE = '/catalog/new';
-/** Справочник ингредиентов — соседний раздел; вход из шапки каталога (§7.2). */
-const INGREDIENTS_ROUTE = '/ingredients';
 /** Управление категориями — соседний маршрут стека каталога (§8.2 EDIT-10). */
 const CATEGORIES_ROUTE = '/catalog/categories';
 const SEARCH_DEBOUNCE_MS = 300;
@@ -96,11 +94,16 @@ export default function CatalogScreen() {
 function CatalogContent() {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказка поиска — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
+  /*
+    ПЕРЕСМОТР (правка №19, EDIT-24 §3.3). FAB позиционируется от низа окна, поэтому
+    нижний inset прибавляется к `bottom` вручную (единый приём — `edges` для
+    элементов в потоке, `useSafeAreaInsets().bottom` для absolute-элементов).
+  */
+  const insets = useSafeAreaInsets();
   const theme = useTheme();
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, PRODUCT_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_PRODUCT_ROUTE);
-  const canOpenIngredients = hasRoute(sitemap, INGREDIENTS_ROUTE);
   const canOpenCategories = hasRoute(sitemap, CATEGORIES_ROUTE);
 
   // Поле поиска живёт в локальном состоянии, а в кэш строка попадает с
@@ -157,9 +160,17 @@ function CatalogContent() {
   const isUpdating = isStale && rows.length > 0;
   const searching = query.trim() !== '';
 
+  // ПЕРЕСМОТР (правка №19, EDIT-24 §3.3). Нижний край в `edges` не задаётся:
+  // единственный нижний элемент — absolute-FAB, он учитывает inset сам
+  // (`bottom: spacing.lg + insets.bottom`); `'bottom'` в `edges` сдвинул бы
+  // padding-контейнер и дал FAB двойной отступ.
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <View style={styles.panel}>
+        {/*
+          §3.2 (EDIT-18, визуальный гейт): «Ингредиенты» убраны из каталога и
+          перенесены на экран «Сегодня». Здесь остаётся «Назад».
+        */}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Назад"
@@ -182,16 +193,6 @@ function CatalogContent() {
                 onPress={() => router.push(CATEGORIES_ROUTE as Href)}
               >
                 <Text style={styles.headerLink}>Категории</Text>
-              </Pressable>
-            ) : null}
-            {canOpenIngredients ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Открыть справочник ингредиентов"
-                hitSlop={8}
-                onPress={() => router.push(INGREDIENTS_ROUTE as Href)}
-              >
-                <Text style={styles.headerLink}>Ингредиенты</Text>
               </Pressable>
             ) : null}
             {filtersActive ? (
@@ -311,7 +312,7 @@ function CatalogContent() {
       />
 
       {canCreate ? (
-        <View style={styles.fab}>
+        <View style={[styles.fab, { bottom: spacing.lg + insets.bottom }]}>
           <Button title="Добавить изделие" fullWidth onPress={createProduct} />
         </View>
       ) : null}
@@ -446,7 +447,7 @@ const createStyles = (theme: ThemeValue) =>
     },
     title: { color: theme.palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
     back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
-    backButton: { minHeight: 44, justifyContent: 'center', alignItems: 'flex-start' },
+    backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
     reset: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
     headerLink: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.caramel },
     titleActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
@@ -480,6 +481,7 @@ const createStyles = (theme: ThemeValue) =>
       textAlign: 'center',
       paddingTop: spacing.md,
     },
+    /** Правка №19 (EDIT-24 §3.3): `bottom` считается на месте с нижним inset. */
     fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
     sheetList: { gap: spacing.sm },
     sheetScroll: { maxHeight: 360 },

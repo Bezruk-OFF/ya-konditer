@@ -593,6 +593,12 @@ export const orders = sqliteTable(
      * Целое ≥ 0; `0` — только день выдачи. Дефолт `1` сохраняет «за день».
      */
     reminderDaysBefore: integer('reminder_days_before').notNull().default(1),
+    /**
+     * Время напоминания `HH:mm` (правка №15, EDIT-20). Per-order: задаётся
+     * в карточке заказа. `null` — использовать дефолт домена (12:00). Хранится
+     * строкой времени, как `due_time`; час/минуты разбираются доменом, а не UI.
+     */
+    reminderTime: text('reminder_time'),
     /** [premium] UUID. Нужны, чтобы отменять уведомления при смене срока. */
     notificationIds: text('notification_ids', { mode: 'json' })
       .$type<string[]>()

@@ -62,6 +62,7 @@ function detailToRow(detail: OrderDetail): OrderReminderRow {
     clientName: detail.client?.name ?? '',
     reminderEnabled: detail.reminderEnabled,
     reminderDaysBefore: detail.reminderDaysBefore,
+    reminderTime: detail.reminderTime,
     notificationIds: detail.notificationIds,
   };
 }

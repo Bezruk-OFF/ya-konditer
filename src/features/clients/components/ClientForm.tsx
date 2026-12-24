@@ -369,7 +369,7 @@ export function ClientForm({ clientId, onSaved, onLeave }: ClientFormProps) {
   const notFound = clientId !== null && hydrated && settled && detail === undefined && !isError;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <Stack.Screen options={{ gestureEnabled: false }} />
       <KeyboardAvoidingView
         style={styles.keyboard}

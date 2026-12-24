@@ -18,6 +18,7 @@ const bundle: {
     { idx: 8, when: 1797567099312, tag: "0008_order_reminder_per_order", breakpoints: true },
     { idx: 9, when: 1797966833822, tag: "0009_recipe_item_pack_snapshot", breakpoints: true },
     { idx: 10, when: 1797995975937, tag: "0010_calendar_holidays", breakpoints: true },
+    { idx: 11, when: 1798126635797, tag: "0011_order_reminder_time", breakpoints: true },
     ],
   },
   migrations: {
@@ -32,6 +33,7 @@ const bundle: {
   "m0008": "-- Per-order настройки напоминаний о сроках заказа (правка №6).\r\n--\r\n-- Две аддитивные колонки; существующие заказы получают дефолты без backfill:\r\n-- `reminder_enabled = true` и `reminder_days_before = 1` воспроизводят прежнее\r\n-- поведение «за день и в день выдачи». Глобальный ключ `order_reminders_enabled`\r\n-- удаляется из реестра настроек без DDL; его строка в БД игнорируется.\r\nALTER TABLE `orders` ADD `reminder_enabled` integer DEFAULT true NOT NULL;--> statement-breakpoint\r\nALTER TABLE `orders` ADD `reminder_days_before` integer DEFAULT 1 NOT NULL;\r\n",
   "m0009": "-- Снимок стоимости строки рецепта как пара «цена упаковки + размер упаковки»\n-- (правка №1 EDIT-6). Добавляем две колонки и заполняем их из ТЕКУЩИХ\n-- pack_price/pack_size ингредиента так, чтобы прежняя себестоимость строки\n-- сохранилась: price_snapshot = round(pack_price / pack_size), поэтому\n-- pack_price_snapshot = round(price_snapshot × pack_size) воспроизводит\n-- прежнюю строку. price_snapshot остаётся legacy-архивом.\nALTER TABLE `recipe_items` ADD `pack_price_snapshot` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE `recipe_items` ADD `pack_size_snapshot` real DEFAULT 1 NOT NULL;--> statement-breakpoint\nUPDATE `recipe_items`\nSET `pack_size_snapshot` = COALESCE(\n  (\n    SELECT `ingredients`.`pack_size`\n    FROM `ingredients`\n    WHERE `ingredients`.`id` = `recipe_items`.`ingredient_id`\n  ),\n  1\n);--> statement-breakpoint\nUPDATE `recipe_items`\nSET `pack_price_snapshot` = CAST(ROUND(`price_snapshot` * `pack_size_snapshot`) AS INTEGER);\n",
   "m0010": "CREATE TABLE `calendar_holidays` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`date` text NOT NULL,\n\t`note` text,\n\t`created_at` text NOT NULL,\n\t`updated_at` text NOT NULL\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `idx_calendar_holidays_date` ON `calendar_holidays` (`date`);",
+  "m0011": "-- Время напоминания о сроке заказа (правка №15, EDIT-20).\r\n--\r\n-- Аддитивная nullable-колонка; существующие заказы получают NULL — домен\r\n-- подставляет дефолт 12:00. Backfill не выполняется: NULL однозначен и\r\n-- означает «использовать дефолт», как отсутствие ключа настройки.\r\nALTER TABLE `orders` ADD `reminder_time` text;\r\n",
   },
 };
 

@@ -40,7 +40,7 @@ export default function ClientScreen() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <Text accessibilityRole="header" style={styles.title}>
             Клиент
@@ -129,8 +129,12 @@ function ClientContent() {
   const isUpdating = detail !== undefined && (isStale || isLoading);
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
+        {/*
+          §3.1 (EDIT-18, визуальный гейт): заголовок «Клиент» убран из карточки —
+          название экрана не дублируется над содержимым. Остаётся «Назад».
+        */}
         <View style={styles.header}>
           <Text
             accessibilityRole="button"
@@ -139,9 +143,6 @@ function ClientContent() {
             style={styles.back}
           >
             Назад
-          </Text>
-          <Text accessibilityRole="header" style={styles.title}>
-            Клиент
           </Text>
         </View>
 

@@ -2,7 +2,7 @@ import { FlashList } from '@shopify/flash-list';
 import { router, useSitemap, type Href } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import type {
@@ -25,7 +25,7 @@ import { Card } from '@/ui/Card';
 import { Chip } from '@/ui/Chip';
 import { EmptyState } from '@/ui/EmptyState';
 import { Sheet } from '@/ui/Sheet';
-import { fontSize, radius, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
 import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 
@@ -84,6 +84,12 @@ export default function IngredientsScreen() {
 function IngredientsContent() {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказка поиска — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
+  /*
+    ПЕРЕСМОТР (правка №19, EDIT-24 §3.3). FAB позиционируется от низа окна, поэтому
+    нижний inset прибавляется к `bottom` вручную (единый приём — `edges` для
+    элементов в потоке, `useSafeAreaInsets().bottom` для absolute-элементов).
+  */
+  const insets = useSafeAreaInsets();
   const theme = useTheme();
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, DETAIL_ROUTE);
@@ -137,9 +143,17 @@ function IngredientsContent() {
   const isUpdating = isStale && rows.length > 0;
   const searching = query.trim() !== '';
 
+  // ПЕРЕСМОТР (правка №19, EDIT-24 §3.3). Здесь нижний край в `edges` НЕ
+  // добавляется: единственный нижний элемент — absolute-FAB, он учитывает
+  // inset сам (`bottom: spacing.lg + insets.bottom`), а `'bottom'` в `edges`
+  // дал бы ему двойной отступ.
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <View style={styles.panel}>
+        {/*
+          §3.2 (EDIT-18, визуальный гейт): «Назад» — отдельной строкой, заголовок
+          «Ингредиенты» — строкой ниже. Так пожелал заказчик на проверке.
+        */}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Назад"
@@ -263,7 +277,7 @@ function IngredientsContent() {
       />
 
       {canCreate ? (
-        <View style={styles.fab}>
+        <View style={[styles.fab, { bottom: spacing.lg + insets.bottom }]}>
           <Button title="Добавить ингредиент" fullWidth onPress={createIngredient} />
         </View>
       ) : null}
@@ -349,7 +363,7 @@ const createStyles = (theme: ThemeValue) =>
     },
     title: { color: theme.palette.cocoa900, fontSize: fontSize.display, fontWeight: '700' },
     back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
-    backButton: { minHeight: 44, justifyContent: 'center', alignItems: 'flex-start' },
+    backButton: { minHeight: hitSlopSize, justifyContent: 'center', alignItems: 'flex-start' },
     reset: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
     input: {
       backgroundColor: theme.palette.surface,
@@ -381,6 +395,7 @@ const createStyles = (theme: ThemeValue) =>
       textAlign: 'center',
       paddingTop: spacing.md,
     },
+    /** Правка №19 (EDIT-24 §3.3): `bottom` считается на месте с нижним inset. */
     fab: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
     sheetList: { gap: spacing.sm },
     sheetOption: {

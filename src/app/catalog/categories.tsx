@@ -66,7 +66,7 @@ export default function CatalogCategoriesScreen() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.panel}>
           <Text accessibilityRole="header" style={styles.title}>
             Категории
@@ -208,7 +208,7 @@ function CategoriesContent() {
   const isUpdating = isStale && rows.length > 0;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.panel}>
         <Text
           accessibilityRole="button"

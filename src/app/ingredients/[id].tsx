@@ -68,7 +68,7 @@ export default function IngredientScreen() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <Text accessibilityRole="header" style={styles.title}>
             Ингредиент
@@ -175,7 +175,7 @@ function IngredientContent() {
 
   if (id === null) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <EmptyState
             title="Ингредиент не выбран"
@@ -192,8 +192,13 @@ function IngredientContent() {
     pending === null ? null : baseUnitPriceKopecks(pending.next.packPrice, pending.next.packSize);
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
+        {/*
+          §3.1 (EDIT-18, визуальный гейт): заголовок «Ингредиент» убран из
+          карточки — название видно по содержимому, дублировать не нужно.
+          Остаётся «Назад».
+        */}
         <View style={styles.header}>
           <Pressable
             accessibilityRole="button"
@@ -204,9 +209,6 @@ function IngredientContent() {
           >
             <Text style={styles.back}>Назад</Text>
           </Pressable>
-          <Text accessibilityRole="header" style={styles.title}>
-            Ингредиент
-          </Text>
         </View>
 
         {isUpdating ? (

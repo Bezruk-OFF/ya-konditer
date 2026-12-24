@@ -62,6 +62,20 @@ const timeOfDay = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Время должно быть в формате HH:mm' });
 
+/**
+ * Необязательное время напоминания `HH:mm` (правка №15 EDIT-20). Пусто/`null`
+ * после обрезки нормализуется в `null` — «использовать дефолт домена 12:00»;
+ * невалидный формат отклоняется; отсутствие ключа — «не менять/не задавать».
+ */
+const reminderTimeField = z
+  .union([z.string(), z.null()])
+  .transform((value) => {
+    if (value === null) return null;
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  .pipe(timeOfDay.nullable());
+
 /** Момент времени ISO-8601 UTC. */
 const isoDateTime = z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
   message: 'Момент времени должен быть в формате ISO-8601',
@@ -151,6 +165,11 @@ export const createOrderSchema = z
      */
     reason: nullableText.nullish(),
     note: z.string().nullish(),
+    /**
+     * Время напоминания `HH:mm` (правка №15 EDIT-20); отсутствие — не задано
+     * (домен подставит дефолт 12:00). Новый заказ напоминание не включает.
+     */
+    reminderTime: reminderTimeField.optional(),
     prepayment: addPaymentSchema.nullish(),
   })
   .superRefine((value, ctx) => {
@@ -230,6 +249,8 @@ export const updateOrderSchema = z.object({
     .int()
     .min(0, { message: 'Дней до напоминания не может быть отрицательным' })
     .optional(),
+  /** Время напоминания `HH:mm` (правка №15 EDIT-20); отсутствие — не менять. */
+  reminderTime: reminderTimeField.optional(),
 });
 
 /** Вход смены статуса. */

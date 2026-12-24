@@ -1145,7 +1145,7 @@ describe('этап 6: идентификаторы напоминаний', () =
       dueTime: '14:00',
       fulfillment: 'pickup',
     });
-    await ctx.orders.update(active.id, { reminderDaysBefore: 3 });
+    await ctx.orders.update(active.id, { reminderDaysBefore: 3, reminderTime: '15:30' });
     await ctx.orders.setNotificationIds(active.id, ['n-1', 'n-0']);
 
     const rows = await ctx.orders.listForReminders();
@@ -1158,6 +1158,7 @@ describe('этап 6: идентификаторы напоминаний', () =
       clientName: 'Мария Петрова',
       reminderEnabled: false,
       reminderDaysBefore: 1,
+      reminderTime: null,
     });
 
     expect(byId.get(active.id)).toMatchObject({
@@ -1167,6 +1168,7 @@ describe('этап 6: идентификаторы напоминаний', () =
       clientName: 'Анна Смирнова',
       reminderEnabled: false,
       reminderDaysBefore: 3,
+      reminderTime: '15:30',
       notificationIds: ['n-1', 'n-0'],
     });
 
@@ -1484,6 +1486,49 @@ describe('редактирование заказа (правка №1)', () => 
     expect(updated.costSnapshot).toBe(before?.costSnapshot);
     expect(updated.completedAt).toBe(before?.completedAt);
     expect(updated.payments).toEqual(before?.payments);
+
+    ctx.close();
+  });
+
+  it('пишет время напоминания (правка №15 EDIT-20), не трогая суммы и снимки', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+    const before = await ctx.orders.getById(order.id);
+
+    // Новый заказ напоминание не включает и времени не имеет (дефолт 12:00).
+    expect(before?.reminderTime).toBeNull();
+
+    const updated = await ctx.orders.update(order.id, { reminderTime: '15:30' });
+
+    expect(updated.reminderTime).toBe('15:30');
+    // Время напоминания не влияет на деньги и снимки.
+    expect(updated.totalAmount).toBe(before?.totalAmount);
+    expect(updated.itemsAmount).toBe(before?.itemsAmount);
+    expect(updated.costSnapshot).toBe(before?.costSnapshot);
+    expect(updated.payments).toEqual(before?.payments);
+
+    ctx.close();
+  });
+
+  it('пустое время напоминания нормализуется в NULL (дефолт 12:00)', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    await ctx.orders.update(order.id, { reminderTime: '15:30' });
+    const cleared = await ctx.orders.update(order.id, { reminderTime: '' });
+
+    expect(cleared.reminderTime).toBeNull();
+
+    ctx.close();
+  });
+
+  it('невалидное время напоминания отклоняется схемой', async () => {
+    const ctx = createTestContext();
+    const { order } = await seedOrder(ctx);
+
+    await expect(ctx.orders.update(order.id, { reminderTime: '25:99' })).rejects.toMatchObject({
+      code: 'validation',
+    });
 
     ctx.close();
   });

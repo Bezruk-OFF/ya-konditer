@@ -34,6 +34,7 @@ import {
   LabeledChoices,
   WizardError,
   WizardHint,
+  WizardNotice,
   WizardSection,
 } from './WizardFields';
 
@@ -232,9 +233,6 @@ export function WizardItemsStep({
           </WizardSection>
         );
       })}
-      <WizardSection title="Предварительная сумма">
-        <AmountRow label="Позиции" value={amounts.itemsAmount} emphasis />
-      </WizardSection>
       <SheetTriggerContext.Provider value={trigger}>
         <WizardProductSheet
           visible={productOpen}
@@ -304,11 +302,11 @@ export function WizardDetailsStep({
           не блокируется, `evaluateOrderDraft` не меняется.
         */}
         {isHoliday ? (
-          <WizardHint>
+          <WizardNotice>
             {holidayLabel
               ? `${holidayLabel} — выходной день. Заказ всё равно можно сохранить.`
               : 'Дата на выходном дне. Заказ всё равно можно сохранить.'}
-          </WizardHint>
+          </WizardNotice>
         ) : null}
         <DraftTimeField
           name="dueTime"

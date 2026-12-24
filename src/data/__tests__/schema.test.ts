@@ -284,6 +284,7 @@ describe('колонки из раздела 6 плана', () => {
       'reason',
       'reminder_enabled',
       'reminder_days_before',
+      'reminder_time',
       'notification_ids',
     ],
     order_items: ['id', 'order_id', 'product_id', 'name', 'qty', 'unit_price', 'unit_cost'],
@@ -597,6 +598,16 @@ describe('настройки', () => {
     expect(types.get('reminder_days_before')).toBe('SQLiteInteger');
     expect(days?.notNull).toBe(true);
     expect(days?.default).toBe(1);
+  });
+
+  it('orders.reminder_time — необязательная текстовая колонка (правка №15, EDIT-20)', () => {
+    const config = getTableConfig(orders);
+    const types = new Map(config.columns.map((column) => [column.name, column.columnType]));
+    const reminderTime = config.columns.find((column) => column.name === 'reminder_time');
+
+    expect(types.get('reminder_time')).toBe('SQLiteText');
+    // `null` = «использовать дефолт домена 12:00» (без backfill).
+    expect(reminderTime?.notNull).toBe(false);
   });
 
   it('orders.notification_ids остаётся JSON-массивом и обязательным', () => {

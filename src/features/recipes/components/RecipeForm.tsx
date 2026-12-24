@@ -218,7 +218,7 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
   const title = recipe?.productName ?? productName;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <KeyboardAvoidingView
         style={styles.keyboard}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}

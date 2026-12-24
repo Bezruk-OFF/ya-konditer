@@ -139,6 +139,23 @@ export function WizardHint({ children }: { children: ReactNode }) {
   return <Text style={styles.hint}>{children}</Text>;
 }
 
+/**
+ * Акцентное сообщение мастера (EDIT-21 §3.3): важная, но не блокирующая
+ * подсказка — фон `warningSoft` с текстом `warning`. Используется для
+ * предупреждения о выходном дне; сохранение заказа не блокируется.
+ */
+export function WizardNotice({ children }: { children: ReactNode }) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={styles.notice}>
+      <Text accessibilityLiveRegion="polite" style={styles.noticeText}>
+        {children}
+      </Text>
+    </View>
+  );
+}
+
 export function LabeledChoices<T extends string>({
   label,
   options,
@@ -259,6 +276,14 @@ const createStyles = (theme: ThemeValue) =>
     label: { color: theme.palette.cocoa900, fontWeight: '600', fontSize: fontSize.small },
     hint: { color: theme.palette.cocoa700, fontSize: fontSize.small },
     error: { color: theme.palette.danger, fontSize: fontSize.small },
+    // EDIT-21 §3.3: акцентная подсказка о выходном дне (не блокирует сохранение).
+    notice: {
+      backgroundColor: theme.palette.warningSoft,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    noticeText: { color: theme.palette.warning, fontSize: fontSize.small, fontWeight: '600' },
     group: { gap: spacing.sm },
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     choice: {

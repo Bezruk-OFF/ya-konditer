@@ -3,8 +3,8 @@
  *
  * Проверяется чистый модуль [`ordersList`](../ordersList.ts) и состояние
  * вкладки [`ordersListState`](../ordersListState.ts): рабочий набор статусов,
- * включительный период, сочетание фильтров, сортировка от ранних к поздним,
- * сброс и сохранение фильтров. Экрану остаётся только вёрстка.
+ * включительный период, сочетание фильтров, сортировка от новых к старым
+ * (§2 EDIT-23), сброс и сохранение фильтров. Экрану остаётся только вёрстка.
  */
 
 import { ORDER_STATUSES, SIMPLE_VISIBLE_STATUSES, isOrderStatus } from '@/domain/orderStatus';
@@ -31,9 +31,9 @@ describe('«Заказы»: фильтры', () => {
     expect(filters.dueFrom).toBeUndefined();
     expect(filters.dueTo).toBeUndefined();
     expect(filters.query).toBeUndefined();
-    // Список «Заказы» идёт от более ранней даты к более поздней.
-    expect(filters.sort).toBe('due_asc');
-    expect(ORDERS_LIST_SORT).toBe('due_asc');
+    // Список «Заказы» идёт от новой даты выдачи к старой (§2 EDIT-23).
+    expect(filters.sort).toBe('due_desc');
+    expect(ORDERS_LIST_SORT).toBe('due_desc');
     // Дефолт не считается активным фильтром: кнопка сброса скрыта.
     expect(hasActiveFilters(DEFAULT_ORDERS_LIST_FILTERS)).toBe(false);
   });
@@ -76,7 +76,7 @@ describe('«Заказы»: фильтры', () => {
       dueFrom: '2026-12-01',
       dueTo: '2026-12-31',
       query: 'Мария',
-      sort: 'due_asc',
+      sort: 'due_desc',
     });
     expect(
       hasActiveFilters({
@@ -103,7 +103,7 @@ describe('«Заказы»: фильтры', () => {
   it('односторонний период тоже считается фильтром', () => {
     expect(toOrderFilters({ statuses: [], dueFrom: '2026-12-01', dueTo: '', query: '' })).toEqual({
       dueFrom: '2026-12-01',
-      sort: 'due_asc',
+      sort: 'due_desc',
     });
   });
 
@@ -115,15 +115,15 @@ describe('«Заказы»: фильтры', () => {
 
     expect(page2.page).toBe(2);
     expect(page2.statuses).toEqual(['ready']);
-    expect(page2.sort).toBe('due_asc');
+    expect(page2.sort).toBe('due_desc');
   });
 
-  it('обратная сортировка due_desc остаётся допустимой возможностью репозитория', () => {
-    // Экран всегда просит due_asc, но контракт фильтров по-прежнему
-    // принимает обратный порядок — его использует репозиторий.
-    const desc: OrderFilters = { sort: 'due_desc' };
-    expect(desc.sort).toBe('due_desc');
-    expect(ORDERS_LIST_SORT).not.toBe(desc.sort);
+  it('прямая сортировка due_asc остаётся допустимой возможностью репозитория', () => {
+    // Экран всегда просит due_desc, но контракт фильтров по-прежнему
+    // принимает прямой порядок — его запрашивают «Сегодня» и «Календарь».
+    const asc: OrderFilters = { sort: 'due_asc' };
+    expect(asc.sort).toBe('due_asc');
+    expect(ORDERS_LIST_SORT).not.toBe(asc.sort);
   });
 
   it('сообщает об ошибке периода: начало позже конца', () => {

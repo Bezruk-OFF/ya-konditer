@@ -265,7 +265,7 @@ export function ProductForm({ productId, onSaved, onLeave }: ProductFormProps) {
   const priceUnderstood = draft.price.trim() !== '' && evaluation.basePrice !== null;
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       {/*
         Жест-возврат свайпом отключён: вместе с `usePreventRemove` на iOS он
         «залипает» (экран отъезжает и возвращается) — это рекомендация

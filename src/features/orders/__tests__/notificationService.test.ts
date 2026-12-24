@@ -117,6 +117,23 @@ describe('сервис напоминаний заказов: syncOrder', () => 
     ctx.close();
   });
 
+  it('планирует в заданное время напоминания заказа (правка №15, EDIT-20)', async () => {
+    const ctx = createTestContext();
+    const orderId = await seedOrder(ctx);
+    const fake = createFakeAdapter();
+    const service = makeService(ctx, fake);
+
+    // Время выдачи не задано, поэтому момент задаёт время напоминания.
+    await ctx.orders.update(orderId, { reminderTime: '15:30' });
+    await service.syncOrder(orderId);
+
+    expect(fake.plans.length).toBeGreaterThan(0);
+    expect(fake.plans.every((plan) => plan.moment.getHours() === 15)).toBe(true);
+    expect(fake.plans.every((plan) => plan.moment.getMinutes() === 30)).toBe(true);
+
+    ctx.close();
+  });
+
   it('повторный вызов пересоздаёт без дублей', async () => {
     const ctx = createTestContext();
     const orderId = await seedOrder(ctx);

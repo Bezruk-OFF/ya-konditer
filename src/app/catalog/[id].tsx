@@ -44,7 +44,7 @@ export default function ProductScreen() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <Text accessibilityRole="header" style={styles.title}>
             Изделие
@@ -124,7 +124,7 @@ function ProductContent() {
   // «Изделие не выбрано»: маршрут открыт без идентификатора.
   if (id === null) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <EmptyState
             title="Изделие не выбрано"
@@ -138,7 +138,7 @@ function ProductContent() {
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <Text

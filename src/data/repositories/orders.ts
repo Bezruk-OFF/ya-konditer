@@ -321,6 +321,9 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
             // пишем явное `false`, не полагаясь на SQL-дефолт `true` миграции
             // 0008. Напоминание — осознанное действие и включается в карточке.
             reminderEnabled: false,
+            // Время напоминания не задано — домен подставит дефолт 12:00
+            // (правка №15 EDIT-20).
+            reminderTime: parsed.reminderTime ?? null,
             // Необязательный снимок повода на момент оформления (решение №7);
             // пустое значение схема сводит к `null`.
             reason: parsed.reason ?? null,
@@ -498,7 +501,9 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
         }
 
         const remindersChanged =
-          parsed.reminderEnabled !== undefined || parsed.reminderDaysBefore !== undefined;
+          parsed.reminderEnabled !== undefined ||
+          parsed.reminderDaysBefore !== undefined ||
+          parsed.reminderTime !== undefined;
 
         const presentFields: OrderEditField[] = [];
         if (itemsChanged) presentFields.push('items');
@@ -621,12 +626,14 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
         if (discountChanged) patch.discount = discount;
         if (parsed.reason !== undefined) patch.reason = reason;
         if (parsed.note !== undefined) patch.note = note;
-        // Per-order настройки напоминаний (правка №6): записываются как
-        // «тривиальные» поля заказа, не влияя на итоги, снимки и платежи.
+        // Per-order настройки напоминаний (правка №6; время — правка №15
+        // EDIT-20): записываются как «тривиальные» поля заказа, не влияя
+        // на итоги, снимки и платежи.
         if (parsed.reminderEnabled !== undefined) patch.reminderEnabled = parsed.reminderEnabled;
         if (parsed.reminderDaysBefore !== undefined) {
           patch.reminderDaysBefore = parsed.reminderDaysBefore;
         }
+        if (parsed.reminderTime !== undefined) patch.reminderTime = parsed.reminderTime;
 
         // Итоги зависят от состава, скидки и доставки — пересчёт только тогда.
         if (itemsChanged || discountChanged || deliveryTouched) {
@@ -707,6 +714,7 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
           clientName: clients.name,
           reminderEnabled: orders.reminderEnabled,
           reminderDaysBefore: orders.reminderDaysBefore,
+          reminderTime: orders.reminderTime,
           notificationIds: orders.notificationIds,
         })
         .from(orders)
@@ -722,6 +730,7 @@ export function createOrdersRepository(db: SqlExecutor, deps: RepositoryDeps): O
         clientName: row.clientName,
         reminderEnabled: row.reminderEnabled,
         reminderDaysBefore: row.reminderDaysBefore,
+        reminderTime: row.reminderTime,
         notificationIds: row.notificationIds ?? [],
       }));
     },

@@ -77,6 +77,7 @@ export function OrderContacts({ client, onOpenError }: OrderContactsProps) {
             <Text style={styles.icon} accessible={false}>
               ☎
             </Text>
+            {/* Номер — всегда одной строкой целиком: без обрезки и без переноса. */}
             <Text style={styles.value} numberOfLines={1}>
               {phone.phone}
             </Text>
@@ -128,18 +129,19 @@ export function OrderContacts({ client, onOpenError }: OrderContactsProps) {
 /** ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): фабрика стилей от runtime-палитры. */
 const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
-    list: { gap: spacing.sm },
+    // Компактный список: строки плотнее (EDIT-19 гейт), зона нажатия — `hitSlop`.
+    list: { gap: 2 },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
-      minHeight: hitSlopSize,
-      paddingVertical: spacing.xs,
+      gap: spacing.xs,
+      minHeight: 32,
       borderRadius: radius.md,
     },
     pressed: { opacity: 0.7 },
     icon: { fontSize: fontSize.body, color: theme.palette.caramel },
-    value: { flexShrink: 1, fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    // Без `flexShrink`: номер не сжимается и не переносится, показывается целиком.
+    value: { fontSize: fontSize.body, color: theme.palette.cocoa900, flexShrink: 0 },
     link: {
       flexShrink: 1,
       fontSize: fontSize.body,

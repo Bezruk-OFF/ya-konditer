@@ -18,15 +18,21 @@ import type { MoneyLine } from '../financeView';
 
 export type MoneyLineRowProps = {
   line: MoneyLine & { isTotal?: boolean };
+  /**
+   * Вертикальное выравнивание строки. По умолчанию `flex-start` — подпись и
+   * подсказка прижаты к верху. Итоговые строки карточки заказа передают
+   * `center`, чтобы подпись встала на одну линию с крупной суммой (EDIT-19).
+   */
+  align?: 'flex-start' | 'center';
 };
 
-export function MoneyLineRow({ line }: MoneyLineRowProps) {
+export function MoneyLineRow({ line, align = 'flex-start' }: MoneyLineRowProps) {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили — фабрика от runtime-палитры.
   const styles = useThemedStyles(createStyles);
   const isTotal = line.isTotal === true;
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, align === 'center' && styles.rowCenter]}>
       <View style={styles.info}>
         <Text style={[styles.label, isTotal && styles.totalLabel]}>{line.label}</Text>
         {line.hint !== undefined && line.hint !== '' ? (
@@ -53,6 +59,7 @@ const createStyles = (theme: ThemeValue) =>
       gap: spacing.md,
       paddingVertical: spacing.xs,
     },
+    rowCenter: { alignItems: 'center' },
     info: { flex: 1, minWidth: 0, gap: 2 },
     label: { fontSize: fontSize.body, color: theme.palette.cocoa700 },
     totalLabel: { fontWeight: '700', color: theme.palette.cocoa900 },

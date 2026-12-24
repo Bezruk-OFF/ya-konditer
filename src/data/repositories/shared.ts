@@ -142,6 +142,11 @@ export interface OrderDetail {
   reminderEnabled: boolean;
   /** За сколько дней до срока напомнить (`orders.reminder_days_before`), целое ≥ 0. */
   reminderDaysBefore: number;
+  /**
+   * Время напоминания `HH:mm` (`orders.reminder_time`), правка №15 EDIT-20.
+   * `null` — использовать дефолт домена (12:00).
+   */
+  reminderTime: string | null;
   notificationIds: string[];
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
@@ -173,6 +178,8 @@ export interface OrderReminderRow {
   reminderEnabled: boolean;
   /** Число дней до срока `orders.reminder_days_before`, целое ≥ 0. */
   reminderDaysBefore: number;
+  /** Время напоминания `orders.reminder_time` (`HH:mm`) или `null` — дефолт 12:00. */
+  reminderTime: string | null;
   /** Текущие идентификаторы уведомлений заказа (`orders.notification_ids`). */
   notificationIds: string[];
 }
@@ -268,6 +275,11 @@ export interface CreateOrderInput {
    */
   reason?: string | null;
   note?: string | null;
+  /**
+   * Время напоминания `HH:mm` (правка №15 EDIT-20); отсутствие/пусто —
+   * не задано — домен подставляет дефолт 12:00.
+   */
+  reminderTime?: string | null;
   /** Фактически полученный первый платёж; отсутствие — нет записи. */
   prepayment?: AddPaymentInput | null;
 }
@@ -296,6 +308,11 @@ export interface UpdateOrderInput {
   reminderEnabled?: boolean;
   /** Число дней до срока (целое ≥ 0, правка №6); отсутствие — не менять. */
   reminderDaysBefore?: number;
+  /**
+   * Время напоминания `HH:mm` (правка №15 EDIT-20). `null`/пусто после обрезки —
+   * очистить (дефолт 12:00); отсутствие ключа — не менять.
+   */
+  reminderTime?: string | null;
 }
 
 /** Направление сортировки по сроку. */
@@ -490,6 +507,7 @@ export function readOrderDetail(db: SqlExecutor, id: string): OrderDetail | null
     note: row.note,
     reminderEnabled: row.reminderEnabled,
     reminderDaysBefore: row.reminderDaysBefore,
+    reminderTime: row.reminderTime,
     notificationIds: row.notificationIds ?? [],
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

@@ -1,6 +1,6 @@
 import { router, useSitemap, type Href } from 'expo-router';
 import { useEffect, useMemo } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
 
@@ -11,12 +11,12 @@ import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
 import { MoneyText } from '@/ui/MoneyText';
-import { fontSize, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
 import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 
 import { useOrdersStore } from '@/features/orders/CompositionProvider';
-import { TodayOrderRow } from '@/features/orders/components/TodayOrderRow';
+import { OrderListCard } from '@/features/orders/components/OrderListCard';
 import { useToday, useTodayOrders } from '@/features/orders/hooks';
 import { todayQueryKey } from '@/features/orders/keys';
 import { groupTodayOrders } from '@/features/orders/today';
@@ -45,6 +45,12 @@ const NEW_ORDER_ROUTE = '/order/new';
 const PROFILE_ROUTE = '/profile';
 /** Каталог изделий — раздел справочника; открывается из шапки «Сегодня». */
 const CATALOG_ROUTE = '/catalog';
+/**
+ * Справочник ингредиентов (правка №13 EDIT-18, визуальный гейт): вход перенесён
+ * из шапки каталога на «Сегодня» — ингредиенты правят рядом с ежедневными
+ * действиями, а не внутри каталога изделий.
+ */
+const INGREDIENTS_ROUTE = '/ingredients';
 
 /** Узел карты экранов Expo Router. */
 type RouteNode = NonNullable<ReturnType<typeof useSitemap>>;
@@ -123,8 +129,10 @@ export default function TodayScreen() {
   const styles = useThemedStyles(createStyles);
 
   if (!isDatabaseSupported()) {
+    // ПЕРЕСМОТР (правка №19, EDIT-24, визуальный гейт). Это ТАБ-экран: нижний
+    // inset уже учтён таб-баром, поэтому `'bottom'` в `edges` не добавляется.
     return (
-      <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScrollView contentContainerStyle={styles.content}>
           <Text style={styles.title}>Сегодня</Text>
           <EmptyState
@@ -149,6 +157,7 @@ function TodayContent() {
   const sitemap = useSitemap();
   const canOpen = hasRoute(sitemap, ORDER_DETAIL_ROUTE);
   const canCreate = hasRoute(sitemap, NEW_ORDER_ROUTE);
+  const canOpenIngredients = hasRoute(sitemap, INGREDIENTS_ROUTE);
 
   /** Строки всех экранов ведут в один маршрут карточки, а не в копии (§5). */
   const openOrder = (id: string) => {
@@ -206,36 +215,40 @@ function TodayContent() {
   ];
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.content}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      {/*
+        ПЕРЕСМОТР (правка №10, EDIT-15 §3.1): шапка вынесена из `ScrollView`
+        и не уезжает при прокрутке. Заголовок с датой и входами короткий и
+        статичный, поэтому честнее зафиксировать его отдельным блоком над
+        прокручиваемым контентом, чем считать индексы `stickyHeaderIndices`.
+      */}
+      <View style={styles.header}>
         {/*
-          Вход в ЛК — только отсюда, а не пунктом таб-бара (§5): настройки
-          и профиль нужны редко. Маршрут `/profile` лежит вне вкладок.
+          ПЕРЕСМОТР (правка №13, EDIT-18, визуальный гейт). Заголовок «Сегодня»
+          и дата — в одной строке; действия — компактной строкой ниже.
+          Каталог — не таб: изделия правят редко, вход нужен рядом с ежедневными
+          действиями. Сюда же добавлен вход в справочник ингредиентов (перенесён
+          из шапки каталога). Действия — текстовые ссылки, а не полноразмерные
+          `Button`: три кнопки занимали строку в 44 pt. Зона нажатия ≥ 44 pt
+          обеспечена `hitSlop`, высота строки — по тексту.
         */}
         <View style={styles.headerRow}>
           <Text style={styles.title}>Сегодня</Text>
-          {/*
-            Каталог — не таб: изделия правят редко, вход нужен рядом с
-            ежедневными действиями, поэтому кнопка живёт в шапке «Сегодня».
-          */}
-          <View style={styles.headerActions}>
-            <Button
-              title="Каталог"
-              variant="ghost"
-              onPress={() => router.push(CATALOG_ROUTE as Href)}
-            />
-            <Button
-              title="Профиль"
-              variant="ghost"
-              onPress={() => router.push(PROFILE_ROUTE as Href)}
-            />
-          </View>
+          <Text style={styles.date}>{formatDateWithWeekday(day)}</Text>
         </View>
-        <Text style={styles.date}>{formatDateWithWeekday(day)}</Text>
-        {canCreate ? (
-          <Button title="Новый заказ" onPress={() => router.push(NEW_ORDER_ROUTE as Href)} />
-        ) : null}
+        <View style={styles.headerActions}>
+          <HeaderAction label="Каталог" onPress={() => router.push(CATALOG_ROUTE as Href)} />
+          {canOpenIngredients ? (
+            <HeaderAction
+              label="Ингредиенты"
+              onPress={() => router.push(INGREDIENTS_ROUTE as Href)}
+            />
+          ) : null}
+          <HeaderAction label="Профиль" onPress={() => router.push(PROFILE_ROUTE as Href)} />
+        </View>
+      </View>
 
+      <ScrollView contentContainerStyle={styles.content}>
         {isUpdating ? <Text style={styles.updating}>Обновляем данные…</Text> : null}
 
         {showInitialLoading ? (
@@ -288,10 +301,11 @@ function TodayContent() {
                 ) : (
                   <View style={styles.list}>
                     {section.rows.map(({ order, balance }) => (
-                      <TodayOrderRow
+                      <OrderListCard
                         key={order.id}
                         order={order}
                         balance={balance}
+                        context="today"
                         today={day}
                         onPress={canOpen ? openOrder : undefined}
                       />
@@ -300,10 +314,48 @@ function TodayContent() {
                 )}
               </View>
             ))}
+
+            {/*
+              ПЕРЕСМОТР (правка №10, EDIT-15 §3.3): главное действие «Новый
+              заказ» стоит внизу, после списка, — под большим пальцем, и не
+              оттесняет данные дня. При пустом дне его показывает пустое
+              состояние, поэтому одновременно они не показываются.
+            */}
+            {canCreate ? (
+              <Button
+                title="Новый заказ"
+                fullWidth
+                style={styles.cta}
+                onPress={() => router.push(NEW_ORDER_ROUTE as Href)}
+              />
+            ) : null}
           </>
         )}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/**
+ * Компактное действие шапки «Сегодня» (правка №13, EDIT-18, визуальный гейт).
+ *
+ * Обычная [`Button`](Button.tsx:1) держит `minHeight` в 44 pt — три такие
+ * кнопки не помещаются в одну строку с заголовком. Здесь — текстовая ссылка
+ * высотой по шрифту, а достаточную зону нажатия даёт `hitSlop`.
+ */
+function HeaderAction({ label, onPress }: { label: string; onPress: () => void }) {
+  const styles = useThemedStyles(createStyles);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={hitSlopSize / 2}
+      onPress={onPress}
+      style={({ pressed }) => [styles.headerAction, pressed && styles.headerActionPressed]}
+    >
+      <Text style={styles.headerActionLabel}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -314,20 +366,49 @@ const createStyles = (theme: ThemeValue) =>
       flex: 1,
       backgroundColor: theme.palette.background,
     },
+    /**
+     * ПЕРЕСМОТР (правка №10, EDIT-15 §3.1): фиксированная шапка над прокруткой.
+     * Фон и нижняя граница отделяют её от списка, чтобы под ней не просвечивал
+     * уезжающий контент.
+     */
+    header: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.md,
+      backgroundColor: theme.palette.background,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.palette.border,
+    },
     content: {
-      padding: spacing.lg,
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.lg,
       paddingBottom: spacing.xxl,
     },
+    /**
+     * ПЕРЕСМОТР (правка №13, EDIT-18, визуальный гейт). Верхняя строка —
+     * заголовок и дата на одной линии (по базовой), ниже — строка компактных
+     * действий. Полноразмерные `Button` (44 pt) в одну строку с заголовком
+     * не помещались.
+     */
     headerRow: {
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'baseline',
       justifyContent: 'space-between',
       gap: spacing.md,
     },
     headerActions: {
       flexDirection: 'row',
       alignItems: 'center',
-      flexShrink: 1,
+      gap: spacing.lg,
+      marginTop: spacing.xs,
+    },
+    /** Компактное действие шапки: высота по шрифту, без «подушки» кнопки. */
+    headerAction: { justifyContent: 'center' },
+    headerActionPressed: { opacity: 0.7 },
+    headerActionLabel: {
+      fontSize: fontSize.body,
+      fontWeight: '600',
+      color: theme.palette.cocoa500,
     },
     title: {
       fontSize: fontSize.display,
@@ -335,7 +416,6 @@ const createStyles = (theme: ThemeValue) =>
       color: theme.palette.cocoa900,
     },
     date: {
-      marginTop: spacing.xs,
       fontSize: fontSize.body,
       color: theme.palette.textMuted,
     },
@@ -395,5 +475,9 @@ const createStyles = (theme: ThemeValue) =>
     },
     errorButton: {
       marginTop: spacing.lg,
+    },
+    /** CTA «Новый заказ» после списка (EDIT-15 §3.3). */
+    cta: {
+      marginTop: spacing.xl,
     },
   });

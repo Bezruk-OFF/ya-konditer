@@ -1,6 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useStore } from 'zustand';
 
@@ -28,7 +37,7 @@ import {
   readAcknowledgement,
 } from '@/features/orders/orderCard';
 import { EmptyState } from '@/ui/EmptyState';
-import { fontSize, spacing } from '@/ui/theme';
+import { fontSize, hitSlopSize, spacing } from '@/ui/theme';
 import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
 
@@ -61,7 +70,7 @@ export default function OrderScreen() {
 
   if (!isDatabaseSupported()) {
     return (
-      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.content}>
           <Text accessibilityRole="header" style={styles.title}>
             Заказ
@@ -233,6 +242,7 @@ function OrderContent() {
   const runReminderUpdate = async (input: {
     reminderEnabled?: boolean;
     reminderDaysBefore?: number;
+    reminderTime?: string | null;
   }) => {
     if (id === undefined) return;
     setReminderError(null);
@@ -271,6 +281,7 @@ function OrderContent() {
             status: detail.status,
             dueDate: detail.dueDate,
             dueTime: detail.dueTime,
+            reminderTime: detail.reminderTime,
             reminderEnabled: detail.reminderEnabled,
             reminderDaysBefore: detail.reminderDaysBefore,
             clientName: detail.client?.name ?? '',
@@ -282,13 +293,35 @@ function OrderContent() {
         );
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.header}>
+        {/*
+          §3.3 (EDIT-18, визуальный гейт): «Назад» и карандаш «Редактировать» —
+          в одной строке (Назад слева, карандаш справа). Заголовок «Заказ» убран:
+          карточка узнаётся по содержимому, название экрана не дублируется.
+        */}
+        <View style={styles.titleRow}>
           <BackButton onPress={goBack} />
-          <Text accessibilityRole="header" style={styles.title}>
-            Заказ
-          </Text>
+          {actions !== null && actions.canEdit ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Редактировать заказ"
+              accessibilityHint="Повод, заметка и срок заказа"
+              hitSlop={hitSlopSize / 4}
+              onPress={() => {
+                const orderId = detail?.id;
+                if (orderId === undefined) return;
+                router.push({ pathname: '/order/[id]/edit', params: { id: orderId } });
+              }}
+              style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}
+            >
+              <Ionicons
+                name="create-outline"
+                size={fontSize.title}
+                color={theme.palette.cocoa700}
+              />
+            </Pressable>
+          ) : null}
         </View>
 
         {isUpdating ? (
@@ -348,6 +381,7 @@ function OrderContent() {
               onReminderDaysChange={(value) =>
                 void runReminderUpdate({ reminderDaysBefore: value })
               }
+              onReminderTimeChange={(value) => void runReminderUpdate({ reminderTime: value })}
               reminderError={reminderError}
               onStatusPress={requestStatus}
               onAddPayment={() => {
@@ -410,9 +444,21 @@ const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.palette.background },
     content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
-    header: { gap: spacing.sm },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+    },
+    editButton: {
+      minHeight: hitSlopSize,
+      minWidth: hitSlopSize,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     back: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa500 },
     title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
+    pressed: { opacity: 0.7 },
     updating: { fontSize: fontSize.small, color: theme.palette.textMuted },
     centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
     stateText: { fontSize: fontSize.body, color: theme.palette.textMuted },
