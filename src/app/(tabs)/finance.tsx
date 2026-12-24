@@ -22,7 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { isDatabaseSupported } from '@/data/DatabaseProvider';
 import type { ExpenseView } from '@/data/repositories/expenses';
-import { normalizePeriod, type FinancePeriodKind } from '@/domain/finance';
+import { normalizePeriod, revenueBreakdown, type FinancePeriodKind } from '@/domain/finance';
 import { addDaysToDateOnly, formatDateRange, type DateOnly } from '@/lib/dates';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
@@ -40,6 +40,7 @@ import {
 } from '@/features/finance/hooks';
 import { useFinanceExport } from '@/features/finance/useExport';
 import { useGeneralExpenses } from '@/features/finance/useGeneralExpenses';
+import { BreakdownPie } from '@/features/finance/components/BreakdownPie';
 import { ExpensesBlock } from '@/features/finance/components/ExpensesBlock';
 import { ExpenseFormSheet } from '@/features/finance/components/ExpenseFormSheet';
 import { ExportBlock } from '@/features/finance/components/ExportBlock';
@@ -118,6 +119,14 @@ function FinanceContent() {
   const summary = summaryQuery.summary;
   const isLoading = !summaryQuery.settled && summary === undefined;
   const isError = summaryQuery.isError;
+
+  // ПЕРЕСМОТР (правка №8, EDIT-13 §4.3): разложение выручки — производное УЖЕ
+  // прочитанной сводки. Второго чтения и новых ключей кэша нет: смена периода
+  // и `revenue_basis` перестраивают пирог автоматически (сводка читается по ним).
+  const breakdown = useMemo(
+    () => (summary === undefined ? undefined : revenueBreakdown(summary)),
+    [summary],
+  );
 
   const openAdd = () => {
     setEditing(null);
@@ -230,6 +239,10 @@ function FinanceContent() {
               onSelectMode={setChartMode}
               onChangePeriod={() => setKind('year')}
             />
+
+            {breakdown !== undefined ? (
+              <BreakdownPie breakdown={breakdown} onChangePeriod={() => setKind('year')} />
+            ) : null}
 
             <TopsBlock
               products={topsQuery.products}

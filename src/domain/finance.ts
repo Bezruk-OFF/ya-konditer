@@ -25,7 +25,7 @@
  * в конце расчёта, как в [`money.ts`](money.ts:1).
  */
 
-import { roundKopecks, sumKopecks, lineTotalKopecks } from './money';
+import { isValidKopecks, roundKopecks, sumKopecks, lineTotalKopecks } from './money';
 import type { Kopecks } from './money';
 import {
   addMonthsToDateOnly,
@@ -225,6 +225,16 @@ export interface ExpenseLike {
   category: ExpenseCategory;
   /** Копейки. */
   amount: Kopecks;
+  /**
+   * НОВОЕ (EDIT-13, аддитивно): заказ, на который списан расход.
+   * Отсутствует/`null` (или пустая строка) — общий расход периода.
+   *
+   * Признак нужен, чтобы разложить расходы на «Затраты заказов» и «Общие
+   * расходы», не создавая вторую сумму: разбиение идёт по ТОЙ ЖЕ коллекции,
+   * что и [`totalExpenses`](finance.ts:410), поэтому `orderLinked + general`
+   * совпадает с `expenses.total` по построению.
+   */
+  orderId?: string | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -409,6 +419,32 @@ export function expensesByCategory(
 /** Итог расходов периода: общие и заказные одной суммой. */
 export function totalExpenses(expenses: readonly ExpenseLike[]): Kopecks {
   return sumKopecks(expenses.map((expense) => expense.amount));
+}
+
+/**
+ * Разделяет расходы на «затраты заказов» и «общие» — аддитивно к `total`.
+ *
+ * Правило классификации ровно одно: непустой `orderId` → затраты заказа,
+ * пустой/`null`/отсутствующий → общий расход периода. Дополнительной
+ * арифметики нет: суммы обеих групп считаются из ОДНОЙ коллекции тем же
+ * [`sumKopecks`](money.ts:102), что и [`totalExpenses`](finance.ts:410),
+ * поэтому `orderLinked + general === total` держится по построению.
+ */
+export function splitExpensesByOrder(
+  expenses: readonly ExpenseLike[],
+): { orderLinked: Kopecks; general: Kopecks } {
+  const orderLinked: Kopecks[] = [];
+  const general: Kopecks[] = [];
+
+  for (const expense of expenses) {
+    if (typeof expense.orderId === 'string' && expense.orderId !== '') {
+      orderLinked.push(expense.amount);
+    } else {
+      general.push(expense.amount);
+    }
+  }
+
+  return { orderLinked: sumKopecks(orderLinked), general: sumKopecks(general) };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -750,6 +786,16 @@ export interface ExpenseSummary {
   total: Kopecks;
   /** Разбивка по категориям; пустые — нулями. */
   byCategory: Record<ExpenseCategory, Kopecks>;
+  /**
+   * НОВОЕ (EDIT-13, аддитивно): затраты заказов — расходы со ссылкой на заказ.
+   * Вместе с [`general`](finance.ts:1) точно даёт `total` (см. `financeSummary`).
+   */
+  orderLinked: Kopecks;
+  /**
+   * НОВОЕ (EDIT-13, аддитивно): общие расходы периода — расходы без ссылки
+   * на заказ. `orderLinked + general === total` гарантируется конструкцией.
+   */
+  general: Kopecks;
 }
 
 /** Вход итоговой сводки финансов. */
@@ -802,6 +848,10 @@ export function financeSummary(input: FinanceSummaryInput): FinanceSummary {
 
   const byCategory = expensesByCategory(input.expenses);
   const expensesTotal = totalExpenses(input.expenses);
+  // EDIT-13: то же разбиение расходов по признаку `orderId` из ТОЙ ЖЕ
+  // коллекции, что и `expensesTotal`, — поэтому `orderLinked + general`
+  // равно `expensesTotal` по построению (вход пирога разложения).
+  const { orderLinked, general } = splitExpensesByOrder(input.expenses);
 
   const tax = calculateTax(taxableIncomeFor(input), input.taxSettings);
 
@@ -819,10 +869,98 @@ export function financeSummary(input: FinanceSummaryInput): FinanceSummary {
     basis: input.basis,
     revenue,
     averageTicket: averageTicket(revenue.total, revenue.ordersCount),
-    expenses: { total: expensesTotal, byCategory },
+    expenses: { total: expensesTotal, byCategory, orderLinked, general },
     tax,
     profit,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Разложение выручки на секторы (правка №8, EDIT-13)
+//
+// Пирог — производное ИТОГОВОЙ сводки: `revenueBreakdown()` НЕ считает ни одной
+// финансовой цифры. Все значения берутся из готового `FinanceSummary`, поэтому
+// вторая формула прибыли/налога/выручки не создаётся (инвариант заголовка
+// модуля). Сумма знаковых значений секторов равна `revenue.total` по построению
+// (доказательство в `plans/EDIT-13-PIE-CHART.md` §3.3): «не оплачено» —
+// балансирующий остаток `total − paid`, а `netProfit` = `paid − cost − expenses
+// − tax`. Сходимость держится и при отрицательных `netProfit` (убыток) и `due`
+// (переплата).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Сектор разложения выручки. Порядок секторов — детерминированный. */
+export type RevenueSectorKind =
+  | 'cost' // Себестоимость изделий
+  | 'orderExpenses' // Затраты заказов
+  | 'generalExpenses' // Общие расходы
+  | 'tax' // Налог (тот, что вычтен из прибыли)
+  | 'netProfit' // Чистая прибыль (может быть < 0)
+  | 'due'; // Не оплачено (может быть < 0 — переплата)
+
+/** Сектор разложения: знаковое значение и площадная величина. */
+export interface RevenueSector {
+  kind: RevenueSectorKind;
+  label: string;
+  /** Копейки со знаком; сумма по всем секторам равна `total` (инвариант §3.3). */
+  value: Kopecks;
+  /** Модуль значения — площадь сектора на круге (диаграмма не знает про минус). */
+  magnitude: Kopecks;
+  /** Признак отрицательного сектора (убыток или переплата) — для тона и подписи. */
+  isNegative: boolean;
+}
+
+/** Разложение выручки периода на секторы. */
+export interface RevenueBreakdown {
+  /** База пирога — выручка периода `revenue.total`. */
+  total: Kopecks;
+  /** Секторы в детерминированном порядке: cost, orderExpenses, generalExpenses, tax, netProfit, due. */
+  sectors: RevenueSector[];
+  /** Сходимость: сумма знаковых значений секторов равна `total`. */
+  isBalanced: boolean;
+  /** Период закрыт в убыток: `netProfit < 0`. */
+  hasLoss: boolean;
+  /** Переплата: `total − paid < 0` (аванс больше выручки периода). */
+  isOverpaid: boolean;
+}
+
+/**
+ * Разложение выручки периода на секторы из готовой сводки.
+ *
+ * Ни одна финансовая формула не повторяется: значения берутся из
+ * [`financeSummary()`](finance.ts:846). Сектор «Не оплачено» — балансирующий
+ * остаток `revenue.total − revenue.paid` (знаковый): при переплате он
+ * отрицателен, и сходимость сохраняется. Убыток (`netProfit < 0`) не
+ * исключается и не приводится к нулю — площадь берётся по модулю.
+ */
+export function revenueBreakdown(summary: FinanceSummary): RevenueBreakdown {
+  const total = summary.revenue.total;
+  // Балансирующий остаток со знаком: при переплате становится отрицательным.
+  const due = total - summary.revenue.paid;
+
+  const sectors: RevenueSector[] = [
+    makeSector('cost', 'Себестоимость изделий', summary.profit.cost),
+    makeSector('orderExpenses', 'Затраты заказов', summary.expenses.orderLinked),
+    makeSector('generalExpenses', 'Общие расходы', summary.expenses.general),
+    makeSector('tax', 'Налог', summary.profit.tax),
+    makeSector('netProfit', 'Чистая прибыль', summary.profit.netProfit),
+    makeSector('due', 'Не оплачено', due),
+  ];
+
+  const sum = sumKopecks(sectors.map((sector) => sector.value));
+
+  return {
+    total,
+    sectors,
+    isBalanced: sum === total,
+    hasLoss: summary.profit.netProfit < 0,
+    isOverpaid: due < 0,
+  };
+}
+
+/** Сектор разложения: знаковое значение и его модуль-площадь. */
+function makeSector(kind: RevenueSectorKind, label: string, value: Kopecks): RevenueSector {
+  const safe = isValidKopecks(value) ? value : 0;
+  return { kind, label, value: safe, magnitude: Math.abs(safe), isNegative: safe < 0 };
 }
 
 /**

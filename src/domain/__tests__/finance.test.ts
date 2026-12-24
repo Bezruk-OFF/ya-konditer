@@ -28,6 +28,7 @@ import {
   monthlyRevenueSeries,
   normalizePeriod,
   orderRevenueKopecks,
+  revenueBreakdown,
   splitInputsByMonth,
   summarizeRevenue,
   topClients,
@@ -80,9 +81,13 @@ function payment(orderId: string, amount: number, paidAt: string): RevenuePaymen
   return { orderId, amount, paidAt };
 }
 
-/** Расход категории с суммой. */
-function expense(category: ExpenseLike['category'], amount: number): ExpenseLike {
-  return { category, amount };
+/** Расход категории с суммой; `orderId` — привязка к заказу (EDIT-13). */
+function expense(
+  category: ExpenseLike['category'],
+  amount: number,
+  orderId?: string | null,
+): ExpenseLike {
+  return { category, amount, orderId };
 }
 
 /**
@@ -895,6 +900,189 @@ describe('financeSummary', () => {
 
     expect(summary.tax.base.total).toBe(30_000);
     expect(summary.tax.tax).toBe(1_200); // 4 % от 30 000
+  });
+});
+
+/**
+ * Правка №8 (EDIT-13), §3.1, §3.3: разложение выручки на секторы из готовой
+ * сводки. Ключевая проверка — инвариант сходимости `Σvalue === total` на всех
+ * ветках (обычный период, убыток, переплата, выключенный налог, пустой период),
+ * а также аддитивность разбиения расходов `orderLinked + general === total`.
+ */
+describe('revenueBreakdown', () => {
+  const december = normalizePeriod({ kind: 'month', anchor: '2026-12-15' }, '2026-12-15');
+
+  /** Сумма знаковых значений секторов. */
+  const signedSum = (breakdown: ReturnType<typeof revenueBreakdown>): number =>
+    breakdown.sectors.reduce((sum, sector) => sum + sector.value, 0);
+
+  it('обычный период: шесть секторов в детерминированном порядке и сходимость', () => {
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 100_000, '2026-12-04')],
+      expenses: [expense('packaging', 10_000, 'A'), expense('rent', 5_000)],
+      period: december,
+      basis: 'due_date',
+      cost: 40_000,
+      taxSettings: NPD,
+      taxInNetProfit: true,
+    });
+
+    const breakdown = revenueBreakdown(summary);
+    const valueOf = (kind: string) => breakdown.sectors.find((s) => s.kind === kind)!.value;
+
+    expect(breakdown.sectors.map((s) => s.kind)).toEqual([
+      'cost',
+      'orderExpenses',
+      'generalExpenses',
+      'tax',
+      'netProfit',
+      'due',
+    ]);
+    expect(breakdown.total).toBe(100_000);
+    expect(valueOf('cost')).toBe(40_000);
+    expect(valueOf('orderExpenses')).toBe(10_000);
+    expect(valueOf('generalExpenses')).toBe(5_000);
+    expect(valueOf('tax')).toBe(4_000); // 4 % от 100 000
+    // 100 000 − 40 000 − 15 000 − 4 000 = 41 000.
+    expect(valueOf('netProfit')).toBe(41_000);
+    expect(valueOf('due')).toBe(0); // оплачено полностью
+
+    expect(breakdown.isBalanced).toBe(true);
+    expect(signedSum(breakdown)).toBe(breakdown.total);
+    expect(breakdown.hasLoss).toBe(false);
+    expect(breakdown.isOverpaid).toBe(false);
+    // Налог сектора — тот же налог, что вычтен из прибыли.
+    expect(valueOf('tax')).toBe(summary.profit.tax);
+    // Разбиение расходов аддитивно.
+    expect(summary.expenses.orderLinked + summary.expenses.general).toBe(summary.expenses.total);
+  });
+
+  it('убыток: netProfit отрицателен, magnitude — по модулю, знак сохранён, сходимость держится', () => {
+    // Получено 10 000, себестоимость 30 000, налог выключен → убыток.
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 30_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-05',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 10_000, '2026-12-05')],
+      expenses: [expense('rent', 0)],
+      period: december,
+      basis: 'due_date',
+      cost: 30_000,
+      taxSettings: NPD,
+      taxInNetProfit: false,
+    });
+
+    const breakdown = revenueBreakdown(summary);
+    const net = breakdown.sectors.find((s) => s.kind === 'netProfit')!;
+
+    expect(breakdown.hasLoss).toBe(true);
+    expect(net.value).toBeLessThan(0);
+    expect(net.value).toBe(-20_000); // 10 000 − 30 000
+    expect(net.magnitude).toBe(20_000); // площадь — по модулю
+    expect(net.isNegative).toBe(true);
+    // Убыток не приводится к нулю и не исключается.
+    expect(breakdown.sectors).toHaveLength(6);
+    // Инвариант сходимости держится при отрицательной прибыли.
+    expect(breakdown.isBalanced).toBe(true);
+    expect(signedSum(breakdown)).toBe(breakdown.total);
+  });
+
+  it('переплата: «Не оплачено» — отрицательный балансирующий остаток, сходимость держится', () => {
+    // Выручка периода 100 000, но оплачено 130 000 (аванс больше выручки).
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 130_000, '2026-12-04')],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 40_000,
+      taxSettings: NPD,
+      taxInNetProfit: true,
+    });
+
+    const breakdown = revenueBreakdown(summary);
+    const due = breakdown.sectors.find((s) => s.kind === 'due')!;
+
+    // Сектор «Не оплачено» не зажат нулём: остаток со знаком.
+    expect(due.value).toBe(-30_000);
+    expect(due.isNegative).toBe(true);
+    expect(due.magnitude).toBe(30_000);
+    expect(breakdown.isOverpaid).toBe(true);
+    expect(breakdown.isBalanced).toBe(true);
+    expect(signedSum(breakdown)).toBe(breakdown.total);
+    expect(breakdown.total).toBe(100_000);
+  });
+
+  it('выключенный налог: сектор «Налог» нулевой, сходимость держится', () => {
+    const orderA = order({
+      id: 'A',
+      itemsAmount: 100_000,
+      dueDate: '2026-12-05',
+      paidOn: '2026-12-04',
+      customerType: 'individual',
+    });
+    const summary = financeSummary({
+      orders: [orderA],
+      payments: [payment('A', 100_000, '2026-12-04')],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 40_000,
+      taxSettings: NPD,
+      taxInNetProfit: false,
+    });
+
+    const breakdown = revenueBreakdown(summary);
+    const tax = breakdown.sectors.find((s) => s.kind === 'tax')!;
+
+    expect(summary.profit.tax).toBe(0);
+    expect(tax.value).toBe(0);
+    expect(tax.magnitude).toBe(0);
+    expect(breakdown.isBalanced).toBe(true);
+    expect(signedSum(breakdown)).toBe(breakdown.total);
+  });
+
+  it('пустой период: total 0, все секторы нули, сходимость держится', () => {
+    const summary = financeSummary({
+      orders: [],
+      payments: [],
+      expenses: [],
+      period: december,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: NPD,
+      taxInNetProfit: true,
+    });
+
+    const breakdown = revenueBreakdown(summary);
+
+    expect(breakdown.total).toBe(0);
+    expect(breakdown.sectors).toHaveLength(6);
+    expect(breakdown.sectors.every((s) => s.value === 0 && s.magnitude === 0)).toBe(true);
+    expect(breakdown.sectors.every((s) => s.isNegative === false)).toBe(true);
+    expect(breakdown.isBalanced).toBe(true);
+    expect(breakdown.hasLoss).toBe(false);
+    expect(breakdown.isOverpaid).toBe(false);
   });
 });
 

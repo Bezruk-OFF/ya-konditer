@@ -29,6 +29,9 @@ import {
   type MonthlyProfitPoint,
   type MonthlyRevenuePoint,
   type RevenueBasis,
+  type RevenueBreakdown,
+  type RevenueSector,
+  type RevenueSectorKind,
   type TopClient,
   type TopProduct,
 } from '@/domain/finance';
@@ -344,6 +347,297 @@ export function profitChartMinValue(points: readonly ProfitChartPoint[]): number
 /** Есть ли в ряду прибыли хоть одна ненулевая точка: иначе график бессмысленен. */
 export function hasProfit(points: readonly ProfitChartPoint[]): boolean {
   return points.some((point) => point.profit !== 0);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Круговая диаграмма разложения выручки (правка №8, EDIT-13 §4.1)
+ *
+ * Чистая модель круга, выносок и легенды: на вход — готовое разложение
+ * [`revenueBreakdown()`](../../domain/finance.ts:935) из сводки, на выход —
+ * данные `PieChart`, геометрия выносок сумм и строки легенды. Ни одна сумма
+ * не пересчитывается.
+ *
+ * ПЕРЕСМОТР (правка №8, EDIT-13, решения заказчика от 2026-12-24). Прежний
+ * вариант брал цвета из runtime-палитры и печатал суммы в легенде; принят макет
+ * с ФИКСИРОВАННОЙ палитрой секторов (не зависящей от цветовой схемы), суммами
+ * вне круга на ломаных выносках и легендой-маркерами в два столбца. Прежние
+ * решения не удаляются молча: цвета теперь константа [`SECTOR_COLORS`],
+ * подписи сумм живут в [`sectorCallouts()`], а легенда — в
+ * [`sectorLegendLines()`].
+ *
+ * Формулировки со знаком сохраняются: отрицательная прибыль — «Убыток»,
+ * отрицательное «не оплачено» — «Переплата» (§3.3).
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Фиксированные цвета секторов (решение заказчика). Намеренно НЕ из темы:
+ * цвет — смысловой опознавательный знак сектора, он не должен «плыть» между
+ * светлыми схемами. Жёлтый затемнён до золотистого для читаемости на светлом фоне.
+ */
+export const SECTOR_COLORS: Record<RevenueSectorKind, string> = {
+  cost: '#D32F2F', // себестоимость изделий — красный
+  orderExpenses: '#EF6C00', // затраты заказов — оранжевый
+  generalExpenses: '#7B1FA2', // общие расходы — фиолетовый
+  tax: '#1565C0', // налог — синий
+  netProfit: '#2E9E4F', // чистая прибыль — зелёный
+  due: '#D9A400', // не оплачено — золотистый (читаемо на белом)
+};
+
+/** Сектор круга: площадь, опознавательный цвет и подпись доступности. */
+export interface SectorChartItem {
+  kind: RevenueSectorKind;
+  /** Значение для `PieChart`: модуль (круг не знает про минус). */
+  value: number;
+  /** Цвет из фиксированной палитры [`SECTOR_COLORS`]. */
+  color: string;
+  /** Сумма со знаком, но БЕЗ знака рубля: место экономится под подписи выносок. */
+  amountText: string;
+  /** Подпись для скринридера: «Чистая прибыль: 12 000 ₽». */
+  accessibilityLabel: string;
+}
+
+/**
+ * Подпись сектора со знаком и смыслом.
+ *
+ * Отрицательная прибыль — «Убыток», отрицательное «не оплачено» —
+ * «Переплата» (§3.3). Остальные секторы сохраняют доменный ярлык.
+ */
+export function sectorDisplayLabel(sector: {
+  kind: RevenueSectorKind;
+  label: string;
+  isNegative: boolean;
+}): string {
+  if (sector.kind === 'netProfit' && sector.isNegative) return 'Убыток';
+  if (sector.kind === 'due' && sector.isNegative) return 'Переплата';
+  return sector.label;
+}
+
+/**
+ * Порядок секторов на круге, заданный заказчиком (по часовой стрелке от 12):
+ * налог → себестоимость → затраты заказов → общие расходы → не оплачено →
+ * чистая прибыль (чистая прибыль примыкает к 12 часам слева и заканчивается на 12).
+ */
+const SECTOR_CLOCK_ORDER: readonly RevenueSectorKind[] = [
+  'tax',
+  'cost',
+  'orderExpenses',
+  'generalExpenses',
+  'due',
+  'netProfit',
+];
+
+/**
+ * Секторы в порядке круга и с ненулевой площадью. Нулевые не рисуются — иначе
+ * `PieChart` показал бы вырожденную долю, а выноска указывала бы в пустоту.
+ * Порядок массива = порядок долей по часовой стрелке, поэтому он и есть раскладка.
+ */
+function orderedSectors(breakdown: RevenueBreakdown): RevenueSector[] {
+  const byKind = new Map<RevenueSectorKind, RevenueSector>(
+    breakdown.sectors.map((sector) => [sector.kind, sector]),
+  );
+  return SECTOR_CLOCK_ORDER.flatMap((kind) => {
+    const sector = byKind.get(kind);
+    return sector !== undefined && sector.magnitude > 0 ? [sector] : [];
+  });
+}
+
+/** Секторы круга: площадь, цвет и сумма в порядке часовой стрелки (§4.2). */
+export function sectorChartItems(breakdown: RevenueBreakdown): SectorChartItem[] {
+  return orderedSectors(breakdown).map((sector) => {
+    const displayLabel = sectorDisplayLabel(sector);
+    return {
+      kind: sector.kind,
+      value: sector.magnitude,
+      color: SECTOR_COLORS[sector.kind],
+      // Сумма без «₽»: символ занимает место, а сумма и так денежная.
+      amountText: formatKopecks(sector.value, { withSymbol: false }),
+      accessibilityLabel: `${displayLabel}: ${formatKopecks(sector.value)}`,
+    };
+  });
+}
+
+/**
+ * Ширина подписи суммы у выноски: без знака «₽» суммы короткие, поэтому резерв
+ * узкий — выигранное место уходит на увеличение радиуса круга.
+ */
+export const CALLOUT_LABEL_WIDTH = 52;
+/** Половина высоты строки подписи: центрирует текст на полке ломаной. */
+const CALLOUT_LABEL_HALF = 8;
+
+/** Геометрия блока диаграммы: круг по центру и место под выноски по бокам. */
+export interface PieLayout {
+  /** Проп `radius` для `PieChart` (в точках). */
+  radius: number;
+  /** Ширина блока (круг + боковые выноски с подписями). */
+  width: number;
+  /** Высота блока (круг + вертикальный запас под выноски). */
+  height: number;
+  /** Центр круга по X в координатах блока. */
+  centerX: number;
+  /** Центр круга по Y в координатах блока. */
+  centerY: number;
+}
+
+/** Отступ излома ломаной наружу от кольца. */
+const CALLOUT_ELBOW_PAD = 12;
+/** Горизонтальная полка выноски за изломом. */
+const CALLOUT_SHELF_PAD = 8;
+/** Зазор между концом полки и подписью. */
+const CALLOUT_LABEL_GAP = 4;
+/** Минимальный и максимальный радиус круга: узкий экран — компактнее. */
+const CALLOUT_RADIUS_MIN = 32;
+const CALLOUT_RADIUS_MAX = 92;
+/** Вертикальный запас блока сверх круга и выносок. */
+const CALLOUT_VERTICAL_PAD = 12;
+
+/**
+ * Геометрия блока диаграммы под доступную ширину контейнера.
+ *
+ * Круг центрируется, по бокам резервируется место под выноски с суммами.
+ * Размеры считаются от ширины, поэтому блок целиком укладывается в карточку
+ * и ничего не обрезается; на узком экране круг просто становится меньше.
+ */
+export function pieLayout(containerWidth: number): PieLayout {
+  const width = Math.max(200, Math.round(containerWidth > 0 ? containerWidth : 320));
+  const sideReserve =
+    CALLOUT_LABEL_WIDTH + CALLOUT_LABEL_GAP + CALLOUT_ELBOW_PAD + CALLOUT_SHELF_PAD;
+  // Радиус считается ОТ ширины: круг и обе боковые выноски всегда вместе
+  // укладываются в блок, поэтому подписи сумм не обрезаются ни на узком экране.
+  const radius = Math.round(
+    Math.min(CALLOUT_RADIUS_MAX, Math.max(CALLOUT_RADIUS_MIN, width / 2 - sideReserve)),
+  );
+  const centerX = width / 2;
+  const centerY = radius + CALLOUT_ELBOW_PAD + CALLOUT_VERTICAL_PAD;
+  const height = centerY + radius + CALLOUT_ELBOW_PAD + CALLOUT_VERTICAL_PAD;
+  return { radius, width, height, centerX, centerY };
+}
+
+/** Сторона выноски: правая половина круга или левая. */
+export type CalloutSide = 'left' | 'right';
+
+/** Выноска суммы за пределами круга: ломаная-указатель и подпись. */
+export interface SectorCallout {
+  kind: RevenueSectorKind;
+  /** Цвет ломаной и подписи — цвет своего сектора ([`SECTOR_COLORS`]). */
+  color: string;
+  side: CalloutSide;
+  /** Подпись суммы со знаком: «−3 000 ₽» для убытка и переплаты. */
+  text: string;
+  /** Точки ломаной в координатах блока диаграммы. */
+  points: string;
+  /** Левый край подписи по X (с учётом ширины [`CALLOUT_LABEL_WIDTH`]). */
+  labelLeft: number;
+  /** Центр подписи по Y. */
+  labelTop: number;
+  accessibilityLabel: string;
+}
+
+/**
+ * Выноски сумм вокруг круга: одна на каждый нарисованный сектор.
+ *
+ * Сумма не вписывается внутрь кольца (тонкие секторы и узкие экраны ломали бы
+ * текст), поэтому все суммы выносятся наружу и соединяются с сектором ломаной
+ * линией-указателем без наконечника. Точка привязки — середина дуги сектора.
+ */
+export function sectorCallouts(breakdown: RevenueBreakdown, layout: PieLayout): SectorCallout[] {
+  // Тот же порядок, что у долей круга: выноска каждой суммы привязана к середине
+  // своей дуги, поэтому раскладка обязана совпадать с `sectorChartItems`.
+  const drawn = orderedSectors(breakdown);
+  const totalMagnitude = drawn.reduce((sum, sector) => sum + sector.magnitude, 0);
+  const { radius, centerX, centerY } = layout;
+
+  let cumulative = 0;
+  return drawn.map((sector) => {
+    const fraction = totalMagnitude === 0 ? 0 : sector.magnitude / totalMagnitude;
+    const mid = cumulative + fraction / 2;
+    cumulative += fraction;
+
+    // Угол середины сектора: 0 рад — «12 часов», далее по часовой стрелке.
+    const theta = 2 * Math.PI * mid;
+    const sin = Math.sin(theta);
+    const cos = Math.cos(theta);
+    const side: CalloutSide = sin >= 0 ? 'right' : 'left';
+
+    const startX = centerX + (radius + 2) * sin;
+    const startY = centerY - (radius + 2) * cos;
+    const elbowX = centerX + (radius + CALLOUT_ELBOW_PAD) * sin;
+    const elbowY = centerY - (radius + CALLOUT_ELBOW_PAD) * cos;
+    const shelfX =
+      side === 'right'
+        ? centerX + radius + CALLOUT_ELBOW_PAD + CALLOUT_SHELF_PAD
+        : centerX - radius - CALLOUT_ELBOW_PAD - CALLOUT_SHELF_PAD;
+
+    const labelLeft =
+      side === 'right'
+        ? shelfX + CALLOUT_LABEL_GAP
+        : shelfX - CALLOUT_LABEL_GAP - CALLOUT_LABEL_WIDTH;
+
+    const displayLabel = sectorDisplayLabel(sector);
+    return {
+      kind: sector.kind,
+      color: SECTOR_COLORS[sector.kind],
+      side,
+      text: formatKopecks(sector.value, { withSymbol: false }),
+      points: `${startX},${startY} ${elbowX},${elbowY} ${shelfX},${elbowY}`,
+      labelLeft,
+      // `-CALLOUT_LABEL_HALF`: подпись центрируется НА полке ломаной, а не
+      // свисает под ней (`top` в RN — верхний край, а не центр строки).
+      labelTop: elbowY - CALLOUT_LABEL_HALF,
+      accessibilityLabel: `${displayLabel}: ${formatKopecks(sector.value)}`,
+    };
+  });
+}
+
+/** Строка легенды-маркера: цвет и подпись сектора (без сумм). */
+export interface SectorLegendItem {
+  kind: RevenueSectorKind;
+  color: string;
+  label: string;
+  accessibilityLabel: string;
+}
+
+/**
+ * Порядок легенды, заданный заказчиком (два столбца по три строки):
+ * прибыль/себестоимость/не оплачено, затем затраты/общие/налог.
+ */
+const SECTOR_LEGEND_ORDER: readonly RevenueSectorKind[] = [
+  'netProfit',
+  'cost',
+  'due',
+  'orderExpenses',
+  'generalExpenses',
+  'tax',
+];
+
+/**
+ * Строки легенды-маркеров: цветной квадратик и название сектора.
+ *
+ * Суммы и проценты из легенды убраны намеренно (решение заказчика): они уже
+ * стоят на выносках вокруг круга, а легенда нужна лишь как расшифровка цвета.
+ * Порядок — по [`SECTOR_LEGEND_ORDER`], чтобы столбцы читались как в макете.
+ */
+export function sectorLegendLines(breakdown: RevenueBreakdown): SectorLegendItem[] {
+  const byKind = new Map<RevenueSectorKind, RevenueSector>(
+    breakdown.sectors.map((sector) => [sector.kind, sector]),
+  );
+  return SECTOR_LEGEND_ORDER.flatMap((kind) => {
+    const sector = byKind.get(kind);
+    if (sector === undefined) return [];
+    const displayLabel = sectorDisplayLabel(sector);
+    return [
+      {
+        kind: sector.kind,
+        color: SECTOR_COLORS[sector.kind],
+        label: displayLabel,
+        accessibilityLabel: displayLabel,
+      },
+    ];
+  });
+}
+
+/** Есть ли что раскладывать: пирог строится от выручки, при нуле — пусто (§4.4). */
+export function hasBreakdown(breakdown: RevenueBreakdown): boolean {
+  return breakdown.total > 0;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

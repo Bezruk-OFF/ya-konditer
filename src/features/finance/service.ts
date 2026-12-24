@@ -218,9 +218,13 @@ function assembleInputs(
   return {
     orders,
     payments,
+    // EDIT-13: признак привязки к заказу проходит ТОТ ЖЕ отсев отменённых
+    // заказов, что и сумма расходов (`keptExpenses`), поэтому разбиение
+    // «затраты заказов / общие» согласовано с `expenses.total` сводки.
     expenses: keptExpenses.map((expense) => ({
       category: expense.category,
       amount: expense.amount,
+      orderId: expense.orderId,
     })),
     // Себестоимость по каждому заказу — наружу из того же чтения (EDIT-12).
     costByOrder: Object.fromEntries(costByOrder),

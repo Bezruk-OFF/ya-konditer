@@ -150,6 +150,34 @@ describe('readFinanceInputs: развилка A — расходы отменё�
     expect(inputs.expenses).toHaveLength(1);
     expect(inputs.expenses[0]).toMatchObject({ category: 'rent', amount: 20_000 });
   });
+
+  it('прокидывает orderId: затраты заказа и общие расходы сходятся с итогом (EDIT-13)', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const order = await makeOrderWithPrepayment(ctx, clientId);
+
+    // Расход, привязанный к заказу, и общий расход периода.
+    await ctx.expenses.create({
+      date: '2026-12-05',
+      category: 'packaging',
+      amount: 15_000,
+      orderId: order.id,
+    });
+    await ctx.expenses.create({ date: '2026-12-05', category: 'rent', amount: 20_000 });
+
+    const service = makeService(ctx);
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+    const summary = financeSummary({ ...inputs, period: DECEMBER, basis: 'due_date' });
+
+    // Признак привязки прошёл через сервис: порядок строк сохранён (заказ, затем общий).
+    expect(inputs.expenses.map((e) => e.orderId)).toEqual([order.id, null]);
+
+    // Разбиение аддитивно и согласовано с итогом сводки.
+    expect(summary.expenses.orderLinked).toBe(15_000);
+    expect(summary.expenses.general).toBe(20_000);
+    expect(summary.expenses.orderLinked + summary.expenses.general).toBe(summary.expenses.total);
+    expect(summary.expenses.total).toBe(35_000);
+  });
 });
 
 /**
