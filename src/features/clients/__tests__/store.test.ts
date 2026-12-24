@@ -232,7 +232,9 @@ describe('клиентский кэш: управление реестрами �
       const suggestions = api.getState().reasonSuggestions;
       expect(suggestions.map((row) => row.id)).toEqual([target.id]);
       expect(suggestions[0]?.usageCount).toBe(2);
-      expect((api.getState().presetRows.reason ?? []).find((row) => row.id === target.id)?.usageCount).toBe(2);
+      expect(
+        (api.getState().presetRows.reason ?? []).find((row) => row.id === target.id)?.usageCount,
+      ).toBe(2);
     } finally {
       ctx.close();
     }

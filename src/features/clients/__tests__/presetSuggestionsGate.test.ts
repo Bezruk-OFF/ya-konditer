@@ -18,7 +18,12 @@ import { createRoot } from 'react-dom/client';
 
 import type { PresetSuggestion } from '@/data/repositories/presets';
 
-import { useAutoCollectDateTitlePreset, useAutoCollectReasonPreset, useDateTitleSuggestions, useReasonSuggestions } from '../hooks';
+import {
+  useAutoCollectDateTitlePreset,
+  useAutoCollectReasonPreset,
+  useDateTitleSuggestions,
+  useReasonSuggestions,
+} from '../hooks';
 import type { ClientsService } from '../service';
 import { createClientsStore } from '../store';
 import type { ClientsStoreApi } from '../store';
@@ -64,10 +69,7 @@ function preset(id: string, text: string): PresetSuggestion {
  * читают список при монтировании, поэтому заполненность кэша задаётся именно
  * ответом сервиса, а не предустановкой состояния.
  */
-function makeService(
-  reasons: PresetSuggestion[] = [],
-  dateTitles: PresetSuggestion[] = [],
-) {
+function makeService(reasons: PresetSuggestion[] = [], dateTitles: PresetSuggestion[] = []) {
   const saveReason = jest.fn().mockResolvedValue(preset('r1', 'Повод'));
   const saveDateTitle = jest.fn().mockResolvedValue(preset('d1', 'День рождения'));
   const listReasons = jest.fn().mockResolvedValue(reasons);

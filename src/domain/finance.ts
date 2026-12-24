@@ -430,9 +430,10 @@ export function totalExpenses(expenses: readonly ExpenseLike[]): Kopecks {
  * [`sumKopecks`](money.ts:102), что и [`totalExpenses`](finance.ts:410),
  * поэтому `orderLinked + general === total` держится по построению.
  */
-export function splitExpensesByOrder(
-  expenses: readonly ExpenseLike[],
-): { orderLinked: Kopecks; general: Kopecks } {
+export function splitExpensesByOrder(expenses: readonly ExpenseLike[]): {
+  orderLinked: Kopecks;
+  general: Kopecks;
+} {
   const orderLinked: Kopecks[] = [];
   const general: Kopecks[] = [];
 

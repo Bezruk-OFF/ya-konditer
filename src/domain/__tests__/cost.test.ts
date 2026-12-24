@@ -34,15 +34,15 @@ function line(packPrice: number, qtyInBaseUnits: number, wastePct: number): Reci
 
 describe('ingredientLineCost', () => {
   it('без отхода: pack_price × qty / pack_size', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 0 })).toBe(
-      2000,
-    );
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 0 }),
+    ).toBe(2000);
   });
 
   it('отход 50 % и 100 %', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 50 })).toBe(
-      3000,
-    );
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 50 }),
+    ).toBe(3000);
     expect(
       ingredientLineCost({ qtyInBaseUnits: 200, packPrice: 10, packSize: 1, wastePct: 100 }),
     ).toBe(4000);
@@ -50,25 +50,34 @@ describe('ingredientLineCost', () => {
 
   it('округляет один раз на строку', () => {
     // 3 × 333 × 1.1 = 1098.9 → 1099.
-    expect(ingredientLineCost({ qtyInBaseUnits: 3, packPrice: 333, packSize: 1, wastePct: 10 })).toBe(
-      1099,
-    );
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 3, packPrice: 333, packSize: 1, wastePct: 10 }),
+    ).toBe(1099);
   });
 
   it('небезопасный вход даёт ноль строки', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: -1, packPrice: 10, packSize: 1, wastePct: 0 })).toBe(
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: -1, packPrice: 10, packSize: 1, wastePct: 0 }),
+    ).toBe(0);
+    expect(ingredientLineCost({ qtyInBaseUnits: 1, packPrice: -1, packSize: 1, wastePct: 0 })).toBe(
       0,
     );
-    expect(ingredientLineCost({ qtyInBaseUnits: 1, packPrice: -1, packSize: 1, wastePct: 0 })).toBe(0);
   });
 
   it('packSize <= 0 даёт ноль строки (деление на ноль недопустимо)', () => {
-    expect(ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: 0, wastePct: 0 })).toBe(0);
+    expect(
+      ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: 0, wastePct: 0 }),
+    ).toBe(0);
     expect(
       ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: -5, wastePct: 0 }),
     ).toBe(0);
     expect(
-      ingredientLineCost({ qtyInBaseUnits: 100, packPrice: 10_00, packSize: Number.NaN, wastePct: 0 }),
+      ingredientLineCost({
+        qtyInBaseUnits: 100,
+        packPrice: 10_00,
+        packSize: Number.NaN,
+        wastePct: 0,
+      }),
     ).toBe(0);
   });
 

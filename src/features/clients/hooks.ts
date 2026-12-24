@@ -578,10 +578,7 @@ export function usePresetRows(kind: PresetKind): {
   }, [api, kind]);
 
   const info = queryInfo(state, clientsPresetRowsKey(kind));
-  const reload = useCallback(
-    () => api.loadPresetRows(kind, { force: true }),
-    [api, kind],
-  );
+  const reload = useCallback(() => api.loadPresetRows(kind, { force: true }), [api, kind]);
 
   return {
     rows: state.presetRows[kind] ?? [],
@@ -607,24 +604,20 @@ export function usePresetMutations(): {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
 
-  const run = useCallback(
-    async <T,>(task: () => Promise<T>): Promise<T | undefined> => {
-      if (inFlight.current) return undefined;
-      inFlight.current = true;
-      setBusy(true);
-      try {
-        return await task();
-      } finally {
-        inFlight.current = false;
-        setBusy(false);
-      }
-    },
-    [],
-  );
+  const run = useCallback(async <T>(task: () => Promise<T>): Promise<T | undefined> => {
+    if (inFlight.current) return undefined;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      return await task();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, []);
 
   const rename = useCallback(
-    (kind: PresetKind, id: string, text: string) =>
-      run(() => api.renamePreset(kind, id, text)),
+    (kind: PresetKind, id: string, text: string) => run(() => api.renamePreset(kind, id, text)),
     [api, run],
   );
 

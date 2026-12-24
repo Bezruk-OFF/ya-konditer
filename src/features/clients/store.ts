@@ -321,8 +321,7 @@ export function createClientsStore(service: ClientsService): ClientsStoreApi {
         kind === 'reason'
           ? service.presets.listReasons({ includeArchived: true })
           : service.presets.listDateTitles({ includeArchived: true }),
-      (value) =>
-        store.setState((prev) => ({ presetRows: { ...prev.presetRows, [kind]: value } })),
+      (value) => store.setState((prev) => ({ presetRows: { ...prev.presetRows, [kind]: value } })),
     );
 
   /**

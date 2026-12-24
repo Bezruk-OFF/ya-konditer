@@ -118,8 +118,15 @@ describe('переименование поводов (правка №6 EDIT-11
     expect(listed?.usageCount).toBe(1);
 
     const row = ctx.raw
-      .prepare('SELECT text, normalized, usage_count, updated_at FROM order_reason_presets WHERE id = ?')
-      .get(preset.id) as { text: string; normalized: string; usage_count: number; updated_at: string };
+      .prepare(
+        'SELECT text, normalized, usage_count, updated_at FROM order_reason_presets WHERE id = ?',
+      )
+      .get(preset.id) as {
+      text: string;
+      normalized: string;
+      usage_count: number;
+      updated_at: string;
+    };
     expect(row).toEqual({
       text: 'Юбилей',
       normalized: 'юбилей',

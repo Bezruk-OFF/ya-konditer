@@ -361,10 +361,7 @@ function renamePreset(
 
     // Тот же нормализованный ключ: меняется только отображаемый текст.
     if (target.normalized === normalized) {
-      tx.update(table)
-        .set({ text: parsed, updatedAt: timestamp })
-        .where(eq(table.id, id))
-        .run();
+      tx.update(table).set({ text: parsed, updatedAt: timestamp }).where(eq(table.id, id)).run();
 
       return {
         preset: {
