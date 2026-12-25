@@ -349,6 +349,22 @@ describe('каталог: архивация и списки', () => {
     ctx.close();
   });
 
+  it('только что созданное изделие действующее: видно в «Действующих», не в «Архиве»', async () => {
+    // Подтверждение, что баг кэша не в фильтре: запись создаётся с `archivedAt`
+    // null и попадает в `status:'active'` (правка №3 EDIT-25).
+    const ctx = createTestContext();
+
+    const option = await ctx.products.create({ name: 'Новый торт' });
+
+    const active = await ctx.products.list({ status: 'active' });
+    expect(active.map((row) => row.id)).toContain(option.id);
+
+    const archived = await ctx.products.list({ status: 'archived' });
+    expect(archived.map((row) => row.id)).not.toContain(option.id);
+
+    ctx.close();
+  });
+
   it('фильтрует по категории и ищет по названию, категории и описанию', async () => {
     const ctx = createTestContext();
     insertProduct(ctx, { id: 'p1', name: 'Наполеон', category: 'Торты' });

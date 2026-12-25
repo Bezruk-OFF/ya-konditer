@@ -547,14 +547,24 @@ describe('настройки и справочники', () => {
     expect(state.dataRevision).toBe(revisionBefore);
   });
 
-  it('быстрое создание изделия обновляет варианты поиска', async () => {
+  it('быстрое создание изделия обновляет варианты поиска и меняет ссылку справочника', async () => {
     const ctx = createTestContext();
     const { api } = makeStore(ctx);
+
+    await api.loadOrders({});
+    const revisionBefore = api.getState().dataRevision;
+    const optionsBefore = api.getState().productOptions;
 
     const option = await api.createProduct({ name: 'Эклер', basePrice: 15_000 });
 
     const state = api.getState();
     expect(state.productOptions[productsQueryKey('Эклер', 20)]).toEqual([option]);
+    // Ссылка `productOptions` изменилась — это сигнал, который наблюдает мост
+    // инвалидации каталога (правка №3 EDIT-25).
+    expect(state.productOptions).not.toBe(optionsBefore);
+    // Справочник изделий не трогает выборки заказов: ревизия не растёт.
+    expect(state.dataRevision).toBe(revisionBefore);
+    expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
   });
 
   it('запоздавший ответ поиска клиентов не перезаписывает более свежий', async () => {

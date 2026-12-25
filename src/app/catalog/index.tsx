@@ -1,6 +1,6 @@
 import { FlashList } from '@shopify/flash-list';
-import { router, useSitemap, type Href } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect, useSitemap, type Href } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -132,6 +132,32 @@ function CatalogContent() {
 
   const { rows, settled, isStale, isError, error, reload } = useCatalogProducts(filters);
   const { categories } = useCatalogCategories();
+
+  /*
+    ПЕРЕСМОТР (правка №3, EDIT-25 §4.1). Страховка от внешних изменений
+    справочника изделий (быстрое создание в мастере заказа и любые будущие
+    пути записи): при возврате фокуса перечитываем активную выборку.
+
+    Первый фокус (вход на экран) пропускаем: первичное чтение уже выполняет
+    эффект монтирования `useCatalogProducts()`, иначе был бы дублирующий
+    запрос. Свежий `reload` берём из ref, чтобы подписка на фокус не
+    перезапускалась при смене фильтров (иначе смена фильтра дала бы лишнее
+    чтение поверх штатной загрузки по ключу).
+  */
+  const reloadRef = useRef(reload);
+  useEffect(() => {
+    reloadRef.current = reload;
+  }, [reload]);
+  const skippedFirstFocusRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!skippedFirstFocusRef.current) {
+        skippedFirstFocusRef.current = true;
+        return;
+      }
+      void reloadRef.current();
+    }, []),
+  );
 
   const openProduct = (id: string) => {
     if (canOpen) router.push({ pathname: PRODUCT_DETAIL_ROUTE, params: { id } } as Href);

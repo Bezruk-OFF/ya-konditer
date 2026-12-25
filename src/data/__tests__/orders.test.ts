@@ -1576,3 +1576,17 @@ describe('редактирование заказа (правка №1)', () => 
     ctx.close();
   });
 });
+
+describe('единый справочник изделий каталог ↔ заказы (правка №3 EDIT-25)', () => {
+  it('изделие, созданное быстрым созданием заказов, видно в активном списке каталога', async () => {
+    const ctx = createTestContext();
+
+    // Быстрое создание изделия в мастере заказа пишет в общий репозиторий.
+    const option = await ctx.products.create({ name: 'Эклер', basePrice: 15_000 });
+
+    const active = await ctx.products.list({ status: 'active' });
+    expect(active.map((row) => row.id)).toContain(option.id);
+
+    ctx.close();
+  });
+});

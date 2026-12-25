@@ -14,7 +14,7 @@
 import { createTestContext, insertProduct } from '@/data/__tests__/support/node-sqlite';
 import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
-import { CATALOG_CATEGORIES_KEY, CATALOG_CATEGORY_ROWS_KEY } from '../keys';
+import { CATALOG_CATEGORIES_KEY, CATALOG_CATEGORY_ROWS_KEY, catalogListKey } from '../keys';
 import { createCatalogService } from '../service';
 import { createCatalogStore } from '../store';
 
@@ -129,6 +129,41 @@ describe('инвалидация после операций над катего
 
     await api.loadCategoryRows({ force: true });
     expect(api.getState().categoryRows.map((row) => row.name)).toEqual(['Торты']);
+
+    ctx.close();
+  });
+});
+
+describe('инвалидация после внешней записи в справочник изделий (правка №3 EDIT-25)', () => {
+  it('изделие, созданное в обход каталога, видно в «Действующих» после invalidate', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Наполеон' });
+    const { api } = makeStore(ctx);
+    const key = catalogListKey({ status: 'active' });
+
+    // Каталог прочитал активный список: изделие из мастера ещё не создано.
+    await api.loadList({ status: 'active' });
+    expect(api.getState().lists[key]?.map((row) => row.id)).toEqual(['p1']);
+
+    // Быстрое создание изделия идёт вне каталога — прямо через репозиторий.
+    const option = await ctx.products.create({ name: 'Эклер', basePrice: 15_000 });
+
+    // Пока каталог не инвалидирован, выборка считается свежей: чтение пропускается.
+    await api.loadList({ status: 'active' });
+    expect(api.getState().lists[key]?.map((row) => row.id)).toEqual(['p1']);
+
+    // Мост инвалидации (или штатная мутация) помечает выборку устаревшей.
+    api.invalidate();
+    expect(api.getState().queries[key]?.stale).toBe(true);
+
+    // Перечитывание отдаёт свежий список — изделие «всплывает» в «Действующих».
+    await api.loadList({ status: 'active' });
+    expect(
+      api
+        .getState()
+        .lists[key]?.map((row) => row.id)
+        .sort(),
+    ).toEqual([option.id, 'p1'].sort());
 
     ctx.close();
   });
