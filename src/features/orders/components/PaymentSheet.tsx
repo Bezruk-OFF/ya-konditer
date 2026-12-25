@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { BalanceOrder } from '@/domain/balance';
 import { formatKopecks } from '@/domain/money';
@@ -42,6 +43,29 @@ import { formatDateTime } from '@/lib/dates';
  * `KeyboardAvoidingView` + `ScrollView`, а контейнер получил `maxHeight`/
  * `flexShrink`. Раньше при поднятой клавиатуре окно сдвигалось целиком и верх
  * формы (заголовок и поле «Сумма») уходил за экран — ввод был не виден.
+ *
+ * ПЕРЕСМОТР (EDIT-27, §3.2). Решение `EDIT-22` сохранено как задел, но было
+ * недостаточным: `ScrollView` без сжатия внутри ограниченного `sheet`
+ * (`maxHeight:'91%'`) не доходил до конца, поэтому низ формы (поле «Заметка»,
+ * кнопки) оставался перекрытым. Верх (поле «Сумма») `EDIT-22` починил верно —
+ * он виден и остаётся.
+ *
+ * УТОЧНЕНИЕ (Правило 8, визуальный гейт). Спецификация §3.2 предлагала у
+ * `ScrollView` короткое `flex:1`, но здесь `sheet` имеет **auto-высоту**
+ * (ограничен только `maxHeight`), а `flex:1` раскрывается в `flexBasis:0` →
+ * панель схлопывалась в нулевую высоту и форма не показывалась (заказчик
+ * подтвердил в Expo Go). Поэтому вместо `flex:1` тело получает
+ * `flexGrow/flexShrink:1` при `flexBasis:'auto'`: базис — высота контента,
+ * но при переполнении `sheet` тело ужимается и прокручивается до конца.
+ * (В мастере `flex:1` у тела верен — там родитель-`KeyboardAvoidingView`
+ * имеет заданную `flex:1`-высоту.)
+ *
+ * УТОЧНЕНИЕ (Правило 8, визуальный гейт). Приём из §3.2: `Modal` получает
+ * `statusBarTranslucent`/`navigationBarTranslucent` (как [`Sheet`](../../../ui/Sheet.tsx:106)),
+ * иначе `KeyboardAvoidingView` внутри `Modal` на Android считает доступную
+ * высоту неверно и низ формы («Заметка») уходит под клавиатуру. Дополнительно
+ * нижний safe-area inset добавлен контенту скролла как запас. Поле «Заметка»
+ * и подпись «Способ» упорядочены по итогам гейта (кнопки способа — в строку).
  */
 
 /** Подписи способов оплаты. */
@@ -97,6 +121,8 @@ function PaymentForm({
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и подсказки полей — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
+  /** EDIT-27 (визуальный гейт): нижний inset — запас, чтобы «Заметка» не упиралась в клавиатуру. */
+  const insets = useSafeAreaInsets();
   const [amount, setAmount] = useState(() => initialAmount(due));
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [note, setNote] = useState('');
@@ -122,17 +148,26 @@ function PaymentForm({
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={busy ? undefined : onClose}>
+    <Modal
+      visible
+      transparent
+      animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={busy ? undefined : onClose}
+    >
       {/* ПЕРЕСМОТР (EDIT-22): подъём/прокрутка при клавиатуре — образец публичного Sheet. */}
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <View style={styles.sheet}>
+          {/* EDIT-27 §3.2: сжатие тела — прокрутка доходит до конца (поле «Заметка»/кнопки). */}
           <ScrollView
+            style={styles.list}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            contentContainerStyle={styles.content}
+            contentContainerStyle={[styles.content, { paddingBottom: spacing.xxl + insets.bottom }]}
           >
             <Text style={styles.title}>Добавить оплату</Text>
             <Text style={styles.hint}>
@@ -161,7 +196,7 @@ function PaymentForm({
               </Text>
             ) : null}
 
-            <Text style={styles.label}>Способ</Text>
+            {/* EDIT-27 (визуальный гейт): подпись «Способ» убрана — кнопки самоочевидны. */}
             <View style={styles.methods}>
               {PAYMENT_METHODS.map((candidate) => (
                 <Pressable
@@ -244,6 +279,12 @@ const createStyles = (theme: ThemeValue) =>
       borderTopLeftRadius: radius.lg,
       borderTopRightRadius: radius.lg,
     },
+    /**
+     * EDIT-27 §3.2 (уточнено визуальным гейтом): тело формы сжимается внутри
+     * `sheet` (`maxHeight`) и прокручивается. `flexBasis:'auto'` — потому что
+     * `sheet` auto-высотный: `flex:1` (`flexBasis:0`) схлопнул бы панель.
+     */
+    list: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto' },
     content: {
       padding: spacing.lg,
       paddingBottom: spacing.xxl,
@@ -270,21 +311,27 @@ const createStyles = (theme: ThemeValue) =>
     },
     inputError: { borderColor: theme.palette.danger },
     error: { fontSize: fontSize.small, color: theme.palette.danger },
-    methods: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    /**
+     * EDIT-27 (визуальный гейт): компактный ряд — все способы в одну строку.
+     * `flex:1` делит ширину поровну, без переноса; высота касания сохранена.
+     */
+    methods: { flexDirection: 'row', gap: spacing.sm },
     method: {
+      flex: 1,
       backgroundColor: theme.palette.surface,
       borderColor: theme.palette.borderStrong,
       borderWidth: 1,
       borderRadius: radius.pill,
       minHeight: hitSlopSize,
+      alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: spacing.lg,
+      paddingHorizontal: spacing.xs,
     },
     methodSelected: {
       backgroundColor: theme.palette.caramelSoft,
       borderColor: theme.palette.caramel,
     },
-    methodLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
+    methodLabel: { fontSize: fontSize.caption, fontWeight: '600', color: theme.palette.cocoa700 },
     methodLabelSelected: { color: theme.palette.cocoa900 },
     actions: { marginTop: spacing.md, gap: spacing.sm },
   });

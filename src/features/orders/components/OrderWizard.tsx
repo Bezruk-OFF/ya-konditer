@@ -273,11 +273,14 @@ export function OrderWizard({
     <FormProvider {...form}>
       <Stack.Screen options={{ gestureEnabled: false }} />
       {/*
-        ПЕРЕСМОТР (правка №19, EDIT-24 §3.2). Футер мастера прижат к низу экрана,
-        поэтому нижний inset безопасной зоны отдан не `edges` (он приподнял бы
-        весь экран), а самому футеру: `paddingBottom` считается на месте как
-        `spacing.sm + insets.bottom`. Верхний/боковые края остаются у
-        `SafeAreaView`.
+        ПЕРЕСМОТР (правка №20, EDIT-27 §3.1). Единый паттерн форм: тело-ScrollView
+        получает `flex:1` (сжимается под клавиатурой и прокручивается), а блок
+        действия перенесён ВНУТРЬ скролла (эталон `ClientForm`/`ProductForm`/
+        `RecipeForm`/`Sheet`). Раньше футер был фиксированным соседом ScrollView,
+        а тело не сжималось — при клавиатуре «Итого»+«Далее» уезжали за край.
+        Нижний inset безопасной зоны сохраняется (constraint `EDIT-24` §3.2): он
+        отдан блоку действия как `paddingBottom: spacing.sm + insets.bottom`.
+        Верхний/боковые края остаются у `SafeAreaView`.
       */}
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
         <KeyboardAvoidingView
@@ -286,6 +289,7 @@ export function OrderWizard({
         >
           <ScrollView
             ref={scroll}
+            style={styles.scroll}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={styles.content}
@@ -372,9 +376,8 @@ export function OrderWizard({
                 ) : null}
               </>
             ) : null}
-          </ScrollView>
-          <View style={styles.footer}>
-            <View style={[styles.footerContent, { paddingBottom: spacing.sm + insets.bottom }]}>
+            {/* EDIT-27 §3.1: блок действия внутри скролла (единый паттерн форм). */}
+            <View style={[styles.action, { paddingBottom: spacing.sm + insets.bottom }]}>
               {step > 0 ? <AmountRow label="Итого" value={amounts.totalAmount} emphasis /> : null}
               {busy ? (
                 <Text accessibilityLiveRegion="polite" style={styles.message}>
@@ -389,7 +392,7 @@ export function OrderWizard({
                 fullWidth
               />
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
       <SheetTriggerContext.Provider value={backTrigger}>
@@ -451,6 +454,8 @@ const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.palette.background },
     keyboard: { flex: 1 },
+    /** EDIT-27 §3.1: тело-ScrollView сжимается под клавиатурой (был без `flex:1`). */
+    scroll: { flex: 1 },
     content: {
       width: '100%',
       maxWidth: 720,
@@ -481,19 +486,10 @@ const createStyles = (theme: ThemeValue) =>
     },
     barActive: { backgroundColor: theme.palette.cocoa500 },
     stack: { gap: spacing.md },
-    footer: {
-      backgroundColor: theme.palette.surface,
-      borderTopWidth: 1,
-      borderTopColor: theme.palette.border,
-    },
-    footerContent: {
-      width: '100%',
-      maxWidth: 720,
-      alignSelf: 'center',
-      paddingHorizontal: spacing.lg,
-      /** Нижний отступ добавляется на месте с inset (EDIT-24 §3.2), верхний — здесь. */
-      paddingTop: spacing.sm,
-      gap: spacing.sm,
-    },
+    /**
+     * EDIT-27 §3.1: блок действия внутри скролла вместо фиксированного футера.
+     * Нижний inset добавляется на месте с `insets.bottom` (constraint EDIT-24 §3.2).
+     */
+    action: { paddingTop: spacing.sm, gap: spacing.sm },
     message: { color: theme.palette.cocoa700, fontSize: fontSize.small },
   });
