@@ -90,6 +90,13 @@ describe('convertQuantity', () => {
     expect(convertQuantity(-1, 'g', 'kg')).toBeNull();
     expect(convertQuantity(Number.NaN, 'g', 'kg')).toBeNull();
   });
+
+  it('согласованность базы пересчёта выхода рецепта (правка №4 EDIT-26)', () => {
+    // Именно эти два пересчёта дают приёмочные значения себестоимости:
+    // 1000 г → 1 кг (÷1000) и 1000 г → 1000 г (как есть).
+    expect(convertQuantity(1000, 'g', 'kg')).toBe(1);
+    expect(convertQuantity(1000, 'g', 'g')).toBe(1000);
+  });
 });
 
 describe('baseUnitPriceKopecks', () => {

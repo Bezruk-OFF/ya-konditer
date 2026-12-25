@@ -372,19 +372,31 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
                 <Text style={styles.blockTitle}>Себестоимость и рекомендуемая цена</Text>
 
                 {preview.hasItems ? (
-                  <View style={styles.breakdown}>
-                    <BreakdownRow label="Ингредиенты" value={preview.cost.ingredientsCost} />
-                    <BreakdownRow label="Стоимость времени" value={preview.cost.laborCost} />
-                    <BreakdownRow
-                      label="Себестоимость всего замеса"
-                      value={preview.cost.batchCost}
-                    />
-                    <BreakdownRow
-                      label={unitCostLabel(draft.yieldUnit)}
-                      value={preview.cost.unitCost}
-                      emphasis
-                    />
-                  </View>
+                  <>
+                    <View style={styles.breakdown}>
+                      <BreakdownRow label="Ингредиенты" value={preview.cost.ingredientsCost} />
+                      <BreakdownRow label="Стоимость времени" value={preview.cost.laborCost} />
+                      <BreakdownRow
+                        label="Себестоимость всего замеса"
+                        value={preview.cost.batchCost}
+                      />
+                      <BreakdownRow
+                        label={unitCostLabel(draft.yieldUnit)}
+                        value={preview.cost.unitCost}
+                        emphasis
+                      />
+                    </View>
+                    {/*
+                      Подпись приведена к семантике единицы выхода (правка №4
+                      EDIT-26, §4.2): себестоимость выше — за одну единицу
+                      `yieldUnit`, а в заказе пересчитывается в единицу позиции.
+                      Значения блока и формула не меняются.
+                    */}
+                    <Text style={styles.hint}>
+                      Себестоимость показана за 1 {unitLabel(draft.yieldUnit)} — за единицу выхода
+                      рецепта. В заказе она пересчитывается в единицу позиции.
+                    </Text>
+                  </>
                 ) : (
                   <Text style={styles.text}>
                     Заполните состав, выход и время — расчёт появится здесь.

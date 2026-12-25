@@ -301,12 +301,34 @@ export function createRecipesStore(service: RecipesService): RecipesStoreApi {
    * По умолчанию — весь кэш рецептов и ингредиентов (`ingredients|…`,
    * `recipes|…`). Ключи заказов сюда не входят: их снимки неприкосновенны
    * (§7.1).
+   *
+   * Устаревшие записи авто-себестоимости (`recipes|cost|<pid>`) **удаляются**,
+   * а не только помечаются `stale`: раз данные помечены устаревшими, отдавать
+   * их как «готовые» нельзя — [`useProductCost()`](hooks.ts:195) дождётся
+   * фонового перечитывания, а не покажет «залипшее» старое значение (правка
+   * №4 EDIT-26, §3.3). Ключи заказов не адресуются — инвариант сохраняется.
    */
   api.invalidate = (prefixes = RECIPE_CACHE_PREFIXES) => {
-    store.setState((prev) => ({
-      queries: invalidateByPrefixes(prev.queries, prefixes),
-      dataRevision: prev.dataRevision + 1,
-    }));
+    store.setState((prev) => {
+      const nextQueries = invalidateByPrefixes(prev.queries, prefixes);
+
+      // Удаляем устаревшие записи себестоимости по затронутым ключам `recipes|cost|`.
+      let nextCosts = prev.costs;
+      for (const key of Object.keys(prev.queries)) {
+        if (!key.startsWith(RECIPES_COST_PREFIX)) continue;
+        if (!prefixes.some((prefix) => key.startsWith(prefix))) continue;
+        const productId = key.slice(RECIPES_COST_PREFIX.length);
+        if (nextCosts[productId] === undefined) continue;
+        if (nextCosts === prev.costs) nextCosts = { ...prev.costs };
+        delete nextCosts[productId];
+      }
+
+      return {
+        queries: nextQueries,
+        costs: nextCosts,
+        dataRevision: prev.dataRevision + 1,
+      };
+    });
   };
 
   /** Запись ингредиента: справочник и себестоимость изделий устаревают. */

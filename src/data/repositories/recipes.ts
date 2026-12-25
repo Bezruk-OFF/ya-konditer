@@ -124,10 +124,25 @@ export interface RecipeCostInput {
   items: RecipeItemInput[];
 }
 
-/** Авто-себестоимость изделия для позиции заказа. */
+/**
+ * Авто-себестоимость изделия для позиции заказа.
+ *
+ * Поля `batchCost`/`yieldQty`/`yieldUnit` передаются «как есть» из рецепта:
+ * репозиторий не знает единицу позиции заказа и не навязывает её. Пересчёт
+ * к единице позиции делает вызывающая сторона доменной
+ * [`unitCostForUnit()`](../../domain/cost.ts:189) (правка №4 EDIT-26, §3.2).
+ * Поле `unitCost` сохраняется для обратной совместимости — себестоимость
+ * за 1 единицу `yieldUnit`.
+ */
 export interface ProductCostInfo {
   productId: string;
-  /** Себестоимость одной единицы изделия. */
+  /** Себестоимость всего замеса (копейки), «как есть» из рецепта. */
+  batchCost: number;
+  /** Сколько единиц изделия даёт рецепт. */
+  yieldQty: number;
+  /** Единица выхода рецепта. */
+  yieldUnit: Unit;
+  /** Себестоимость одной единицы выхода: `round(batchCost / yieldQty)`. */
   unitCost: number;
   ingredientsCost: number;
   laborCost: number;
@@ -569,6 +584,7 @@ export function createRecipesRepository(
         .select({
           id: recipes.id,
           yieldQty: recipes.yieldQty,
+          yieldUnit: recipes.yieldUnit,
           laborMinutes: recipes.laborMinutes,
         })
         .from(recipes)
@@ -611,6 +627,11 @@ export function createRecipesRepository(
 
       return {
         productId,
+        // Батч и выход отдаются «как есть»: пересчёт к единице позиции —
+        // на стороне вызывающего через доменную `unitCostForUnit()` (§3.2).
+        batchCost: cost.batchCost,
+        yieldQty: row.yieldQty,
+        yieldUnit: row.yieldUnit,
         unitCost: cost.unitCost,
         ingredientsCost: cost.ingredientsCost,
         laborCost: cost.laborCost,

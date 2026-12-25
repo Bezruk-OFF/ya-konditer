@@ -14,6 +14,8 @@
  * - `costForProduct` даёт авто-себестоимость и `null` без активного рецепта.
  */
 
+import { unitCostForUnit } from '@/domain/cost';
+
 import { createTestContext, insertClient, insertProduct } from './support/node-sqlite';
 import type { TestContext } from './support/node-sqlite';
 
@@ -810,6 +812,38 @@ describe('costForProduct', () => {
     // 100 г × 10 коп = 1000 коп; при целевой марже 30 % цена ≈ 1429 коп.
     expect(info?.unitCost).toBe(1000);
     expect(info?.recommendedPrice).toBe(1429);
+
+    ctx.close();
+  });
+
+  it('отдаёт батч и выход «как есть» для пересчёта к единице позиции', async () => {
+    const ctx = createTestContext();
+    insertProduct(ctx, { id: 'p1', name: 'Торт' });
+    const flour = await seedIngredient(ctx, {
+      name: 'Мука',
+      unit: 'g',
+      packPrice: 252_00,
+      packSize: 1000,
+    });
+    await ctx.recipes.create({
+      productId: 'p1',
+      yieldQty: 1000,
+      yieldUnit: 'g',
+      items: [{ ingredientId: flour, qty: 1000, unit: 'g' }],
+    });
+
+    const info = await ctx.recipes.costForProduct('p1');
+    expect(info).not.toBeNull();
+    // Батч и выход передаются «как есть»; репозиторий единицу позиции не знает.
+    expect(info?.batchCost).toBe(25200);
+    expect(info?.yieldQty).toBe(1000);
+    expect(info?.yieldUnit).toBe('g');
+    expect(info?.unitCost).toBe(25);
+
+    // Пересчёт к единице позиции — доменной функцией из «сырых» полей (§7).
+    expect(unitCostForUnit(info!.batchCost, info!.yieldQty, info!.yieldUnit, 'kg')).toBe(25200);
+    expect(unitCostForUnit(info!.batchCost, info!.yieldQty, info!.yieldUnit, 'g')).toBe(25);
+    expect(unitCostForUnit(info!.batchCost, info!.yieldQty, info!.yieldUnit, 'pcs')).toBeNull();
 
     ctx.close();
   });

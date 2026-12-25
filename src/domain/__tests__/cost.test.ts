@@ -17,6 +17,7 @@ import {
   packLineKopecks,
   recipeCost,
   recommendedPriceForMargin,
+  unitCostForUnit,
   unitProductCost,
 } from '@/domain/cost';
 import type { RecipeCostItem } from '@/domain/cost';
@@ -204,6 +205,66 @@ describe('unitProductCost', () => {
 
   it('ноль батча даёт ноль независимо от выхода', () => {
     expect(unitProductCost(0, 12)).toBe(0);
+  });
+});
+
+describe('unitCostForUnit (правка №4 EDIT-26)', () => {
+  // Приёмочный пример §7: рецепт 1000 г, батч 25200 коп (252 ₽).
+  const YIELD_QTY = 1000;
+  const YIELD_UNIT = 'g' as const;
+  const BATCH_COST = 25200;
+
+  it('приводит выход рецепта к единице позиции', () => {
+    // 1000 г → 1 кг: 25200 / 1 = 25200 (252 ₽ за кг).
+    expect(unitCostForUnit(BATCH_COST, YIELD_QTY, YIELD_UNIT, 'kg')).toBe(25200);
+    // 1000 г → 1000 г: 25200 / 1000 = 25 (0,25 ₽ за г).
+    expect(unitCostForUnit(BATCH_COST, YIELD_QTY, YIELD_UNIT, 'g')).toBe(25);
+  });
+
+  it('единицы г и кг согласованы: unitCost(кг) = unitCost(г) × 1000', () => {
+    // Значение без остатка деления: тождество выполняется копейка в копейку.
+    const perGram = unitCostForUnit(25000, YIELD_QTY, YIELD_UNIT, 'g')!;
+    const perKilo = unitCostForUnit(25000, YIELD_QTY, YIELD_UNIT, 'kg')!;
+    expect(perGram).toBe(25);
+    expect(perKilo).toBe(25000);
+    expect(perKilo).toBe(perGram * 1000);
+  });
+
+  it('при остатке деления единицы согласованы в пределах одного округления', () => {
+    // 25200 / 1000 = 25,2 → 25 за г; за кг — 25200. Тождество ×1000 приблизительное:
+    // расхождение равно остатку округления на мелкой единице (25000 vs 25200).
+    const perGram = unitCostForUnit(BATCH_COST, YIELD_QTY, YIELD_UNIT, 'g')!;
+    const perKilo = unitCostForUnit(BATCH_COST, YIELD_QTY, YIELD_UNIT, 'kg')!;
+    expect(perGram).toBe(25);
+    expect(perKilo).toBe(25200);
+    // Ошибка меньше цены одной мелкой единицы — не «похожее» число, а округление.
+    expect(Math.abs(perKilo - perGram * 1000)).toBeLessThan(1000);
+  });
+
+  it('несовместимая единица даёт null, а не «похожее» число', () => {
+    // Штуки несовместимы с массой выхода рецепта.
+    expect(unitCostForUnit(BATCH_COST, YIELD_QTY, YIELD_UNIT, 'pcs')).toBeNull();
+    // Масса несовместима с объёмом.
+    expect(unitCostForUnit(BATCH_COST, YIELD_QTY, 'l', 'kg')).toBeNull();
+  });
+
+  it('при совпадении единиц совпадает с unitProductCost', () => {
+    const expected = unitProductCost(BATCH_COST, YIELD_QTY);
+    expect(unitCostForUnit(BATCH_COST, YIELD_QTY, YIELD_UNIT, YIELD_UNIT)).toBe(expected);
+    expect(unitCostForUnit(BATCH_COST, 12, 'pcs', 'pcs')).toBe(unitProductCost(BATCH_COST, 12));
+  });
+
+  it('нулевой/отрицательный/нечисловой вход даёт null', () => {
+    expect(unitCostForUnit(BATCH_COST, 0, YIELD_UNIT, 'g')).toBeNull();
+    expect(unitCostForUnit(BATCH_COST, -1000, YIELD_UNIT, 'g')).toBeNull();
+    expect(unitCostForUnit(BATCH_COST, Number.NaN, YIELD_UNIT, 'g')).toBeNull();
+    expect(unitCostForUnit(-1, YIELD_QTY, YIELD_UNIT, 'g')).toBeNull();
+    expect(unitCostForUnit(Number.NaN, YIELD_QTY, YIELD_UNIT, 'g')).toBeNull();
+  });
+
+  it('пересчёт объёма: 2000 мл при батче 30000 → 15 за мл, 15000 за л', () => {
+    expect(unitCostForUnit(30000, 2000, 'ml', 'ml')).toBe(15);
+    expect(unitCostForUnit(30000, 2000, 'ml', 'l')).toBe(15000);
   });
 });
 

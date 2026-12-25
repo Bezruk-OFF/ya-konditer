@@ -5,6 +5,7 @@ import { useEffect, useRef, type ComponentRef } from 'react';
 import { FULFILLMENTS, PAYMENT_METHODS, UNITS } from '@/data/schema';
 import type { ClientAddressView } from '@/data/repositories/addresses';
 import type { PresetSuggestion } from '@/data/repositories/presets';
+import { unitCostForUnit } from '@/domain/cost';
 import { formatKopecks } from '@/domain/money';
 import { useProductCost } from '@/features/recipes/hooks';
 import { Button } from '@/ui/Button';
@@ -60,52 +61,78 @@ function addressDetails(address: ClientAddressView): string | null {
 }
 
 /**
- * Себестоимость позиции с авто-подстановкой из рецепта (этап 4, §7.3).
+ * Себестоимость позиции с авто-подстановкой из рецепта (этап 4, §7.3;
+ * пересчёт в единицу позиции — правка №4 EDIT-26, §4.1).
  *
- * Для изделия с активным рецептом значение по умолчанию берётся из
- * [`costForProduct()`](../../../../data/repositories/recipes.ts) через
- * [`useProductCost()`](../../../recipes/hooks.ts) и помечается подписью «из
- * рецепта»; поле остаётся редактируемым. Ручная правка снимает метку и не
- * трогает рецепт — переопределение действует только на этот заказ. Без
- * активного рецепта (или у разовой позиции) поведение прежнее: пустое поле и
- * ручной ввод (мини-этап 3.2). Подстановка касается только новой позиции при
- * создании заказа — снимки оформленных заказов неприкосновенны (§7.1).
+ * Для изделия с активным рецептом значение считается доменной
+ * [`unitCostForUnit()`](../../../../domain/cost.ts:189) от стоимости замеса и
+ * выхода, **приведённого к единице позиции**: `кг` даёт цену за килограмм,
+ * `г` — за грамм, а несовместимая величина (`шт` к массе) — `null`, и тогда
+ * число не подставляется, а показывается подсказка. Значение помечается меткой
+ * [`unitCostSource`](../../orderWizard.ts:41) `'recipe'`; пока метка стоит (или
+ * поле пустое), поле держится актуальным — смена единицы позиции и фоновая
+ * перечитка рецепта после его правки обновляют себестоимость без перезахода.
+ * Ручная правка снимает метку и не перебивается: переопределение действует
+ * только на этот заказ. Без активного рецепта (или у разовой позиции) поведение
+ * прежнее: пустое поле и ручной ввод (мини-этап 3.2). Подстановка касается
+ * только новой позиции при создании заказа — снимки оформленных заказов
+ * неприкосновенны (§7.1).
  */
 function WizardItemCostField({
   index,
   productId,
-  fromRecipe,
+  unit,
   source,
   error,
 }: {
   index: number;
   productId: string | null;
-  fromRecipe: boolean;
+  /** Единица позиции заказа; смена пересчитывает себестоимость (§4.1). */
+  unit: WizardItem['unit'];
   source: WizardItem['unitCostSource'];
   error?: string;
 }) {
   const { control, getValues, setValue } = useFormContext<OrderDraft>();
   const { cost } = useProductCost(productId);
-  const autoCost = cost?.unitCost;
-  const applied = useRef(false);
 
-  // Авто-подстановка «один раз на позицию»: ручную правку не перебиваем, а при
-  // отсутствии активного рецепта оставляем поле пустым (ручной путь 3.2).
+  // Авто-значение из рецепта, приведённое к единице позиции. `null` — рецепта
+  // нет, единица несовместима с выходом или выход не задан (§2, решение 3).
+  const autoCost =
+    cost === undefined ? null : unitCostForUnit(cost.batchCost, cost.yieldQty, cost.yieldUnit, unit);
+  // Рецепт есть, но привести себестоимость к единице позиции нельзя.
+  const incompatible = cost !== undefined && autoCost === null && productId !== null;
+
+  // Поле обновляется, пока оно остаётся авто-значением из рецепта (метка
+  // `'recipe'`) или пустым; как только пользователь ввёл своё (метка снята и
+  // поле непустое) — авто-подстановка молчит (§2, решение 5). Это заменяет
+  // прежний одноразовый `applied`-флаг: после фоновой перечитки рецепта поле
+  // получает новую себестоимость без перезахода (§7).
   useEffect(() => {
-    if (applied.current) return;
-    if (source === 'recipe') {
-      applied.current = true;
+    if (productId === null || cost === undefined) return;
+    const current = getValues(`items.${index}.unitCost`);
+    const isAuto = source === 'recipe' || current.trim() === '';
+    if (!isAuto) return;
+
+    // Несовместимая единица: числом не подставляем. Прежнее авто-значение
+    // убираем, чтобы не показывать цифру, не относящуюся к этой единице.
+    if (autoCost === null) {
+      if (current.trim() !== '') {
+        setValue(`items.${index}.unitCost`, '', { shouldDirty: false });
+      }
       return;
     }
-    if (productId === null || autoCost === undefined) return;
-    applied.current = true;
-    if (getValues(`items.${index}.unitCost`).trim() === '') {
-      setValue(`items.${index}.unitCost`, formatKopecks(autoCost, { withSymbol: false }), {
-        shouldDirty: false,
-      });
-      setValue(`items.${index}.unitCostSource`, 'recipe', { shouldDirty: false });
-    }
-  }, [autoCost, getValues, index, productId, setValue, source]);
+
+    const next = formatKopecks(autoCost, { withSymbol: false });
+    if (current === next) return;
+    setValue(`items.${index}.unitCost`, next, { shouldDirty: false });
+    setValue(`items.${index}.unitCostSource`, 'recipe', { shouldDirty: false });
+  }, [autoCost, cost, getValues, index, productId, setValue, source]);
+
+  const hint = incompatible
+    ? 'Себестоимость недоступна: единица позиции несовместима с рецептом.'
+    : source === 'recipe'
+      ? 'Себестоимость из рецепта — её можно изменить для этого заказа.'
+      : undefined;
 
   return (
     <Controller
@@ -117,11 +144,7 @@ function WizardItemCostField({
           keyboardType="decimal-pad"
           placeholder="0"
           error={error}
-          hint={
-            fromRecipe
-              ? 'Себестоимость из рецепта — её можно изменить для этого заказа.'
-              : undefined
-          }
+          hint={hint}
           value={field.value}
           onChangeText={(text) => {
             field.onChange(text);
@@ -217,7 +240,7 @@ export function WizardItemsStep({
             <WizardItemCostField
               index={index}
               productId={item.productId}
-              fromRecipe={item.unitCostSource === 'recipe'}
+              unit={item.unit}
               source={item.unitCostSource}
               error={error(`items.${index}.unitCost`)}
             />

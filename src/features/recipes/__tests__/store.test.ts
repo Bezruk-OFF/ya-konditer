@@ -29,7 +29,7 @@ import {
   recipeProductKey,
 } from '../keys';
 import type { RecipesService } from '../service';
-import { createRecipesStore } from '../store';
+import { createRecipesStore, RECIPE_CACHE_PREFIXES } from '../store';
 
 /** Собирает сервис рецептов над репозиториями тестового стенда и стор над ним. */
 function makeStore(ctx: TestContext) {
@@ -194,6 +194,39 @@ describe('инвалидация при записи рецепта', () => {
     expect(state.queries[recipeProductKey('p1')]?.stale).toBe(true);
     expect(state.queries[recipeCostKey('p1')]?.stale).toBe(true);
     expect(state.recipes['p1']?.items).toHaveLength(1);
+  });
+
+  it('инвалидация удаляет устаревшие costs, а не «залипает» (правка №4 EDIT-26)', async () => {
+    const ctx = createTestContext();
+    const ingredient = await ctx.ingredients.create(ingredientInput());
+    insertProduct(ctx, { id: 'p1', name: 'Торт' });
+    const recipe = await ctx.recipes.create({
+      productId: 'p1',
+      items: [{ ingredientId: ingredient.id, qty: 100, unit: 'g' }],
+    });
+    const { api } = makeStore(ctx);
+
+    // Себестоимость прочитана и лежит в кэше.
+    await api.loadProductCost('p1');
+    expect(api.getState().costs['p1']).toBeDefined();
+
+    // Запись рецепта помечает `recipes|cost|p1` устаревшим...
+    await api.updateRecipe(recipe.id, {
+      items: [{ ingredientId: ingredient.id, qty: 200, unit: 'g' }],
+    });
+
+    const state = api.getState();
+    // ...и запись удаляется, чтобы хук не отдавал заведомо устаревшее значение.
+    expect(state.costs['p1']).toBeUndefined();
+    expect(state.queries[recipeCostKey('p1')]?.stale).toBe(true);
+  });
+
+  it('правило инвалидации не расширено: RECIPE_CACHE_PREFIXES без ключей заказов', () => {
+    for (const prefix of RECIPE_CACHE_PREFIXES) {
+      expect(prefix.startsWith('orders|')).toBe(false);
+      expect(prefix.startsWith('today|')).toBe(false);
+      expect(prefix.startsWith('calendar|')).toBe(false);
+    }
   });
 });
 

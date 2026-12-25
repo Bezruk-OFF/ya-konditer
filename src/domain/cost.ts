@@ -29,6 +29,8 @@
 
 import { roundKopecks, sumKopecks, unitPriceKopecks } from './money';
 import type { Kopecks } from './money';
+import { convertQuantity } from './units';
+import type { Unit } from './units';
 
 /**
  * Строка рецепта в объёме, нужном себестоимости.
@@ -169,6 +171,30 @@ export function recipeCost(
  */
 export function unitProductCost(batchCost: Kopecks, yieldQty: number): Kopecks {
   return unitPriceKopecks(batchCost, yieldQty);
+}
+
+/**
+ * Себестоимость одной единицы изделия в целевой единице:
+ * `round(batchCost / convertQuantity(yieldQty, yieldUnit, targetUnit))`.
+ *
+ * **Единственная точка** пересчёта себестоимости на произвольную единицу
+ * (принцип «одна формула на понятие», правка №4 EDIT-26). Выход рецепта
+ * приводится к единице позиции доменной [`convertQuantity()`](units.ts:115):
+ * `unitCost(kg) = unitCost(g) × 1000`. Несовместимые величины (`kg` к `pcs`)
+ * дают `null`, а не «похожее» число — молчаливое допущение это источник двух
+ * разных себестоимостей одного изделия. Некорректный вход (не конечное,
+ * отрицательное, нулевой выход) также даёт `null`.
+ */
+export function unitCostForUnit(
+  batchCost: Kopecks,
+  yieldQty: number,
+  yieldUnit: Unit,
+  targetUnit: Unit,
+): Kopecks | null {
+  const yieldInTarget = convertQuantity(yieldQty, yieldUnit, targetUnit);
+  if (yieldInTarget === null || yieldInTarget <= 0) return null;
+  if (!Number.isFinite(batchCost) || batchCost < 0) return null;
+  return roundKopecks(batchCost / yieldInTarget);
 }
 
 /**
