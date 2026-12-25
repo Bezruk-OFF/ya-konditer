@@ -143,4 +143,15 @@ describe('правило инвалидации: снимки заказов н�
       expect(prefix.startsWith(RECIPES_PREFIX)).toBe(false);
     }
   });
+
+  // РЕВИЗИЯ 2: инвалидация при записи заказа/платеже идёт через мост и адресует
+  // ровно сводку и ряд — снимки заказов этим путём помечены быть не могут.
+  it('префиксы сводки и ряда моста не адресуют снимки заказов', () => {
+    const bridgePrefixes = [FINANCE_SUMMARY_PREFIX, FINANCE_SERIES_PREFIX];
+    for (const key of orderKeys) {
+      for (const prefix of bridgePrefixes) {
+        expect(key.startsWith(prefix)).toBe(false);
+      }
+    }
+  });
 });

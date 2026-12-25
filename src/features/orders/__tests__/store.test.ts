@@ -659,6 +659,57 @@ describe('выходные дни календаря (правка №2 EDIT-7)'
   });
 });
 
+describe('сигнал моста: запись заказа и платёж повышают dataRevision', () => {
+  it('создание заказа, платёж и правка повышают dataRevision, инвалидируя только ключи заказов', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadOrders({});
+    await api.loadCalendar('2026-12-06');
+    const ordersKey = ordersQueryKey({});
+
+    // Создание заказа — публикация: ревизия растёт (наблюдаемый сигнал моста).
+    const revisionStart = api.getState().dataRevision;
+    const created = await api.createOrder(orderInput('c1'));
+    expect(api.getState().dataRevision).toBeGreaterThan(revisionStart);
+
+    // Платёж — снова публикация.
+    const revisionAfterCreate = api.getState().dataRevision;
+    await api.addPayment(created.id, paymentInput(100_000));
+    expect(api.getState().dataRevision).toBeGreaterThan(revisionAfterCreate);
+
+    // Правка заказа — тоже публикация.
+    const revisionAfterPayment = api.getState().dataRevision;
+    await api.updateOrder(created.id, { discount: 10_000 });
+    expect(api.getState().dataRevision).toBeGreaterThan(revisionAfterPayment);
+
+    // Стор заказов о финансах не знает: инвалидируются только ключи заказов.
+    expect(api.selectors.isQueryStale(api.getState(), ordersKey)).toBe(true);
+  });
+
+  it('запись налоговой настройки меняет ссылку settings, не инвалидируя ключи заказов', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+    await api.loadOrders({});
+    const settingsBefore = api.getState().settings;
+    const revisionBefore = api.getState().dataRevision;
+
+    await api.setSetting('tax_mode', 'npd');
+
+    const state = api.getState();
+    // Снимок заменён новой ссылкой — это и есть сигнал моста.
+    expect(state.settings).not.toBe(settingsBefore);
+    expect(state.settings.tax_mode).toBe('npd');
+    // Ключи заказов не инвалидируются и ревизия заказов не растёт.
+    expect(state.dataRevision).toBe(revisionBefore);
+    expect(api.selectors.isQueryStale(state, ordersQueryKey({}))).toBe(false);
+  });
+});
+
 describe('селекторы баланса', () => {
   it('считает баланс той же доменной формулой, что и репозиторий', async () => {
     const ctx = createTestContext();

@@ -346,13 +346,3 @@ export function useSaveExpense(): SaveExpenseActions {
     busy: createMutation.busy || updateMutation.busy || removeMutation.busy,
   };
 }
-
-/**
- * Инвалидация сводки и ряда после записи заказа или платежа.
- * Экран карточки/мастера вызывает её явно: стор финансов не подписан на стор
- * заказов, событие передаётся оттуда, где заказ фактически записан (§7.1).
- */
-export function useInvalidateOrderWrites(): () => void {
-  const api = useFinanceStore();
-  return useCallback(() => api.invalidateOrderWrites(), [api]);
-}

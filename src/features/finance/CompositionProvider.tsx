@@ -7,18 +7,22 @@
  *
  * Кэш заказов при этом не пересоздаётся: финансовый слой только читает
  * репозитории из общего сервиса и не заводит второй доступ к БД. Связь
- * односторонняя — запись заказа или платёж помечают сводку и ряд устаревшими
- * через [`useInvalidateOrderWrites()`](hooks.ts:1), но снимки заказов
- * неприкосновенны (§1.2).
+ * односторонняя — **оба** события (смена налоговых настроек и запись заказа/
+ * платёж) закрываются **единым** мостом инвалидации
+ * ([`subscribeFinanceInvalidation`](settingsBridge.ts:1), правка №3 EDIT-28):
+ * подписка на снимок настроек и публикации стора заказов помечает сводку и ряд
+ * устаревшими. Снимки заказов неприкосновенны (§1.2), обратной зависимости
+ * `orders → finance` нет.
  */
 
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
-import { useOrdersService } from '@/features/orders/CompositionProvider';
+import { useOrdersService, useOrdersStore } from '@/features/orders/CompositionProvider';
 
 import { createFinanceService } from './service';
 import type { FinanceService } from './service';
+import { subscribeFinanceInvalidation } from './settingsBridge';
 import { createFinanceStore } from './store';
 import type { FinanceStoreApi } from './store';
 
@@ -28,9 +32,20 @@ const FinanceStoreContext = createContext<FinanceStoreApi | null>(null);
 /** Делает сервис финансов и его кэш доступными хукам под деревом. */
 export function FinanceServiceProvider({ children }: { children: ReactNode }) {
   const ordersService = useOrdersService();
+  const ordersStore = useOrdersStore();
 
   const service = useMemo(() => createFinanceService(ordersService), [ordersService]);
   const store = useMemo(() => createFinanceStore(service), [service]);
+
+  // Мост инвалидации (правка №3 EDIT-28): смена налоговых настроек в снимке
+  // стора заказов и публикация записи заказа/платежа (рост `dataRevision`)
+  // помечают сводку и ряд устаревшими. Провайдер живёт внутри
+  // `OrdersServiceProvider`, поэтому видит тот же стор заказов. Подписка
+  // снимается при размонтировании.
+  useEffect(
+    () => subscribeFinanceInvalidation({ orders: ordersStore, finance: store }),
+    [ordersStore, store],
+  );
 
   return (
     <FinanceServiceContext.Provider value={service}>
