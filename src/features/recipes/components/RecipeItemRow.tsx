@@ -59,20 +59,12 @@ export function RecipeItemRow({
 
   return (
     <View style={styles.card} accessibilityLabel={`Строка состава ${index + 1}`}>
-      <View style={styles.header}>
-        <Text style={styles.index}>Ингредиент {index + 1}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Убрать строку ${index + 1}`}
-          hitSlop={8}
-          onPress={onRemove}
-          disabled={disabled}
-          style={styles.remove}
-        >
-          <Text style={styles.removeText}>Убрать</Text>
-        </Pressable>
-      </View>
-
+      {/*
+        Заголовок «Ингредиент N» убран (EDIT-34 §2.3): нумерация сохраняется
+        только для скринридера (accessibilityLabel строки и кнопки «Удалить»).
+        Кнопка удаления перенесена в нижний левый угол карточки (правка по
+        визуальному гейту).
+      */}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
@@ -100,73 +92,100 @@ export function RecipeItemRow({
         </Text>
       ) : null}
 
+      {/* Верхняя строка: количество и кнопки единиц (визуальный гейт). */}
       <View style={styles.fieldsRow}>
-        <View style={styles.fieldGrow}>
+        <View style={styles.inputField}>
           <Field
-            label="Количество"
             value={item.qty}
             onChangeText={onChangeQty}
             keyboardType="decimal-pad"
-            placeholder="Например, 250"
+            placeholder="Количество"
             error={errors?.qty}
             disabled={disabled}
           />
         </View>
-        <View style={styles.fieldGrow}>
+        <View style={styles.rowRight}>
+          <View style={styles.units}>
+            {units.map((unit) => {
+              const selected = item.unit === unit;
+              return (
+                <Pressable
+                  key={unit}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled }}
+                  accessibilityLabel={unitLabel(unit)}
+                  onPress={() => onChangeUnit(unit)}
+                  disabled={disabled}
+                  style={({ pressed }) => [
+                    styles.unitChip,
+                    selected && styles.unitChipSelected,
+                    (pressed || disabled) && styles.dimmed,
+                  ]}
+                >
+                  <Text style={[styles.unitChipText, selected && styles.unitChipTextSelected]}>
+                    {selected ? '✓ ' : ''}
+                    {unitLabel(unit)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {errors?.unit !== undefined ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {errors.unit}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      {/*
+        Нижняя строка: поле отхода и пояснение к нему. Пояснение выровнено
+        по центру поля и по высоте не превышает его (одна строка).
+      */}
+      <View style={styles.fieldsRow}>
+        <View style={styles.inputField}>
           <Field
-            label="Отход, %"
             value={item.wastePct}
             onChangeText={onChangeWaste}
             keyboardType="decimal-pad"
-            placeholder="0"
-            hint="Потери при обработке"
+            placeholder="Отход, %"
             error={errors?.wastePct}
             disabled={disabled}
           />
         </View>
-      </View>
-
-      <View style={styles.unitBlock}>
-        <Text style={styles.unitLabel}>Единица количества</Text>
-        <View style={styles.units}>
-          {units.map((unit) => {
-            const selected = item.unit === unit;
-            return (
-              <Pressable
-                key={unit}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected, disabled }}
-                accessibilityLabel={unitLabel(unit)}
-                onPress={() => onChangeUnit(unit)}
-                disabled={disabled}
-                style={({ pressed }) => [
-                  styles.unitChip,
-                  selected && styles.unitChipSelected,
-                  (pressed || disabled) && styles.dimmed,
-                ]}
-              >
-                <Text style={[styles.unitChipText, selected && styles.unitChipTextSelected]}>
-                  {selected ? '✓ ' : ''}
-                  {unitLabel(unit)}
-                </Text>
-              </Pressable>
-            );
-          })}
+        <View style={styles.rowRight}>
+          <Text style={styles.wasteHint}>Потери при обработке</Text>
         </View>
-        {errors?.unit !== undefined ? (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {errors.unit}
-          </Text>
-        ) : null}
       </View>
 
-      <View style={styles.costRow}>
-        <Text style={styles.costLabel}>Стоимость строки с отходом</Text>
-        {lineCost === null ? (
-          <Text style={styles.costPlaceholder}>—</Text>
-        ) : (
-          <MoneyText value={lineCost} />
-        )}
+      {/*
+        Нижний ряд карточки: итоговая сумма слева, удаление справа
+        (правка по визуальному гейту). Смысл суммы («с отходом») сохранён
+        в `accessibilityLabel`, но видимой подписи нет.
+      */}
+      <View style={styles.footerRow}>
+        {/*
+          Сумма выровнена по оси числа в поле «Количество»: тот же левый
+          отступ, что у текста внутри `Field` (`paddingHorizontal` инпута).
+        */}
+        <View style={styles.costValue} accessibilityLabel="Стоимость строки с отходом">
+          {lineCost === null ? (
+            <Text style={styles.costPlaceholder}>—</Text>
+          ) : (
+            <MoneyText value={lineCost} />
+          )}
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Удалить строку ${index + 1}`}
+          hitSlop={8}
+          onPress={onRemove}
+          disabled={disabled}
+          style={styles.remove}
+        >
+          <Text style={styles.removeText}>Удалить</Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -183,13 +202,6 @@ const createStyles = (theme: ThemeValue) =>
       borderColor: theme.palette.border,
       backgroundColor: theme.palette.surface,
     },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.sm,
-    },
-    index: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.textMuted },
     remove: {
       minHeight: spacing.xl,
       minWidth: hitSlopSize,
@@ -212,11 +224,35 @@ const createStyles = (theme: ThemeValue) =>
     pickerText: { fontSize: fontSize.body, fontWeight: '600', color: theme.palette.cocoa900 },
     pickerPlaceholder: { color: theme.palette.textMuted, fontWeight: '500' },
     pickerHint: { fontSize: fontSize.caption, color: theme.palette.textMuted },
-    fieldsRow: { flexDirection: 'row', gap: spacing.md },
+    fieldsRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
     fieldGrow: { flex: 1, minWidth: 0 },
-    unitBlock: { gap: spacing.sm },
-    unitLabel: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa900 },
-    units: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    /**
+     * Правая колонка строки: дети растягиваются по ширине, а кнопки единиц и
+     * текст пояснения центрируются/прижимаются собственными правилами.
+     */
+    rowRight: { flex: 1, minWidth: 0 },
+    /**
+     * Ширина поля под 7 знаков («1000000») с учётом внутренних отступов
+     * (`paddingHorizontal: spacing.md`) — поля «Количество» и «Отход, %»
+     * одинакового размера. Плейсхолдер-подпись при этом умещается целиком.
+     */
+    inputField: { width: 104 },
+    /** Пояснение к полю отхода: по центру высоты поля, не выше его (`hitSlopSize`). */
+    wasteHint: {
+      flexShrink: 1,
+      fontSize: fontSize.small,
+      lineHeight: hitSlopSize,
+      textAlign: 'right',
+      color: theme.palette.cocoa700,
+    },
+    /** Кнопки единиц — по центру между полем и правым краем карточки. */
+    units: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      flexShrink: 1,
+      alignSelf: 'center',
+    },
     unitChip: {
       minHeight: hitSlopSize,
       minWidth: hitSlopSize,
@@ -234,13 +270,15 @@ const createStyles = (theme: ThemeValue) =>
     unitChipText: { fontSize: fontSize.small, fontWeight: '600', color: theme.palette.cocoa700 },
     unitChipTextSelected: { color: theme.palette.cocoa900 },
     dimmed: { opacity: 0.7 },
-    costRow: {
+    /** Нижний ряд: удаление слева, сумма справа. */
+    footerRow: {
       flexDirection: 'row',
-      alignItems: 'baseline',
+      alignItems: 'center',
       justifyContent: 'space-between',
       gap: spacing.sm,
     },
-    costLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
+    /** Левый отступ совпадает с `paddingHorizontal` поля — сумма на оси числа «Количество». */
+    costValue: { paddingLeft: spacing.md },
     costPlaceholder: { fontSize: fontSize.body, color: theme.palette.textMuted },
     error: { fontSize: fontSize.small, color: theme.palette.danger },
   });

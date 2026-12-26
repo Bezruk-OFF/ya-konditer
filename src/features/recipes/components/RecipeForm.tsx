@@ -268,13 +268,12 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
             />
           ) : (
             <>
+              {/*
+                Заголовок «Состав на один замес» и пояснение под ним убраны
+                (EDIT-34 §2.2): список ингредиентов идёт сразу. Стили
+                `blockTitle`/`hint` остаются — они нужны другим блокам.
+              */}
               <Card>
-                <Text style={styles.blockTitle}>Состав на один замес</Text>
-                <Text style={styles.hint}>
-                  Что и сколько идёт на один замес. Количество можно указать в граммах или
-                  килограммах — приложение само переводит к цене ингредиента.
-                </Text>
-
                 {draft.items.length === 0 ? (
                   <Text style={styles.hint}>
                     Состав пока пуст — добавьте первый ингредиент ниже.
@@ -314,6 +313,7 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
                   variant="secondary"
                   onPress={addItem}
                   fullWidth
+                  style={styles.addItemButton}
                 />
               </Card>
 
@@ -506,6 +506,8 @@ const createStyles = (theme: ThemeValue) =>
     hint: { fontSize: fontSize.small, color: theme.palette.textMuted, lineHeight: 20 },
     error: { fontSize: fontSize.small, color: theme.palette.danger },
     items: { gap: spacing.md },
+    /** Отступ кнопки от последней карточки состава — тот же шаг, что между строками (§2.1). */
+    addItemButton: { marginTop: spacing.md },
     fieldsRow: { flexDirection: 'row', gap: spacing.md },
     fieldGrow: { flex: 1, minWidth: 0 },
     group: { gap: spacing.sm },
