@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { router, useFocusEffect, type Href } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -40,6 +40,7 @@ import {
 } from '../recipeDraft';
 import type { RecipeDraft, RecipeItemDraft, RecipeItemIssue } from '../recipeDraft';
 import { UNIT_LABELS, unitCostLabel, unitLabel } from '../ingredientLabels';
+import { consumePendingIngredientPick } from '../ingredientPickerResult';
 import { IngredientPickerSheet } from './IngredientPickerSheet';
 import { RecipeItemRow } from './RecipeItemRow';
 
@@ -156,6 +157,56 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
       });
     },
     [updateItem],
+  );
+
+  /*
+    ПЕРЕСМОТР (правка EDIT-35 §4.2). Возврат из формы создания ингредиента.
+
+    Экран рецепта не размонтируется при push формы создания, поэтому черновик
+    и `pickerIndex` живут. Но `pickIngredient` зависит от `draft`, и фокус-эффект,
+    подписанный один раз, «поймал» бы устаревшее замыкание — поэтому держим
+    актуальную функцию в ref (приём `reloadRef` из каталога,
+    [`catalog/index.tsx`](../../app/catalog/index.tsx:147)). Первый фокус (вход
+    на экран) пропускаем: выходить из формы ещё некуда.
+  */
+  const pickIngredientRef = useRef(pickIngredient);
+  useEffect(() => {
+    pickIngredientRef.current = pickIngredient;
+  }, [pickIngredient]);
+
+  /** Строка, для которой открывали пикер и ждём подстановки. */
+  const awaitingPickIndexRef = useRef<number | null>(null);
+
+  /**
+   * Открыть форму создания ингредиента из пикера (EDIT-35 §2 решение 2).
+   *
+   * Лист уже закрыт обработчиком пикера. Здесь запоминаем ожидающую строку,
+   * сбрасываем `pickerIndex` и уводим на форму; возврат — через `router.back()`
+   * из формы, черновик рецепта при этом не теряется.
+   */
+  const createIngredient = () => {
+    if (pickerIndex === null) return;
+    awaitingPickIndexRef.current = pickerIndex;
+    setPickerIndex(null);
+    router.push({ pathname: '/ingredients/new', params: { returnTo: 'picker' } } as Href);
+  };
+
+  const skippedFirstFocusRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!skippedFirstFocusRef.current) {
+        skippedFirstFocusRef.current = true;
+        return;
+      }
+      const index = awaitingPickIndexRef.current;
+      if (index === null) return;
+      awaitingPickIndexRef.current = null;
+      const option = consumePendingIngredientPick();
+      if (option !== null) pickIngredientRef.current(index, option);
+      // Отмена создания (нет результата) — снова открываем пикер на той же строке
+      // (§2 решение 5), чтобы строка не осталась «зависшей» без объяснения.
+      else setPickerIndex(index);
+    }, []),
   );
 
   const evaluation = evaluateRecipeDraft(draft);
@@ -451,6 +502,7 @@ export function RecipeForm({ productId, productName, onLeave }: RecipeFormProps)
         onSelect={(option) => {
           if (pickerIndex !== null) pickIngredient(pickerIndex, option);
         }}
+        onCreateNew={createIngredient}
       />
     </SafeAreaView>
   );

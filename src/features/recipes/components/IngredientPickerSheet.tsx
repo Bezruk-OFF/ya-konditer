@@ -33,9 +33,19 @@ export type IngredientPickerSheetProps = {
   visible: boolean;
   onClose: () => void;
   onSelect: (option: IngredientOption) => void;
+  /**
+   * Открыть форму создания нового ингредиента. Пока не задан — кнопка
+   * «Создать новый ингредиент» не рендерится (обратная совместимость).
+   */
+  onCreateNew?: () => void;
 };
 
-export function IngredientPickerSheet({ visible, onClose, onSelect }: IngredientPickerSheetProps) {
+export function IngredientPickerSheet({
+  visible,
+  onClose,
+  onSelect,
+  onCreateNew,
+}: IngredientPickerSheetProps) {
   // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвет индикатора — от runtime-палитры.
   const styles = useThemedStyles(createStyles);
   const theme = useTheme();
@@ -65,14 +75,39 @@ export function IngredientPickerSheet({ visible, onClose, onSelect }: Ingredient
     close();
   };
 
+  /*
+    Сначала закрываем лист (сбрасываем поиск и вызываем `onClose`), затем
+    навигируем: пикер — это `Modal`, он рисуется поверх навигации, поэтому
+    уводить с экрана «сквозь» открытый лист нельзя (EDIT-35 §2 решение 2).
+  */
+  const createNew = () => {
+    close();
+    onCreateNew?.();
+  };
+
   return (
-    <Sheet visible={visible} title="Выбор ингредиента" onClose={close} scrollable={false}>
+    <Sheet
+      visible={visible}
+      title="Выбор ингредиента"
+      onClose={close}
+      scrollable={false}
+      footer={
+        onCreateNew !== undefined ? (
+          <Button
+            title="Создать новый ингредиент"
+            variant="secondary"
+            fullWidth
+            onPress={createNew}
+          />
+        ) : undefined
+      }
+    >
       <Field
         label="Поиск ингредиента"
         value={queryInput}
         onChangeText={setQueryInput}
         placeholder="Название"
-        hint="Если нужного нет — добавьте его в справочнике ингредиентов."
+        hint="Если нужного нет — нажмите «Создать новый ингредиент»."
       />
 
       <View style={styles.listBlock}>
@@ -93,7 +128,7 @@ export function IngredientPickerSheet({ visible, onClose, onSelect }: Ingredient
           </View>
         ) : options.length === 0 ? (
           <Text style={styles.hint}>
-            Ничего не нашли. Уточните название или добавьте ингредиент в справочнике.
+            Ничего не нашли. Уточните название или нажмите «Создать новый ингредиент».
           </Text>
         ) : (
           <View style={styles.stack}>

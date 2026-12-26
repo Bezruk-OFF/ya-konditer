@@ -29,7 +29,6 @@ import { recipesPriceChangeError, recipesReadError } from '@/features/recipes/re
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
 import { EmptyState } from '@/ui/EmptyState';
-import { MoneyText } from '@/ui/MoneyText';
 import { fontSize, hitSlopSize, radius, spacing } from '@/ui/theme';
 import { useTheme, type ThemeValue } from '@/ui/ThemeProvider';
 import { useThemedStyles } from '@/ui/useThemedStyles';
@@ -245,13 +244,6 @@ function IngredientContent() {
                 {formatKopecks(ingredient.packPrice)}
               </Text>
 
-              <View style={styles.priceRow}>
-                <Text style={styles.priceLabel}>
-                  Цена за 1 {baseUnitLabel(ingredient.unit)} (справочно)
-                </Text>
-                <MoneyText value={ingredient.baseUnitPrice} size="title" />
-              </View>
-
               {ingredient.archived ? (
                 <View style={styles.archiveBadge}>
                   <Text style={styles.archiveLabel}>В архиве</Text>
@@ -356,14 +348,6 @@ const createStyles = (theme: ThemeValue) =>
     stateText: { fontSize: fontSize.body, color: theme.palette.textMuted },
     name: { fontSize: fontSize.title, fontWeight: '700', color: theme.palette.cocoa900 },
     pack: { marginTop: spacing.xs, fontSize: fontSize.small, color: theme.palette.cocoa700 },
-    priceRow: {
-      marginTop: spacing.md,
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      justifyContent: 'space-between',
-      gap: spacing.md,
-    },
-    priceLabel: { fontSize: fontSize.small, color: theme.palette.textMuted },
     supplier: { marginTop: spacing.sm, fontSize: fontSize.small, color: theme.palette.textMuted },
     archiveBadge: {
       alignSelf: 'flex-start',

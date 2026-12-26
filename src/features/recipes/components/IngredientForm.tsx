@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import type { IngredientView } from '@/data/repositories/ingredients';
 import type { Unit } from '@/domain/units';
 import { Button } from '@/ui/Button';
 import { Card } from '@/ui/Card';
@@ -61,8 +62,17 @@ import {
 export type IngredientFormProps = {
   /** `null` — создание нового ингредиента. */
   ingredientId: string | null;
-  /** Куда вести после сохранения; по умолчанию — назад или к списку. */
-  onSaved?: (id: string) => void;
+  /**
+   * Куда вести после сохранения; по умолчанию — назад или к списку.
+   *
+   * ПЕРЕСМОТР (правка EDIT-35 §3.2): вторым аргументом отдаём готовый
+   * [`IngredientView`](../../data/repositories/ingredients.ts:62), чтобы вызывающий
+   * (например, [`new.tsx`](../../app/ingredients/new.tsx:1) по пути из пикера)
+   * мог построить вариант подстановки без повторного чтения из стора. Расширение
+   * аддитивное: существующий вызов в [`edit.tsx`](../../app/ingredients/edit.tsx:45)
+   * второй аргумент просто игнорирует.
+   */
+  onSaved?: (id: string, ingredient: IngredientView) => void;
   /** Возврат без сохранения. */
   onLeave: () => void;
 };
@@ -121,7 +131,7 @@ export function IngredientForm({ ingredientId, onSaved, onLeave }: IngredientFor
         toUpdateIngredientInput(draft),
       );
       if (saved === undefined) return;
-      if (onSaved !== undefined) onSaved(saved.id);
+      if (onSaved !== undefined) onSaved(saved.id, saved);
       else if (router.canGoBack()) router.back();
       else router.replace('/ingredients');
     } catch (caught) {
