@@ -134,7 +134,7 @@ describe('ЛК: сохранение настроек без перечитыв�
   });
 });
 
-describe('Календарь (EDIT-16 §3.1–3.2): список дня — все статусы, счётчик — по активным', () => {
+describe('Календарь (EDIT-16 §3.1–3.2 / EDIT-29 РЕВИЗИЯ 2): список дня — все видимые статусы, счётчик — по всем видимым', () => {
   it('запрос календаря читает все статусы, а не только активные', async () => {
     const ctx = createTestContext();
     insertClient(ctx, { id: 'c1', name: 'Мария' });
@@ -179,8 +179,8 @@ describe('Календарь (EDIT-16 §3.1–3.2): список дня — вс
     expect(ids).toContain(delivered.id);
 
     const { dayLoads } = groupCalendarOrders(rows, '2026-12-06', 3);
-    // Счётчик/подсветка — только по активному: выданный не «грузит» день.
-    expect(dayLoads['2026-12-06']).toEqual({ count: 1, freePlaces: 2, category: 'available' });
+    // Счётчик/подсветка — по всем видимым заказам дня: активный и выданный (РЕВИЗИЯ 2).
+    expect(dayLoads['2026-12-06']).toEqual({ count: 2, freePlaces: 1, category: 'available' });
   });
 });
 
@@ -237,6 +237,51 @@ describe('ЛК: смена флага лимита переоценивает к
         freePlaces: sample.freePlaces,
       });
     }
+  });
+});
+
+describe('ЛК (EDIT-29 §5): смена флага видимости статусов не инвалидирует выборки', () => {
+  it('обновляет снимок настроек, не перечитывая заказы и не меняя ключ календаря', async () => {
+    const ctx = createTestContext();
+    insertClient(ctx, { id: 'c1', name: 'Мария' });
+    const { api } = makeStore(ctx);
+
+    await api.loadSettings();
+    await api.loadCalendar('2026-12-06');
+    const revisionBefore = api.getState().dataRevision;
+
+    // Выключаем «Выданные» — видимость применяется на чтении, кэш не сбрасывается.
+    await api.setSetting('calendar_status_delivered_enabled', false);
+
+    const state = api.getState();
+    expect(state.settings.calendar_status_delivered_enabled).toBe(false);
+    // Данные не перечитаны: тот же ключ календаря остаётся свежим.
+    expect(state.dataRevision).toBe(revisionBefore);
+    expect(api.selectors.isQueryStale(state, calendarQueryKey('2026-12-06'))).toBe(false);
+  });
+
+  it('один состав заказов даёт разные представления по флагам видимости', () => {
+    const day = '2026-12-05';
+    const rows = [
+      summary('a', day, 'in_progress'),
+      summary('b', day, 'delivered'),
+      summary('c', day, 'cancelled'),
+    ];
+
+    const allVisible = groupCalendarOrders(rows, day, 3);
+    const withoutHistory = groupCalendarOrders(rows, day, 3, true, {
+      active: true,
+      delivered: false,
+      cancelled: false,
+    });
+
+    // Все видимы: три заказа дня, счётчик — по всем видимым (РЕВИЗИЯ 2).
+    expect(allVisible.ordersByDate[day]).toHaveLength(3);
+    expect(allVisible.dayLoads[day]).toEqual({ count: 3, freePlaces: 0, category: 'full' });
+
+    // История скрыта: в дне остаётся только работа, счётчик падает до одного.
+    expect(withoutHistory.ordersByDate[day]?.map((row) => row.id)).toEqual(['a']);
+    expect(withoutHistory.dayLoads[day]).toEqual({ count: 1, freePlaces: 2, category: 'available' });
   });
 });
 

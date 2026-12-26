@@ -64,6 +64,41 @@ import { useThemedStyles } from '@/ui/useThemedStyles';
 const SIGNIFICANT_KEY = 'calendar_significant_dates_enabled' as const;
 
 /**
+ * Три группы видимости заказов в календаре (правка №29 EDIT-29, §3.6).
+ *
+ * Ровно три ключа — по одному на группу статусов домена
+ * ([`calendarStatusGroup()`](../domain/orderStatus.ts:150)): «В работе» (активные
+ * `new`/`confirmed`/`in_progress`/`ready`), «Выданные» (`delivered`),
+ * «Отменённые» (`cancelled`). Шесть технических статусов в UI не выносятся —
+ * иначе появился бы второй словарь статусов. Дефолт всех трёх — `true`
+ * (поведение EDIT-16: видны все статусы).
+ */
+const CALENDAR_STATUS_TOGGLES = [
+  {
+    key: 'calendar_status_active_enabled',
+    label: 'В работе',
+    hint: 'Заказы, которые ещё не выданы и не отменены. Их число определяет загрузку дня.',
+  },
+  {
+    key: 'calendar_status_delivered_enabled',
+    label: 'Выданные',
+    hint: 'Завершённые заказы — история. На загрузку дня не влияют.',
+  },
+  {
+    key: 'calendar_status_cancelled_enabled',
+    label: 'Отменённые',
+    hint: 'Отменённые заказы — история. На загрузку дня не влияют.',
+  },
+] as const satisfies readonly {
+  key:
+    | 'calendar_status_active_enabled'
+    | 'calendar_status_delivered_enabled'
+    | 'calendar_status_cancelled_enabled';
+  label: string;
+  hint: string;
+}[];
+
+/**
  * Разбирает ввод дневного лимита.
  *
  * ПЕРЕНЕСЕНО из [`profile.tsx`](profile.tsx:94) без изменения поведения
@@ -148,6 +183,7 @@ function CalendarSettingsContent() {
 
         <DailyLimitSection settings={settings} api={api} />
         <SignificantDatesSection settings={settings} api={api} />
+        <CalendarStatusSection settings={settings} api={api} />
         <HolidaysSection />
         <LimitHintsSection settings={settings} />
       </ScrollView>
@@ -399,6 +435,84 @@ function SignificantDatesSection({
             Значимые даты заводятся в карточке клиента.
           </Text>
         </View>
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * Раздел «Какие заказы показывать» — три переключателя видимости групп статусов
+ * (правка №29 EDIT-29, §3.6 и §4.1).
+ *
+ * Значения читаются из общего снимка настроек (`settings.values.*`), запись идёт
+ * через существующий [`api.setSetting`](../features/orders/store.ts:573) — второго
+ * источника правды нет, локального черновика-состояния не заводится (как у
+ * «Значимых дат»). Скрытый вид только убирается из календаря — сами заказы и их
+ * данные не удаляются; при полностью выключенных видах блокировки нет
+ * (§2 решение 6). Ошибка записи показывается тем же способом, что у соседних
+ * секций.
+ */
+function CalendarStatusSection({
+  settings,
+  api,
+}: {
+  settings: ReturnType<typeof useSettings>;
+  api: ReturnType<typeof useOrdersStore>;
+}) {
+  // ПЕРЕСМОТР (правка №3, EDIT-8 §5.2): стили и цвета Switch — от runtime-палитры.
+  const styles = useThemedStyles(createStyles);
+  const theme = useTheme();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Запись флага — как у соседних булевых настроек: оптимистичной подмены нет,
+  // значение появляется из общего снимка после успешной записи.
+  const toggle = async (key: (typeof CALENDAR_STATUS_TOGGLES)[number]['key'], next: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setSetting(key, next);
+    } catch {
+      setError('Не удалось изменить переключатель. Попробуйте ещё раз.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section title="Какие заказы показывать">
+      <Card>
+        <Text style={styles.body}>
+          Выключенный вид просто скрывается из календаря — заказы и их данные не удаляются.
+        </Text>
+        {CALENDAR_STATUS_TOGGLES.map((toggle_) => {
+          const enabled = settings.values[toggle_.key];
+          return (
+            <View key={toggle_.key} style={styles.switchRow}>
+              <View style={styles.switchTextBlock}>
+                <Text style={styles.switchLabel}>{toggle_.label}</Text>
+                <Text style={styles.switchHint}>{toggle_.hint}</Text>
+              </View>
+              <Switch
+                accessibilityLabel={`Показывать «${toggle_.label}» в календаре`}
+                accessibilityHint={toggle_.hint}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: enabled, busy }}
+                disabled={busy}
+                value={enabled}
+                onValueChange={(next) => void toggle(toggle_.key, next)}
+                trackColor={{ false: theme.palette.borderStrong, true: theme.palette.caramelSoft }}
+                thumbColor={enabled ? theme.palette.caramel : theme.palette.surface}
+              />
+            </View>
+          );
+        })}
+        {error !== null ? (
+          <Text accessibilityRole="alert" style={styles.messageDanger}>
+            {error}
+          </Text>
+        ) : null}
       </Card>
     </Section>
   );

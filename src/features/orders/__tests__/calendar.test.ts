@@ -1,6 +1,7 @@
 import type { OrderSummary } from '@/data/repositories/shared';
 
 import {
+  ALL_CALENDAR_STATUSES_VISIBLE,
   buildCalendarWeeks,
   CALENDAR_LOAD_LABELS,
   calculateCalendarDayLoad,
@@ -269,7 +270,7 @@ describe('«Календарь»: заказы и загруженность', (
     });
   });
 
-  it('кладёт в список дня все статусы, а загрузку считает только по активным (EDIT-16 §3.1–3.2)', () => {
+  it('кладёт в список дня все видимые заказы, счётчик — по всем видимым (EDIT-29, РЕВИЗИЯ 2)', () => {
     const paidPast = order('a', day, { dueTime: '09:00', payments: [{ amount: 100_000 }] });
     const later = order('b', day, { status: 'ready', dueTime: '18:00' });
     const noTime = order('c', day);
@@ -288,10 +289,10 @@ describe('«Календарь»: заказы и загруженность', (
     ];
     const { ordersByDate, dayLoads } = groupCalendarOrders(rows, '2026-12-15', 4);
 
-    // Список дня — все статусы: работа и история вместе, порядок запроса сохранён.
+    // Список дня — все видимые статусы: работа и история вместе, порядок запроса сохранён.
     expect(ordersByDate[day]).toEqual([paidPast, given, cancelled, later, noTime]);
-    // Загрузка и подсветка — только по активным: выданный и отменённый не «грузят» день.
-    expect(dayLoads[day]).toEqual({ count: 3, freePlaces: 1, category: 'available' });
+    // Счётчик и подсветка — по всем видимым заказам дня: история тоже входит (РЕВИЗИЯ 2).
+    expect(dayLoads[day]).toEqual({ count: 5, freePlaces: 0, category: 'overloaded' });
     expect(Object.keys(dayLoads)).toHaveLength(31);
     expect(dayLoads['2026-12-01']?.count).toBe(1);
     expect(dayLoads['2026-12-31']?.count).toBe(1);
@@ -300,11 +301,11 @@ describe('«Календарь»: заказы и загруженность', (
     expect(dayLoads['2027-01-01']).toBeUndefined();
   });
 
-  it('терминальные статусы не меняют категорию подсветки дня (EDIT-16 §3.2)', () => {
+  it('все видимые заказы входят в счётчик дня (EDIT-29, РЕВИЗИЯ 2)', () => {
     const active = (id: string) => order(id, day, { status: 'in_progress' });
     const onlyActive = groupCalendarOrders([active('a'), active('b')], day, 3);
 
-    // Тот же активный состав плюс выданный и отменённый (по краям) — загрузка не меняется.
+    // Тот же активный состав плюс выданный и отменённый — счётчик растёт.
     const withHistory = groupCalendarOrders(
       [
         active('a'),
@@ -317,11 +318,11 @@ describe('«Календарь»: заказы и загруженность', (
     );
 
     expect(onlyActive.dayLoads[day]).toEqual({ count: 2, freePlaces: 1, category: 'available' });
-    expect(withHistory.dayLoads[day]).toEqual(onlyActive.dayLoads[day]);
+    expect(withHistory.dayLoads[day]).toEqual({ count: 4, freePlaces: 0, category: 'overloaded' });
     expect(withHistory.ordersByDate[day]).toHaveLength(4);
   });
 
-  it('выданные и отменённые не создают ложный «перегруз» (EDIT-16 §3.2)', () => {
+  it('выданные и отменённые входят в счётчик дня при видимости (EDIT-29, РЕВИЗИЯ 2)', () => {
     const rows = [
       order('a', day, { status: 'in_progress' }),
       order('b', day, { status: 'in_progress' }),
@@ -331,9 +332,9 @@ describe('«Календарь»: заказы и загруженность', (
     ];
     const { ordersByDate, dayLoads } = groupCalendarOrders(rows, day, 2);
 
-    // Все пять в списке, но активных только два — лимит ровно занят, а не перегруз.
+    // Все пять видимы и входят в число заказов дня — лимит перегружен.
     expect(ordersByDate[day]).toHaveLength(5);
-    expect(dayLoads[day]).toEqual({ count: 2, freePlaces: 0, category: 'full' });
+    expect(dayLoads[day]).toEqual({ count: 5, freePlaces: 0, category: 'overloaded' });
   });
 });
 
@@ -507,5 +508,117 @@ describe('«Календарь»: подпись числа под датой (�
 
   it('при выключенном лимите показывается только число', () => {
     expect(formatDayCount({ count: 4, category: null, freePlaces: null })).toBe('4');
+  });
+});
+
+describe('«Календарь»: видимость статусов (правка №29 EDIT-29, §3.3)', () => {
+  const day = '2026-12-05';
+  const active = (id: string) => order(id, day, { status: 'in_progress' });
+  const given = (id: string) => order(id, day, { status: 'delivered' });
+  const cancelled = (id: string) => order(id, day, { status: 'cancelled' });
+
+  it('дефолт (без 5-го аргумента) совпадает со всеми видимыми группами — регрессия EDIT-16', () => {
+    const rows = [active('a'), given('b'), cancelled('c'), active('d')];
+
+    expect(groupCalendarOrders(rows, day, 3)).toEqual(
+      groupCalendarOrders(rows, day, 3, true, ALL_CALENDAR_STATUSES_VISIBLE),
+    );
+    // Все статусы видны по умолчанию: список дня сохраняет прежний состав.
+    expect(groupCalendarOrders(rows, day, 3).ordersByDate[day]).toHaveLength(4);
+  });
+
+  it('скрытая группа отсутствует в списке дня, остальные остаются', () => {
+    const rows = [active('a'), given('b'), cancelled('c')];
+
+    const withoutDelivered = groupCalendarOrders(rows, day, 3, true, {
+      active: true,
+      delivered: false,
+      cancelled: true,
+    });
+    // Выданный скрыт, работа и отмена остались.
+    expect(withoutDelivered.ordersByDate[day]?.map((o) => o.id)).toEqual(['a', 'c']);
+
+    const withoutCancelled = groupCalendarOrders(rows, day, 3, true, {
+      active: true,
+      delivered: true,
+      cancelled: false,
+    });
+    expect(withoutCancelled.ordersByDate[day]?.map((o) => o.id)).toEqual(['a', 'b']);
+  });
+
+  it('счётчик дня считает ВСЕ видимые заказы дня (РЕВИЗИЯ 2)', () => {
+    // 3 активных + 2 выданных при всех видимых → count = 5 (было 3).
+    const rows = [
+      active('a'),
+      active('b'),
+      active('c'),
+      given('d'),
+      given('e'),
+    ];
+
+    const all = groupCalendarOrders(rows, day, 5, true, ALL_CALENDAR_STATUSES_VISIBLE);
+    expect(all.dayLoads[day]).toEqual({ count: 5, freePlaces: 0, category: 'full' });
+
+    // Скрытие истории уменьшает счётчик: выданные выпадают из числа видимых.
+    const withoutHistory = groupCalendarOrders(rows, day, 5, true, {
+      active: true,
+      delivered: false,
+      cancelled: false,
+    });
+    expect(withoutHistory.dayLoads[day]).toEqual({ count: 3, freePlaces: 2, category: 'available' });
+    // Из списка дня история также исчезает.
+    expect(withoutHistory.ordersByDate[day]?.map((o) => o.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('при active=false, delivered=true счётчик равен числу видимых выданных', () => {
+    const rows = [active('a'), active('b'), given('c'), given('d')];
+
+    const { ordersByDate, dayLoads } = groupCalendarOrders(rows, day, 5, true, {
+      active: false,
+      delivered: true,
+      cancelled: true,
+    });
+
+    // Активные скрыты из списка дня, два выданных остались.
+    expect(ordersByDate[day]?.map((o) => o.id)).toEqual(['c', 'd']);
+    // Счётчик считает все видимые заказы дня — два выданных.
+    expect(dayLoads[day]).toEqual({ count: 2, freePlaces: 3, category: 'available' });
+  });
+
+  it('скрытие всех групп даёт пустой день и нулевой счётчик', () => {
+    const rows = [active('a'), active('b'), given('c')];
+
+    const { ordersByDate, dayLoads } = groupCalendarOrders(rows, day, 3, true, {
+      active: false,
+      delivered: false,
+      cancelled: false,
+    });
+
+    expect(ordersByDate[day]).toHaveLength(0);
+    expect(dayLoads[day]).toEqual({ count: 0, freePlaces: 3, category: 'empty' });
+  });
+
+  it('видимые выданные входят в счётчик и меняют категорию дня (РЕВИЗИЯ 2)', () => {
+    const limit = 2;
+    const activeOnly = groupCalendarOrders([active('a')], day, limit, true, {
+      active: true,
+      delivered: false,
+      cancelled: false,
+    });
+    const withVisibleHistory = groupCalendarOrders(
+      [active('a'), given('b'), cancelled('c')],
+      day,
+      limit,
+      true,
+      ALL_CALENDAR_STATUSES_VISIBLE,
+    );
+
+    // Активный день не перегружен; с видимой историей счётчик растёт и день перегружен.
+    expect(activeOnly.dayLoads[day]).toEqual({ count: 1, freePlaces: 1, category: 'available' });
+    expect(withVisibleHistory.dayLoads[day]).toEqual({
+      count: 3,
+      freePlaces: 0,
+      category: 'overloaded',
+    });
   });
 });

@@ -30,6 +30,7 @@ import {
   calendarWeekBounds,
   groupCalendarOrders,
   wheelToday,
+  type CalendarStatusVisibility,
 } from '@/features/orders/calendar';
 import { useCalendarState } from '@/features/orders/calendarState';
 import { CalendarMonth } from '@/features/orders/components/CalendarMonth';
@@ -196,9 +197,20 @@ function CalendarContent() {
     settings.loaded &&
     !settings.isLoading &&
     !settings.isError;
+  // Видимость статусов в календаре (правка №29 EDIT-29, §3.5): собирается из
+  // трёх флагов снимка настроек. Флаги НЕ входят в ключ календарной выборки
+  // (§2 решение 3) — переключение мгновенно, месяц из кэша, без чтения БД.
+  const visibility: CalendarStatusVisibility = useMemo(
+    () => ({
+      active: settings.values.calendar_status_active_enabled,
+      delivered: settings.values.calendar_status_delivered_enabled,
+      cancelled: settings.values.calendar_status_cancelled_enabled,
+    }),
+    [settings.values],
+  );
   const grouping = useMemo(
-    () => (ready ? groupCalendarOrders(rows, month, limit, limitEnabled) : undefined),
-    [ready, rows, month, limit, limitEnabled],
+    () => (ready ? groupCalendarOrders(rows, month, limit, limitEnabled, visibility) : undefined),
+    [ready, rows, month, limit, limitEnabled, visibility],
   );
   const selectedOrders = grouping?.ordersByDate[selectedDate] ?? NO_ORDERS;
   // Готовность дня определяет группировка: блок загрузки дня убран с экрана

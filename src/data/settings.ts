@@ -109,6 +109,16 @@ export interface SettingsValues {
    * EDIT-11, §6). Дефолт `true`; выключение гасит показ и автосбор (§5).
    */
   date_title_suggestions_enabled: boolean;
+  /**
+   * Показывать ли в календаре заказы «В работе» (активные: new/confirmed/
+   * in_progress/ready). Дефолт `true`. Число видимых заказов определяет
+   * счётчик/подсветку дня (§2 решение 4, РЕВИЗИЯ 2).
+   */
+  calendar_status_active_enabled: boolean;
+  /** Показывать ли в календаре выданные заказы (`delivered`). Дефолт `false` (РЕВИЗИЯ 2). */
+  calendar_status_delivered_enabled: boolean;
+  /** Показывать ли в календаре отменённые заказы (`cancelled`). Дефолт `false` (РЕВИЗИЯ 2). */
+  calendar_status_cancelled_enabled: boolean;
 }
 
 /** Диагностика повреждённого значения: ключ, сырая строка и причина. */
@@ -335,6 +345,30 @@ const DEFINITIONS: { [K in SettingsKey]: SettingDefinition<K> } = {
     // Дефолт `true` воспроизводит текущее поведение: подсказки уже видны.
     // Булевы — только 'true'/'false', без приведения truthy.
     defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  calendar_status_active_enabled: {
+    schema: z.boolean(),
+    // Дефолт `true`: «из коробки» календарь показывает рабочую загрузку (EDIT-29, РЕВИЗИЯ 2).
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: true,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  calendar_status_delivered_enabled: {
+    schema: z.boolean(),
+    // Дефолт `false`: история (выданные) скрыта по умолчанию (EDIT-29, РЕВИЗИЯ 2).
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: false,
+    parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+    serialize: (value) => (value ? 'true' : 'false'),
+  },
+  calendar_status_cancelled_enabled: {
+    schema: z.boolean(),
+    // Дефолт `false`: история (отменённые) скрыта по умолчанию (EDIT-29, РЕВИЗИЯ 2).
+    // Булевы — только 'true'/'false', без приведения truthy.
+    defaultValue: false,
     parseRaw: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
     serialize: (value) => (value ? 'true' : 'false'),
   },

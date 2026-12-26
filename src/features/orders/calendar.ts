@@ -1,6 +1,6 @@
 /** Чистая модель календаря по §4–6 STAGE-2-ORDERS.md. */
 import type { OrderSummary } from '@/data/repositories/shared';
-import { isActiveStatus } from '@/domain/orderStatus';
+import { calendarStatusGroup } from '@/domain/orderStatus';
 import {
   addDaysToDateOnly,
   daysBetween,
@@ -244,23 +244,44 @@ export function verticalSwipeIntent(
   return null;
 }
 
+/** Настройка видимости статусов в календаре (правка №29 EDIT-29). */
+export interface CalendarStatusVisibility {
+  active: boolean;
+  delivered: boolean;
+  cancelled: boolean;
+}
+
+/** Все группы видимы — поведение EDIT-16 по умолчанию (дефолты настроек). */
+export const ALL_CALENDAR_STATUSES_VISIBLE: CalendarStatusVisibility = {
+  active: true,
+  delivered: true,
+  cancelled: true,
+};
+
 /**
- * Список дня и счётчик загрузки разделены (правка №16 EDIT-16, §3.2).
+ * Список дня и счётчик загрузки (правка №16 EDIT-16, §3.2; уточнено EDIT-29, РЕВИЗИЯ 2).
  *
- * `ordersByDate` наполняется **всеми** заказами дня по сроку выдачи — «В работе»,
- * «Выданные», «Отменённые» — чтобы история была видна в списке вместе с работой.
- * А `dayLoads` считает **только активные** (`isActiveStatus`): выданные и
- * отменённые не создают ложный «перегруз» и не занимают места дневного лимита.
- * Формула загрузки остаётся одна — `calculateCalendarDayLoad`; меняется лишь её
- * вход (число активных заказов дня).
+ * `ordersByDate` наполняется всеми **видимыми** заказами дня по сроку выдачи —
+ * «В работе», «Выданные», «Отменённые» — чтобы история была видна в списке вместе
+ * с работой. `dayLoads` считает число **всех видимых** заказов дня (длина уже
+ * отфильтрованного списка `ordersByDate[date]`): активные, выданные и отменённые
+ * входят по флагу своей группы видимости. Формула загрузки остаётся одна —
+ * `calculateCalendarDayLoad`; меняется лишь её вход (число видимых заказов дня).
  *
  * Хронологический порядок месячного запроса сохраняется, деньги не копируются.
+ *
+ * **Правка №29 EDIT-29 (§3.3, РЕВИЗИЯ 2).** Пятый параметр `visibility` — видимость
+ * групп статусов: скрытая группа не попадает в `ordersByDate`, а `dayLoads` считает
+ * число **всех видимых** заказов дня (см. §2 решение 4 РЕВИЗИИ 2 — пересмотр
+ * варианта A EDIT-16 «только видимые активные»). При `visibility` = все `true`
+ * результат — число всех заказов дня; фильтрация — на чтении, ключ кэша не меняется.
  */
 export function groupCalendarOrders(
   rows: readonly OrderSummary[],
   month: DateOnly,
   limit: number,
   limitEnabled = true,
+  visibility: CalendarStatusVisibility = ALL_CALENDAR_STATUSES_VISIBLE,
 ): CalendarGrouping {
   const first = startOfMonthDateOnly(month);
   const last = endOfMonthDateOnly(first);
@@ -272,15 +293,18 @@ export function groupCalendarOrders(
     ordersByDate[addDaysToDateOnly(first, offset)] = [];
   }
 
-  // Список дня — все статусы: работа и история в одном хронологическом порядке.
+  // Список дня — все видимые статусы: работа и история в одном хронологическом
+  // порядке. Скрытая группа в список дня не попадает.
   for (const order of rows) {
+    if (!visibility[calendarStatusGroup(order.status)]) continue;
     ordersByDate[order.dueDate]?.push(order);
   }
 
-  // Счётчик и подсветка — только по активным: терминальные статусы «не грузят» день.
+  // Счётчик и подсветка — по ВСЕМ видимым заказам дня (EDIT-29, РЕВИЗИЯ 2):
+  // `ordersByDate[date]` уже отфильтрован по `visibility`, поэтому его длина —
+  // число видимых заказов (активные, выданные, отменённые по флагу группы).
   for (const [date, orders] of Object.entries(ordersByDate)) {
-    const activeCount = orders.filter((order) => isActiveStatus(order.status)).length;
-    dayLoads[date] = calculateCalendarDayLoad(activeCount, limit, limitEnabled);
+    dayLoads[date] = calculateCalendarDayLoad(orders.length, limit, limitEnabled);
   }
 
   return { ordersByDate, dayLoads };

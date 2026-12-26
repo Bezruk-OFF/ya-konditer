@@ -572,6 +572,17 @@ describe('настройки', () => {
     expect(SETTINGS_KEYS).not.toContain('packaging_cost_default');
   });
 
+  it('ключи видимости статусов календаря присутствуют в SETTINGS_KEYS (правка №29)', () => {
+    // Ключи без DDL: таблица «ключ — значение», дефолт — реестр.
+    expect(SETTINGS_KEYS).toEqual(
+      expect.arrayContaining([
+        'calendar_status_active_enabled',
+        'calendar_status_delivered_enabled',
+        'calendar_status_cancelled_enabled',
+      ]),
+    );
+  });
+
   it('ключи этапа 6 (кроме удалённого глобального) присутствуют в SETTINGS_KEYS', () => {
     // Онбординг и флаг запроса разрешения ОС — ключи без DDL (§4.2).
     expect(SETTINGS_KEYS).toEqual(

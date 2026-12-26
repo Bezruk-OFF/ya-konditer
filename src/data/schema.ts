@@ -136,6 +136,11 @@ export const SETTINGS_KEYS = [
   // поведение. Выключенный ключ гасит и показ, и автосбор пресетов (вариант C).
   'reason_suggestions_enabled',
   'date_title_suggestions_enabled',
+  // Правка №29 EDIT-29: видимость статусов в календаре — по флагу на группу.
+  // Дефолт `true` у всех трёх воспроизводит поведение EDIT-16 (видны все статусы).
+  'calendar_status_active_enabled',
+  'calendar_status_delivered_enabled',
+  'calendar_status_cancelled_enabled',
 ] as const;
 
 // ─────────────────────────────────────────────────────────────────────────────

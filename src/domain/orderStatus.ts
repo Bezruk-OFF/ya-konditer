@@ -139,6 +139,20 @@ export function isActiveStatus(status: OrderStatus): boolean {
   return !isTerminalStatus(status);
 }
 
+/** Группа статуса для настройки видимости в календаре (правка №29 EDIT-29). */
+export type CalendarStatusGroup = 'active' | 'delivered' | 'cancelled';
+
+/**
+ * Группа статуса: активные (new/confirmed/in_progress/ready), выданные,
+ * отменённые. Переиспользует isActiveStatus/isTerminalStatus — второго словаря
+ * статусов нет.
+ */
+export function calendarStatusGroup(status: OrderStatus): CalendarStatusGroup {
+  if (status === 'delivered') return 'delivered';
+  if (status === 'cancelled') return 'cancelled';
+  return 'active';
+}
+
 /** Можно ли перейти из одного состояния в другое. */
 export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return ORDER_STATUS_TRANSITIONS[from].includes(to);

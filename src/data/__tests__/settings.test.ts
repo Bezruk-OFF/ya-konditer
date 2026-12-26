@@ -52,6 +52,9 @@ describe('реестр настроек: дефолты', () => {
       onboarding_completed: false,
       reason_suggestions_enabled: true,
       date_title_suggestions_enabled: true,
+      calendar_status_active_enabled: true,
+      calendar_status_delivered_enabled: false,
+      calendar_status_cancelled_enabled: false,
     });
 
     // Дефолты не засеваются: база осталась пустой.
@@ -577,6 +580,9 @@ describe('демо-значения seed — корректные переопр
       onboarding_completed: false,
       reason_suggestions_enabled: true,
       date_title_suggestions_enabled: true,
+      calendar_status_active_enabled: true,
+      calendar_status_delivered_enabled: false,
+      calendar_status_cancelled_enabled: false,
     });
 
     ctx.close();
@@ -732,6 +738,96 @@ describe('правка №5: режим порога предоплаты', () =
     expect(rows).toEqual([
       { key: 'prepayment_threshold_amount', value: '250000' },
       { key: 'prepayment_threshold_mode', value: 'amount' },
+    ]);
+
+    ctx.close();
+  });
+});
+
+describe('правка №29 EDIT-29: видимость статусов в календаре', () => {
+  it('читает дефолты true/false/false (РЕВИЗИЯ 2) без записи в базу', async () => {
+    const ctx = createTestContext();
+
+    expect(await ctx.settings.get('calendar_status_active_enabled')).toBe(true);
+    expect(await ctx.settings.get('calendar_status_delivered_enabled')).toBe(false);
+    expect(await ctx.settings.get('calendar_status_cancelled_enabled')).toBe(false);
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.issues).toEqual([]);
+
+    // Дефолты не засеваются: база осталась пустой.
+    const rows = ctx.raw.prepare('SELECT COUNT(*) AS count FROM settings').get() as {
+      count: number;
+    };
+    expect(rows.count).toBe(0);
+
+    ctx.close();
+  });
+
+  it('содержит все три ключа в SETTINGS_KEYS и в полном снимке', async () => {
+    const ctx = createTestContext();
+    const values = await ctx.settings.getAll();
+
+    expect(SETTINGS_KEYS).toEqual(
+      expect.arrayContaining([
+        'calendar_status_active_enabled',
+        'calendar_status_delivered_enabled',
+        'calendar_status_cancelled_enabled',
+      ]),
+    );
+    expect(values.calendar_status_active_enabled).toBe(true);
+    expect(values.calendar_status_delivered_enabled).toBe(false);
+    expect(values.calendar_status_cancelled_enabled).toBe(false);
+
+    ctx.close();
+  });
+
+  it('разбирает только «true»/«false», мусор даёт дефолт ключа и диагностику без перезаписи', async () => {
+    const ctx = createTestContext();
+
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('calendar_status_active_enabled', '1', '2026-12-05T10:00:00.000Z');
+    ctx.raw
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('calendar_status_delivered_enabled', 'TRUE', '2026-12-05T10:00:00.000Z');
+
+    const snapshot = await ctx.settings.readSnapshot();
+    expect(snapshot.values.calendar_status_active_enabled).toBe(true);
+    expect(snapshot.values.calendar_status_delivered_enabled).toBe(false);
+    expect(snapshot.issues.map((issue) => issue.key).sort()).toEqual([
+      'calendar_status_active_enabled',
+      'calendar_status_delivered_enabled',
+    ]);
+
+    // Повреждённые строки НЕ перезаписаны.
+    const stored = ctx.raw
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('calendar_status_active_enabled') as { value: string };
+    expect(stored.value).toBe('1');
+
+    ctx.close();
+  });
+
+  it('сериализует выключенные ключи как строку «false»', async () => {
+    const ctx = createTestContext();
+
+    await ctx.settings.set('calendar_status_active_enabled', false);
+    await ctx.settings.set('calendar_status_delivered_enabled', false);
+    await ctx.settings.set('calendar_status_cancelled_enabled', false);
+
+    const rows = ctx.raw
+      .prepare('SELECT key, value FROM settings WHERE key IN (?, ?, ?) ORDER BY key')
+      .all(
+        'calendar_status_active_enabled',
+        'calendar_status_cancelled_enabled',
+        'calendar_status_delivered_enabled',
+      ) as { key: string; value: string }[];
+
+    expect(rows).toEqual([
+      { key: 'calendar_status_active_enabled', value: 'false' },
+      { key: 'calendar_status_cancelled_enabled', value: 'false' },
+      { key: 'calendar_status_delivered_enabled', value: 'false' },
     ]);
 
     ctx.close();

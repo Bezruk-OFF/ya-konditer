@@ -19,6 +19,7 @@ import {
   assertSimpleTransitionAllowed,
   assertTransitionAllowed,
   availableTransitions,
+  calendarStatusGroup,
   canEditField,
   canTransition,
   checkSimpleTransition,
@@ -610,5 +611,35 @@ describe('политика редактирования заказа (правк
     expect(ORDER_STATUSES).toEqual(statusesBefore);
     expect(ORDER_STATUS_TRANSITIONS).toEqual(transitionsBefore);
     expect(canTransition('in_progress', 'delivered')).toBe(false);
+  });
+});
+
+describe('правка №29 EDIT-29: группа статуса для видимости в календаре', () => {
+  it('выводит активные, выданные и отменённые группы из домена', () => {
+    expect(calendarStatusGroup('new')).toBe('active');
+    expect(calendarStatusGroup('confirmed')).toBe('active');
+    expect(calendarStatusGroup('in_progress')).toBe('active');
+    expect(calendarStatusGroup('ready')).toBe('active');
+    expect(calendarStatusGroup('delivered')).toBe('delivered');
+    expect(calendarStatusGroup('cancelled')).toBe('cancelled');
+  });
+
+  it('согласован с isActiveStatus/isTerminalStatus для всех статусов', () => {
+    for (const status of ORDER_STATUSES) {
+      // Единственная группа без терминальности — активная.
+      expect({ status, active: calendarStatusGroup(status) === 'active' }).toEqual({
+        status,
+        active: isActiveStatus(status),
+      });
+      // Выданный и отменённый — терминальны и разведены по группам.
+      expect({ status, terminal: calendarStatusGroup(status) !== 'active' }).toEqual({
+        status,
+        terminal: isTerminalStatus(status),
+      });
+    }
+    // Второго словаря статусов нет: групп ровно три, и они из домена.
+    expect(new Set(ORDER_STATUSES.map((status) => calendarStatusGroup(status)))).toEqual(
+      new Set(['active', 'delivered', 'cancelled']),
+    );
   });
 });
