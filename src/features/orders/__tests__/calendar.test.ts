@@ -2,8 +2,10 @@ import type { OrderSummary } from '@/data/repositories/shared';
 
 import {
   ALL_CALENDAR_STATUSES_VISIBLE,
+  buildCalendarGrid,
   buildCalendarWeeks,
   CALENDAR_LOAD_LABELS,
+  CALENDAR_GRID_WEEKS,
   calculateCalendarDayLoad,
   calendarWeekBounds,
   calendarWeekCount,
@@ -66,6 +68,36 @@ describe('«Календарь»: сетка месяца', () => {
     expect(dates('2028-02-01').at(-1)).toBe('2028-02-29');
     expect(dates('2027-02-01')).toHaveLength(28);
     expect(dates('2027-02-01').at(-1)).toBe('2027-02-28');
+  });
+
+  it('buildCalendarGrid держит фиксированную высоту 6 недель (EDIT-38 §3.2)', () => {
+    // Месяцы с 4/5/6 неделями в разбиении дают одинаковую высоту сетки, чтобы
+    // контент над калентарём не «скакал» при листании.
+    for (const month of ['2026-11-01', '2026-12-01', '2027-02-01']) {
+      const grid = buildCalendarGrid(month);
+      expect(grid).toHaveLength(CALENDAR_GRID_WEEKS);
+      expect(grid.every((week) => week.length === 7)).toBe(true);
+    }
+  });
+
+  it('buildCalendarGrid сохраняет дни месяца и метит соседние как неактивные', () => {
+    const grid = buildCalendarGrid('2026-12-01');
+    const current = grid.flat().filter((day) => day.isCurrentMonth);
+    // Все 31 день декабря на месте и идут по возрастанию.
+    expect(current).toHaveLength(31);
+    expect(current[0]?.date).toBe('2026-12-01');
+    expect(current.at(-1)?.date).toBe('2026-12-31');
+    // Дотянутые дни соседнего месяца помечены неактивными.
+    const neighbors = grid.flat().filter((day) => !day.isCurrentMonth);
+    expect(neighbors.length).toBe(CALENDAR_GRID_WEEKS * 7 - 31);
+    expect(neighbors.every((day) => day.date < '2026-12-01' || day.date > '2026-12-31')).toBe(true);
+  });
+
+  it('buildCalendarGrid возвращает ровно запрошенное число строк', () => {
+    // Явный запрос 5 недель: если разбиение даёт больше, лишнее отрезается.
+    const grid = buildCalendarGrid('2026-12-01', 5);
+    expect(grid).toHaveLength(5);
+    expect(grid.every((week) => week.length === 7)).toBe(true);
   });
 
   it('переходит в обе стороны через границу года и возвращает первое число', () => {

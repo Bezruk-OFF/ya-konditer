@@ -84,6 +84,46 @@ export function buildCalendarWeeks(month: DateOnly): CalendarCell[][] {
   return weeks;
 }
 
+/**
+ * Число строк сетки месяца фиксированной высоты (правка №38, EDIT-38 §3.2).
+ * Шесть недель накрывают любой месяц: `buildCalendarWeeks` даёт максимум 6
+ * (`calendarWeekCount()` ∈ 4…6), поэтому лишние строки не появляются.
+ */
+export const CALENDAR_GRID_WEEKS = 6;
+
+/**
+ * Сетка месяца ФИКСИРОВАННОЙ высоты — всегда ровно `weeks` строк по 7 ячеек
+ * (правка №38, EDIT-38 §3.2).
+ *
+ * Строится на [`buildCalendarWeeks()`](calendar.ts:68): лишние строки
+ * обрезаются, недостающие дотягиваются днями вперёд с `isCurrentMonth: false`.
+ * Так высота сетки не «скачет» при листании месяцев, и контент над калентарём
+ * не смещается. На практике месяцев с более чем 6 неделями не бывает, но
+ * функция возвращает ровно `weeks` строк для любого входа.
+ */
+export function buildCalendarGrid(month: DateOnly, weeks: number = CALENDAR_GRID_WEEKS): CalendarCell[][] {
+  const rowCount = Math.max(1, Math.trunc(weeks));
+  const first = startOfMonthDateOnly(month);
+  const last = endOfMonthDateOnly(first);
+  const grid = buildCalendarWeeks(month).slice(0, rowCount);
+
+  // Дотягиваем недостающие строки днями вперёд: они уже вне месяца, поэтому
+  // `isCurrentMonth` для них ложно — рисуются точкой-заглушкой, как соседние.
+  while (grid.length < rowCount) {
+    const previous = grid[grid.length - 1];
+    const tail = previous?.[previous.length - 1]?.date;
+    if (tail === undefined) break;
+    grid.push(
+      Array.from({ length: 7 }, (_, index) => {
+        const date = addDaysToDateOnly(tail, index + 1);
+        return { date, isCurrentMonth: date >= first && date <= last };
+      }),
+    );
+  }
+
+  return grid;
+}
+
 /** Переход через границу года также возвращает первое число месяца. */
 export function shiftCalendarMonth(month: DateOnly, direction: -1 | 1): DateOnly {
   const first = startOfMonthDateOnly(month);

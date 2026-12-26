@@ -16,6 +16,7 @@ import { orderExpensesModel } from '../orderExpenses';
 
 import {
   ORDER_PROFIT_NOTE,
+  availableYears,
   basisLabel,
   chartMaxValue,
   expenseCategoryRows,
@@ -27,6 +28,8 @@ import {
   monthShortLabel,
   orderExpenseLines,
   ordersCountLabel,
+  periodOptionLabel,
+  periodRangeLabel,
   profitChartMaxValue,
   quantityUnitLabel,
   profitChartMinValue,
@@ -61,9 +64,59 @@ function order(overrides: Partial<FinanceOrder> = {}): FinanceOrder {
 
 const PERIOD = { from: '2026-12-01', to: '2026-12-31' };
 
-// Подписи периода/сдвиг опоры (`periodOptionLabel`, `periodRangeLabel`,
-// `shiftPeriodAnchor`) относятся к блоку «Период» и проверяются в `EDIT-38`,
-// а не в чистке блоков «Финансы» (`EDIT-32`).
+// Подписи периода (`EDIT-38 §3.1`, §5): формат зависит от вида, чип
+// произвольного периода переименован. Границы считает домен — здесь только
+// формат подписи чистой модели представления.
+describe('подпись строки периода по виду (EDIT-38)', () => {
+  it('день — словесная дата с годом', () => {
+    expect(periodRangeLabel({ from: '2026-12-05', to: '2026-12-05' }, 'day')).toBe(
+      '5 декабря 2026',
+    );
+  });
+
+  it('неделя — «1 — 7 декабря» (месяц один раз, без года)', () => {
+    expect(periodRangeLabel({ from: '2026-12-01', to: '2026-12-07' }, 'week')).toBe('1 — 7 декабря');
+  });
+
+  it('неделя через границу года — тоже без года (уточняется на гейте)', () => {
+    expect(periodRangeLabel({ from: '2026-12-28', to: '2027-01-03' }, 'week')).toBe(
+      '28 декабря — 3 января',
+    );
+  });
+
+  it('месяц — «Декабрь 2026», не диапазон', () => {
+    expect(periodRangeLabel({ from: '2026-12-01', to: '2026-12-31' }, 'month')).toBe('Декабрь 2026');
+  });
+
+  it('год — год со словом «год», не диапазон', () => {
+    expect(periodRangeLabel({ from: '2026-01-01', to: '2026-12-31' }, 'year')).toBe('2026 год');
+  });
+
+  it('произвольный период — диапазон с годом', () => {
+    expect(periodRangeLabel({ from: '2026-12-01', to: '2026-12-31' }, 'custom')).toBe(
+      '1 декабря — 31 декабря 2026',
+    );
+  });
+
+  it('чип произвольного периода переименован', () => {
+    expect(periodOptionLabel('custom')).toBe('Произвольный период');
+  });
+});
+
+describe('годы статистики (EDIT-38)', () => {
+  it('сортирует по убыванию и убирает дубли и мусор', () => {
+    expect(availableYears(['2026', '2024', '2026', 'не год', '2025'])).toEqual([
+      '2026',
+      '2025',
+      '2024',
+    ]);
+  });
+
+  it('пустой список остаётся пустым', () => {
+    expect(availableYears([])).toEqual([]);
+  });
+});
+
 describe('подпись базы выручки', () => {
   it('подписывает базу выручки человеческим языком', () => {
     expect(basisLabel('due_date')).toBe('по сроку выдачи');

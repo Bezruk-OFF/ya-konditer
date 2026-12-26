@@ -41,7 +41,14 @@ import type { Kopecks } from '@/domain/money';
 import { formatKopecks, kopecksToRubles } from '@/domain/money';
 import type { Unit } from '@/domain/units';
 import type { ProfitBreakdown, TaxBreakdown } from '@/domain/tax';
-import { formatDateRange, formatMonthTitle } from '@/lib/dates';
+import {
+  addDaysToDateOnly,
+  addMonthsToDateOnly,
+  addYearsToDateOnly,
+  formatDateRange,
+  formatLongDate,
+  formatMonthTitle,
+} from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
 
 import type { ExpenseView } from '@/data/repositories/expenses';
@@ -66,7 +73,11 @@ export const FINANCE_PERIOD_OPTIONS: readonly PeriodOption[] = [
   { kind: 'week', label: 'Неделя', hint: 'Текущая неделя с понедельника по воскресенье' },
   { kind: 'month', label: 'Месяц', hint: 'Календарный месяц выбранного дня' },
   { kind: 'year', label: 'Год', hint: 'Календарный год выбранного дня' },
-  { kind: 'custom', label: 'Период', hint: 'Произвольный диапазон: укажите даты начала и конца' },
+  {
+    kind: 'custom',
+    label: 'Произвольный период',
+    hint: 'Произвольный диапазон: укажите даты начала и конца',
+  },
 ];
 
 /** Подпись варианта периода; неизвестный вид даёт «Период». */
@@ -75,23 +86,122 @@ export function periodOptionLabel(kind: FinancePeriodKind): string {
 }
 
 /**
- * Заголовок выбранного периода.
+ * Заголовок выбранного периода по виду (правка №38, EDIT-38 §3.1).
  *
- * Для одного дня — словесная дата, для диапазона — «1 — 31 декабря 2026».
- * Год не дублируется, если обе границы в одном году: `formatDateRange` уже
- * следует этому правилу.
+ * Формат подписи — правило экрана, а не домена: границы по-прежнему считает
+ * [`normalizePeriod()`](../../domain/finance.ts:123), второй формулы нет.
+ *
+ * - `day` — «5 декабря 2026» ([`formatLongDate`](../../lib/dates.ts:180), с годом);
+ * - `week` — «1 — 7 декабря» (без года; обе границы `d MMMM`, разделитель — тире);
+ * - `month` — «Декабрь 2026» ([`formatMonthTitle`](../../lib/dates.ts:223), не диапазон);
+ * - `year` — «2026 год» (год со словом «год», не диапазон; визуальный гейт);
+ * - `custom` — диапазон с годом ([`formatDateRange`](../../lib/dates.ts:260)).
  */
-export function periodRangeLabel(period: FinancePeriod): string {
-  if (period.from === period.to) {
-    const [year, month, day] = period.from.split('-');
-    return `${Number(day)} ${MONTH_GENITIVE[Number(month) - 1] ?? ''} ${year}`.trim();
+export function periodRangeLabel(period: FinancePeriod, kind: FinancePeriodKind): string {
+  switch (kind) {
+    case 'day':
+      return formatLongDate(period.from);
+    case 'week':
+      return formatDateRangeShort(period.from, period.to);
+    case 'month':
+      return formatMonthTitle(period.from);
+    case 'year':
+      return `${period.from.slice(0, 4)} год`;
+    case 'custom':
+      return formatDateRange(period.from, period.to);
   }
-  return formatDateRange(period.from, period.to);
+}
+
+/**
+ * Годы статистики по убыванию (правка №38, EDIT-38 §3.2).
+ *
+ * Источник — ряд «Мои доходы» ([`IncomeSeries.years`](../../domain/finance.ts:1008)):
+ * годы приходят на экран готовыми и здесь лишь приводятся к порядку показа и
+ * уникальности. Значения не вида `YYYY` отбрасываются. Новых чтений и формул нет.
+ */
+export function availableYears(years: readonly string[]): string[] {
+  const unique = new Set<string>();
+  for (const year of years) {
+    const value = year.trim();
+    if (/^\d{4}$/.test(value)) unique.add(value);
+  }
+  return [...unique].sort((left, right) => (left < right ? 1 : left > right ? -1 : 0));
+}
+
+/**
+ * Диапазон без года: «1 — 7 декабря» (месяц один раз) либо «28 декабря — 3 января»
+ * (месяц у каждой границы).
+ *
+ * Локальный хелпер представления (не домен): нужен только подписи недели на
+ * экране «Финансы» (§2 п. 1, §3.1). Месяц не повторяется, если у обеих границ
+ * он совпадает, — так самый длинный формат недели (`EDIT-38` §2 п. 7) короче и
+ * укладывается в одну строку. Год не показывается даже при переходе через
+ * границу года (§8 п. 3). Если границу разобрать не удалось, отдаём
+ * [`formatDateRange`](../../lib/dates.ts:260) — подпись с годом лучше пустой.
+ */
+function formatDateRangeShort(from: DateOnly, to: DateOnly): string {
+  const parts = splitDateOnly(from);
+  const endParts = splitDateOnly(to);
+  const startLabel = formatDayMonth(from);
+  const endLabel = formatDayMonth(to);
+  if (parts === null || endParts === null || startLabel === '' || endLabel === '') {
+    return formatDateRange(from, to);
+  }
+  if (parts.month === endParts.month) {
+    return `${parts.day} — ${endLabel}`;
+  }
+  return `${startLabel} — ${endLabel}`;
+}
+
+/** Разбирает `YYYY-MM-DD` в числа месяца и дня. Некорректная строка даёт `null`. */
+function splitDateOnly(value: DateOnly): { month: number; day: number } | null {
+  const [year, month, day] = value.split('-');
+  if (year === undefined || month === undefined || day === undefined) return null;
+  const monthNumber = Number(month);
+  const dayNumber = Number(day);
+  if (!Number.isFinite(monthNumber) || !Number.isFinite(dayNumber)) return null;
+  return { month: monthNumber, day: dayNumber };
+}
+
+/** День и месяц в родительном падеже: «7 декабря». Некорректная дата даёт пустую строку. */
+function formatDayMonth(value: DateOnly): string {
+  const parts = splitDateOnly(value);
+  if (parts === null) return '';
+  const name = MONTH_GENITIVE[parts.month - 1];
+  if (name === undefined) return '';
+  return `${parts.day} ${name}`;
 }
 
 /** Подпись базы выручки: по какой дате заказ попадает в период. */
 export function basisLabel(basis: RevenueBasis): string {
   return basis === 'payment_date' ? 'по датам оплат' : 'по сроку выдачи';
+}
+
+/**
+ * Сдвиг опоры периода на одну единицу режима: день/неделя/месяц/год.
+ *
+ * Это чистая модель представления (правила экрана, а не домена): границы
+ * считает [`normalizePeriod()`](../../domain/finance.ts:123), а шаг опоры —
+ * стрелки `‹ ›` у строки периода. День — ±1 день, неделя — ±7 дней,
+ * месяц — ±1 месяц, год — ±1 год — поверх существующих хелперов
+ * [`src/lib/dates.ts`](../../lib/dates.ts:1). Для `'custom'` функция не
+ * вызывается: тип параметра этого не допускает.
+ */
+export function shiftPeriodAnchor(
+  anchor: DateOnly,
+  kind: Extract<FinancePeriodKind, 'day' | 'week' | 'month' | 'year'>,
+  direction: -1 | 1,
+): DateOnly {
+  switch (kind) {
+    case 'day':
+      return addDaysToDateOnly(anchor, direction);
+    case 'week':
+      return addDaysToDateOnly(anchor, 7 * direction);
+    case 'month':
+      return addMonthsToDateOnly(anchor, direction);
+    case 'year':
+      return addYearsToDateOnly(anchor, direction);
+  }
 }
 
 const MONTH_GENITIVE = [
@@ -511,7 +621,13 @@ export function incomeAxis(pairs: readonly IncomeBarPair[], visible: IncomeVisib
   const stepValue = niceAxisStep(Math.max(positive, negative) / 4);
 
   if (stepValue === 0) {
-    return { maxValue: 1, mostNegativeValue: 0, stepValue: 1, noOfSections: 1, noOfSectionsBelowXAxis: 0 };
+    return {
+      maxValue: 1,
+      mostNegativeValue: 0,
+      stepValue: 1,
+      noOfSections: 1,
+      noOfSectionsBelowXAxis: 0,
+    };
   }
 
   // `maxValue` и `mostNegativeValue` кратны шагу: `maxValue / noOfSections`

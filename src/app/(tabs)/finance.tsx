@@ -37,6 +37,7 @@ import {
   useIncomeSeries,
   useSaveExpense,
 } from '@/features/finance/hooks';
+import { availableYears } from '@/features/finance/financeView';
 import { useFinanceExport } from '@/features/finance/useExport';
 import { useGeneralExpenses } from '@/features/finance/useGeneralExpenses';
 import { BreakdownPie } from '@/features/finance/components/BreakdownPie';
@@ -105,6 +106,12 @@ function FinanceContent() {
   // экрана — диапазон шкалы считается по фактическим продажам, поэтому хук
   // ключуется только базой выручки. Смена периода диаграмму не перечитывает.
   const income = useIncomeSeries(basis, today);
+  // ПЕРЕСМОТР (правка №38, EDIT-38 §4.3): годы статистики — из ряда «Мои доходы»
+  // (`IncomeSeries.years`). Новых чтений и формул нет: список лишь приводит годы
+  // к порядку показа. Пустой ряд — лист «Месяц/Год» честно скажет «нет статистики».
+  const statYears = useMemo(() => availableYears(income.series?.years.map((y) => y.year) ?? []), [
+    income.series,
+  ]);
   const topsQuery = useFinanceTops(period, FINANCE_DEFAULT_TOP_LIMIT, basis);
   const general = useGeneralExpenses(period);
   const save = useSaveExpense();
@@ -192,6 +199,7 @@ function FinanceContent() {
           kind={kind}
           period={period}
           anchor={anchor}
+          years={statYears}
           onSelectKind={setKind}
           onSelectAnchor={setAnchor}
           onSelectFrom={setCustomFrom}
