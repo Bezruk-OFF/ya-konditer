@@ -16,10 +16,11 @@
  * - мутация расхода (create/update/remove) помечает `finance|summary`,
  *   `finance|series`, `finance|tops` и `expenses|order|<orderId>` затронутого
  *   заказа;
- * - создание/смена статуса заказа и платежи помечают `finance|summary` и
- *   `finance|series` (метод `invalidateOrderWrites`; событие передаёт **мост**
- *   [`subscribeFinanceInvalidation`](settingsBridge.ts:1) — подписка на
- *   публикацию стора заказов по `dataRevision`, а не вызывающий код/UI);
+ * - создание/смена статуса заказа и платежи помечают `finance|summary`,
+ *   `finance|series` и `finance|income` (метод `invalidateOrderWrites`; событие
+ *   передаёт **мост** [`subscribeFinanceInvalidation`](settingsBridge.ts:1) —
+ *   подписка на публикацию стора заказов по `dataRevision`, а не вызывающий
+ *   код/UI; ряд «доход» добавлен правкой №3 EDIT-30);
  * - смена налоговых настроек (`tax_mode`, ставки, `tax_in_net_profit`) в снимке
  *   стора заказов тем же мостом помечает сводку и ряд — налоговые поля в ключ
  *   не входят, поэтому без моста кэш держал старые суммы (правка №3 EDIT-28);
@@ -35,6 +36,7 @@ import { financeSummary, monthlyRevenueSeries, topClients, topProducts } from '@
 import type {
   FinancePeriod,
   FinanceSummary,
+  IncomeSeries,
   MonthlyProfitPoint,
   MonthlyRevenuePoint,
   RevenueBasis,
@@ -48,19 +50,28 @@ import type {
   UpdateExpenseInput,
 } from '@/data/repositories/expenses';
 
+import type { DateOnly } from '@/lib/dates';
+
 import {
   EXPENSES_PREFIX,
   FINANCE_DEFAULT_TOP_LIMIT,
+  FINANCE_INCOME_PREFIX,
   FINANCE_PREFIX,
   FINANCE_SERIES_PREFIX,
   FINANCE_SUMMARY_PREFIX,
+  financeIncomeKey,
   financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
   financeTopsKey,
   orderExpensesKey,
 } from './keys';
-import { profitSeriesFromInputs, readFinanceInputs, selectPeriodOrders } from './service';
+import {
+  incomeSeriesFromInputs,
+  profitSeriesFromInputs,
+  readFinanceInputs,
+  selectPeriodOrders,
+} from './service';
 import type { FinanceInputs, FinanceService } from './service';
 
 /** Состояние ключа запроса. */
@@ -89,6 +100,17 @@ export interface FinanceTops {
  */
 export const FINANCE_CACHE_PREFIXES = [FINANCE_PREFIX, EXPENSES_PREFIX] as const;
 
+/**
+ * Охват чтения входов для периодо-независимого ряда «доход» (EDIT-30).
+ *
+ * Ряд сам строит диапазон из фактических продаж
+ * ([`salesMonthBounds`](../../domain/finance.ts:1)), поэтому расходы нужно
+ * прочитать «за всё время», а не за период экрана. Границы-«sentinel» покрывают
+ * любые реальные даты расхода (`expenses.date`) и не влияют на ряд, который
+ * ограничен продажами.
+ */
+const INCOME_SPAN: FinancePeriod = { from: '0001-01-01', to: '9999-12-31' };
+
 /** Состояние кэша финансов. */
 export interface FinanceStoreState {
   /** Сводки по ключу `finance|summary|<период>|<база>`. */
@@ -97,6 +119,8 @@ export interface FinanceStoreState {
   series: Record<string, MonthlyRevenuePoint[]>;
   /** Ряды чистой прибыли по ключу `finance|series|<период>|<база>|profit` (EDIT-12). */
   profitSeries: Record<string, MonthlyProfitPoint[]>;
+  /** Ряды «доход» по ключу `finance|income|<база>` (EDIT-30). */
+  incomeSeries: Record<string, IncomeSeries>;
   /** Топы по ключу `finance|tops|<период>|<лимит>`. */
   tops: Record<string, FinanceTops>;
   /** Затраты заказов по ключу `expenses|order|<orderId>`. */
@@ -123,6 +147,16 @@ export interface FinanceStoreActions {
   loadProfitSeries(
     period: FinancePeriod,
     basis: RevenueBasis,
+    options?: { force?: boolean },
+  ): Promise<void>;
+  /**
+   * Ряд «доход» диаграммы «Мои доходы» (EDIT-30): периодо-независимый,
+   * диапазон берётся из фактических продаж, `today` влияет только на пустой
+   * случай. Кэшируется по ключу `finance|income|<база>`.
+   */
+  loadIncomeSeries(
+    basis: RevenueBasis,
+    today: DateOnly,
     options?: { force?: boolean },
   ): Promise<void>;
   loadTops(
@@ -167,6 +201,7 @@ export function createFinanceStore(service: FinanceService): FinanceStoreApi {
     summaries: {},
     series: {},
     profitSeries: {},
+    incomeSeries: {},
     tops: {},
     orderExpenses: {},
     queries: {},
@@ -277,6 +312,36 @@ export function createFinanceStore(service: FinanceService): FinanceStoreApi {
       },
       (points) =>
         store.setState((prev) => ({ profitSeries: { ...prev.profitSeries, [key]: points } })),
+    );
+  };
+
+  /**
+   * Ряд «доход» для диаграммы «Мои доходы» (правка №3, EDIT-30).
+   *
+   * Периодо-независимо: диапазон берётся из фактических продаж внутри
+   * [`incomeSeriesFromInputs`](service.ts:1), поэтому чтение входа домена
+   * выполняется на весь объём данных, а не на период экрана. Ключ
+   * [`financeIncomeKey`](keys.ts:1) содержит только базу; запись — через общий
+   * `run(...)`/`skip(...)`. `today` в ключ не входит: он влияет только на
+   * случай без продаж (сворачивание к текущему месяцу).
+   */
+  api.loadIncomeSeries = async (basis, today, options = {}) => {
+    const key = financeIncomeKey(basis);
+    const hasData = state().incomeSeries[key] !== undefined;
+    if (skip(key, hasData, options.force === true)) return;
+
+    setQuery(key, { status: 'loading', stale: false });
+    await run(
+      key,
+      state().dataRevision,
+      async () => {
+        // Диапазон ряда берётся из границ продаж, поэтому вход читается «за всё
+        // время»: расходы нужны за месяцы продаж, а не за период экрана.
+        const inputs = await readFinanceInputs(service, INCOME_SPAN, basis);
+        return incomeSeriesFromInputs(inputs, basis, today);
+      },
+      (series) =>
+        store.setState((prev) => ({ incomeSeries: { ...prev.incomeSeries, [key]: series } })),
     );
   };
 
@@ -405,9 +470,13 @@ export function createFinanceStore(service: FinanceService): FinanceStoreApi {
     dropCachedExpense(before?.orderId, id);
   };
 
-  /** Запись заказа или платёж меняют выручку: устаревают сводка и ряд. */
+  /**
+   * Запись заказа или платёж меняют выручку: устаревают сводка, ряд и ряд
+   * «доход» (EDIT-30, §4.3). Без последнего префикса запись заказа не обновила
+   * бы диаграмму «Мои доходы» до пересоздания кэша.
+   */
   api.invalidateOrderWrites = () => {
-    api.invalidate([FINANCE_SUMMARY_PREFIX, FINANCE_SERIES_PREFIX]);
+    api.invalidate([FINANCE_SUMMARY_PREFIX, FINANCE_SERIES_PREFIX, FINANCE_INCOME_PREFIX]);
   };
 
   return api;

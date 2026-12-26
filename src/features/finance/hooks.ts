@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
-import type { FinancePeriod, RevenueBasis } from '@/domain/finance';
+import type { FinancePeriod, IncomeSeries, RevenueBasis } from '@/domain/finance';
 import type { TaxCustomerType, TaxSettings } from '@/domain/tax';
 
 import type {
@@ -26,6 +26,7 @@ import type { DateOnly } from '@/lib/dates';
 import { useFinanceStore } from './CompositionProvider';
 import {
   FINANCE_DEFAULT_TOP_LIMIT,
+  financeIncomeKey,
   financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
@@ -163,6 +164,60 @@ export function useProfitSeries(period: FinancePeriod, basis: RevenueBasis) {
   return {
     points: points ?? [],
     settled: points !== undefined && !info.isLoading,
+    ...info,
+    reload,
+  };
+}
+
+/**
+ * Ряд «доход» (выручка + прибыль помесячно) для диаграммы «Мои доходы»
+ * (правка №3, EDIT-30).
+ *
+ * Жизненный цикл — как у [`useProfitSeries`](hooks.ts:140): чтение в
+ * `useEffect`, перечитывание устаревшей выборки, `reload`. Ключ
+ * [`financeIncomeKey`](keys.ts:1) не содержит периода, поэтому смена периода
+ * экрана ряд не перечитывает. Прибыль и выручка приходят готовыми из домена;
+ * хук ничего не считает.
+ */
+export function useIncomeSeries(
+  basis: RevenueBasis,
+  today: DateOnly,
+): {
+  series: IncomeSeries | undefined;
+  settled: boolean;
+  isLoading: boolean;
+  isStale: boolean;
+  isError: boolean;
+  error: unknown;
+  reload: () => void;
+} {
+  const api = useFinanceStore();
+  const state = useStore(api, (current) => current);
+  const key = financeIncomeKey(basis);
+  const series = state.incomeSeries[key];
+  const info = queryInfo(state, key);
+
+  // База читается по ключу: `today` в ключ не входит, поэтому влияет только на
+  // сам результат (пустой случай), а не на повторное чтение.
+  const load = useCallback(
+    (force: boolean) => api.loadIncomeSeries(basis, today, { force }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, key, today],
+  );
+
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+
+  useEffect(() => {
+    if (info.isStale) void load(true);
+  }, [info.isStale, load]);
+
+  const reload = useCallback(() => load(true), [load]);
+
+  return {
+    series,
+    settled: series !== undefined && !info.isLoading,
     ...info,
     reload,
   };

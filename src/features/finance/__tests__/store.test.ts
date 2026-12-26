@@ -18,7 +18,9 @@ import { ingredientKey } from '@/features/recipes/keys';
 
 import {
   EXPENSES_PREFIX,
+  FINANCE_INCOME_PREFIX,
   FINANCE_PREFIX,
+  financeIncomeKey,
   financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
@@ -131,6 +133,76 @@ describe('чтение выборок финансов', () => {
     expect(calls).toBe(1);
   });
 
+  it('кладёт ряд «доход» под периодо-независимый ключ `finance|income|<база>` (EDIT-30)', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await makeOrder(ctx, clientId);
+    const { api } = makeStore(ctx);
+
+    await api.loadIncomeSeries('due_date', '2026-12-05');
+
+    const state = api.getState();
+    const key = financeIncomeKey('due_date');
+    expect(key).toBe('finance|income|due_date');
+    expect(state.queries[key]?.status).toBe('ready');
+    // Диапазон — месяц фактической продажи (due_date 2026-12-15), одна точка.
+    expect(state.incomeSeries[key]?.firstMonth).toBe('2026-12-01');
+    expect(state.incomeSeries[key]?.lastMonth).toBe('2026-12-01');
+    expect(state.incomeSeries[key]?.months).toHaveLength(1);
+  });
+
+  it('дедуплицирует одновременные чтения ряда «доход» по одному ключу', async () => {
+    const ctx = createTestContext();
+    const { api, service } = makeStore(ctx);
+
+    let calls = 0;
+    const original = service.orders.list;
+    service.orders.list = (filters) => {
+      calls += 1;
+      return original(filters);
+    };
+
+    await Promise.all([
+      api.loadIncomeSeries('due_date', '2026-12-05'),
+      api.loadIncomeSeries('due_date', '2026-12-05'),
+      api.loadIncomeSeries('due_date', '2026-12-05'),
+    ]);
+
+    expect(calls).toBe(1);
+  });
+
+  it('разные базы ряда «доход» дают разные записи кэша', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await makeOrder(ctx, clientId);
+    const { api } = makeStore(ctx);
+
+    await api.loadIncomeSeries('due_date', '2026-12-05');
+    await api.loadIncomeSeries('payment_date', '2026-12-05');
+
+    const state = api.getState();
+    expect(state.queries[financeIncomeKey('due_date')]?.status).toBe('ready');
+    expect(state.queries[financeIncomeKey('payment_date')]?.status).toBe('ready');
+    // По базе payment_date граница — месяц оплаты предоплаты (2026-12-05).
+    expect(state.incomeSeries[financeIncomeKey('payment_date')]?.firstMonth).toBe('2026-12-01');
+  });
+
+  it('ошибка чтения ряда «доход» помечает ключ, но не портит кэш', async () => {
+    const ctx = createTestContext();
+    const { api, service } = makeStore(ctx);
+
+    service.expenses.list = async () => {
+      throw new Error('read failed');
+    };
+
+    await api.loadIncomeSeries('due_date', '2026-12-05');
+
+    const state = api.getState();
+    const key = financeIncomeKey('due_date');
+    expect(state.queries[key]?.status).toBe('error');
+    expect(state.incomeSeries[key]).toBeUndefined();
+  });
+
   it('читает затраты заказа по ключу `expenses|order|<id>`', async () => {
     const ctx = createTestContext();
     const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
@@ -223,7 +295,7 @@ describe('инвалидация при мутации расхода', () => {
 });
 
 describe('инвалидация при записи заказа или платежа', () => {
-  it('помечает сводку и ряд, но не топы и не затраты заказа', async () => {
+  it('помечает сводку, ряд и ряд «доход», но не топы и не затраты заказа', async () => {
     const ctx = createTestContext();
     const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
     const order = await makeOrder(ctx, clientId);
@@ -232,6 +304,7 @@ describe('инвалидация при записи заказа или пла�
     await api.loadSummary(DECEMBER, 'due_date');
     await api.loadSeries(DECEMBER, 'due_date');
     await api.loadProfitSeries(DECEMBER, 'due_date');
+    await api.loadIncomeSeries('due_date', '2026-12-05');
     await api.loadTops(DECEMBER, 5);
     await api.loadOrderExpenses(order.id);
 
@@ -242,9 +315,23 @@ describe('инвалидация при записи заказа или пла�
     expect(state.queries[financeSeriesKey(DECEMBER, 'due_date')]?.stale).toBe(true);
     // Ряд прибыли лежит под префиксом ряда — инвалидация помечает и его (EDIT-12).
     expect(state.queries[financeProfitSeriesKey(DECEMBER, 'due_date')]?.stale).toBe(true);
+    // Ряд «доход» под собственным префиксом — запись заказа его тоже устаревает (EDIT-30).
+    expect(state.queries[financeIncomeKey('due_date')]?.stale).toBe(true);
     // Топы и затраты заказа от записи заказа/платежа не меняются.
     expect(state.queries[financeTopsKey(DECEMBER, 5)]?.stale).toBe(false);
     expect(state.queries[orderExpensesKey(order.id)]?.stale).toBe(false);
+  });
+
+  it('invalidateOrderWrites повышает dataRevision и адресует префикс `finance|income|`', () => {
+    const ctx = createTestContext();
+    const { api } = makeStore(ctx);
+
+    const before = api.getState().dataRevision;
+    api.invalidateOrderWrites();
+
+    expect(api.getState().dataRevision).toBe(before + 1);
+    // Ключ ряда «доход» начинается с префикса инвалидации записи заказа.
+    expect(financeIncomeKey('due_date').startsWith(FINANCE_INCOME_PREFIX)).toBe(true);
   });
 });
 

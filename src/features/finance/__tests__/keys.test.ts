@@ -21,10 +21,12 @@ import {
   EXPENSES_ORDER_PREFIX,
   EXPENSES_PREFIX,
   FINANCE_DEFAULT_TOP_LIMIT,
+  FINANCE_INCOME_PREFIX,
   FINANCE_PREFIX,
   FINANCE_SERIES_PREFIX,
   FINANCE_SUMMARY_PREFIX,
   FINANCE_TOPS_PREFIX,
+  financeIncomeKey,
   financeProfitSeriesKey,
   financeSeriesKey,
   financeSummaryKey,
@@ -54,6 +56,24 @@ describe('ключи финансов', () => {
       `finance|tops|2026-12-01..2026-12-31|${FINANCE_DEFAULT_TOP_LIMIT}`,
     );
     expect(financeTopsKey(DECEMBER, 3)).toBe('finance|tops|2026-12-01..2026-12-31|3');
+  });
+
+  it('строит периодо-независимый ключ ряда «доход» (EDIT-30)', () => {
+    expect(financeIncomeKey('due_date')).toBe('finance|income|due_date');
+    expect(financeIncomeKey('payment_date')).toBe('finance|income|payment_date');
+    // Ключ начинается с общего префикса финансов: инвалидация группы его покрывает.
+    expect(financeIncomeKey('due_date').startsWith(FINANCE_PREFIX)).toBe(true);
+    expect(financeIncomeKey('due_date').startsWith(FINANCE_INCOME_PREFIX)).toBe(true);
+    // Разные базы → разные ключи.
+    expect(financeIncomeKey('due_date')).not.toBe(financeIncomeKey('payment_date'));
+  });
+
+  it('ключ ряда «доход» НЕ содержит периода: смена периода диаграмму не перечитывает', () => {
+    const key = financeIncomeKey('due_date');
+    // Никакого `from..to` в ключе нет — иначе период попал бы в сигнатуру.
+    expect(key.includes('..')).toBe(false);
+    expect(key).not.toContain(DECEMBER.from);
+    expect(key).not.toContain(DECEMBER.to);
   });
 
   it('строит ключ ряда прибыли под префиксом ряда, отличая его от выручки', () => {
@@ -110,6 +130,7 @@ describe('ключи финансов', () => {
     expect(financeSummaryKey(DECEMBER, 'due_date').startsWith(FINANCE_SUMMARY_PREFIX)).toBe(true);
     expect(financeSeriesKey(DECEMBER, 'due_date').startsWith(FINANCE_SERIES_PREFIX)).toBe(true);
     expect(financeTopsKey(DECEMBER).startsWith(FINANCE_TOPS_PREFIX)).toBe(true);
+    expect(financeIncomeKey('due_date').startsWith(FINANCE_INCOME_PREFIX)).toBe(true);
     expect(financeSummaryKey(DECEMBER, 'due_date').startsWith(FINANCE_PREFIX)).toBe(true);
     expect(orderExpensesKey('o1').startsWith(EXPENSES_ORDER_PREFIX)).toBe(true);
     expect(orderExpensesKey('o1').startsWith(EXPENSES_PREFIX)).toBe(true);

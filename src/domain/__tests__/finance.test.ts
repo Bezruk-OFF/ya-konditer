@@ -24,16 +24,20 @@ import {
   financeSummary,
   isFinanceCountedOrder,
   isWithinPeriod,
+  monthlyIncomeSeries,
   monthlyProfitSeries,
   monthlyRevenueSeries,
   normalizePeriod,
   orderRevenueKopecks,
   revenueBreakdown,
+  salesMonthBounds,
   splitInputsByMonth,
   summarizeRevenue,
   topClients,
   topProducts,
   totalExpenses,
+  yearlyIncomeFromMonthly,
+  yearlyIncomeSeries,
 } from '@/domain/finance';
 import type {
   ExpenseLike,
@@ -42,6 +46,7 @@ import type {
   FinanceOrderItem,
   FinancePeriod,
   FinanceSummaryInputWithMonthSource,
+  IncomeMonthPoint,
   RevenueBasis,
   RevenuePayment,
 } from '@/domain/finance';
@@ -1287,5 +1292,238 @@ describe('согласованность перечислений со схем�
 
   it('базы выручки совпадают со схемой', () => {
     expect([...REVENUE_BASES]).toEqual([...SCHEMA_REVENUE_BASES]);
+  });
+});
+
+/**
+ * Правка №3 (EDIT-30), §3.1: границы листания диаграммы «Мои доходы» —
+ * первый и последний месяц с фактическими продажами по той же базе, что и
+ * ряд выручки. Отменённый заказ границы не расширяет.
+ */
+describe('salesMonthBounds', () => {
+  it('находит первый и последний месяц по базе due_date', () => {
+    const orders = [
+      order({ id: '1', dueDate: '2026-12-05' }),
+      order({ id: '2', dueDate: '2026-11-10' }),
+      order({ id: '3', dueDate: '2027-01-20' }),
+    ];
+
+    expect(salesMonthBounds(orders, 'due_date')).toEqual({
+      first: '2026-11-01',
+      last: '2027-01-01',
+    });
+  });
+
+  it('по базе payment_date границы берёт из дат оплаты', () => {
+    const orders = [
+      order({ id: '1', dueDate: '2026-12-05', paidOn: '2026-11-01' }),
+      order({ id: '2', dueDate: '2026-11-10', paidOn: '2026-10-15' }),
+    ];
+
+    expect(salesMonthBounds(orders, 'payment_date')).toEqual({
+      first: '2026-10-01',
+      last: '2026-11-01',
+    });
+  });
+
+  it('отменённый заказ не расширяет границы', () => {
+    const orders = [
+      order({ id: '1', dueDate: '2026-12-05' }),
+      order({ id: '2', dueDate: '2025-01-01', status: 'cancelled' }),
+    ];
+
+    expect(salesMonthBounds(orders, 'due_date')).toEqual({
+      first: '2026-12-01',
+      last: '2026-12-01',
+    });
+  });
+
+  it('без считаемых заказов возвращает обе границы null', () => {
+    expect(salesMonthBounds([], 'due_date')).toEqual({ first: null, last: null });
+    // Заказ без даты привязки (paidOn === null) границ не задаёт.
+    expect(salesMonthBounds([order({ id: '1', paidOn: null })], 'payment_date')).toEqual({
+      first: null,
+      last: null,
+    });
+  });
+
+  it('диапазон всегда first ≤ last (первое число месяца)', () => {
+    const orders = [
+      order({ id: '1', dueDate: '2026-12-31' }),
+      order({ id: '2', dueDate: '2026-12-01' }),
+    ];
+    const bounds = salesMonthBounds(orders, 'due_date');
+
+    expect(bounds.first).toBe('2026-12-01');
+    expect(bounds.last).toBe('2026-12-01');
+  });
+});
+
+/**
+ * Правка №3 (EDIT-30), §3.1: годовая шкала — группировка ТОГО ЖЕ месячного
+ * ряда, без второй формулы. Проверяем суммы, порядок лет и независимость от
+ * нулевых месяцев.
+ */
+describe('yearlyIncomeFromMonthly', () => {
+  /** Точка месячного ряда «доход». */
+  function point(month: string, revenue: number, profit: number): IncomeMonthPoint {
+    return { month, revenue, profit };
+  }
+
+  it('суммы года равны суммам составляющих месяцев', () => {
+    const months = [
+      point('2026-01-01', 10_000, 4_000),
+      point('2026-02-01', 5_000, 2_000),
+      point('2026-03-01', 0, -1_000),
+    ];
+
+    const [year] = yearlyIncomeFromMonthly(months);
+    expect(year).toEqual({
+      year: '2026',
+      revenue: 15_000,
+      profit: 5_000,
+    });
+  });
+
+  it('нулевые месяцы не влияют на результат', () => {
+    const withZeros = yearlyIncomeFromMonthly([
+      point('2026-01-01', 10_000, 4_000),
+      point('2026-02-01', 0, 0),
+      point('2026-03-01', 0, 0),
+    ]);
+    const withoutZeros = yearlyIncomeFromMonthly([point('2026-01-01', 10_000, 4_000)]);
+
+    expect(withZeros).toEqual(withoutZeros);
+  });
+
+  it('годы идут по возрастанию, месяцы раскладываются по своим годам', () => {
+    const months = [
+      point('2026-12-01', 10_000, 4_000),
+      point('2025-06-01', 5_000, 1_000),
+      point('2026-01-01', 3_000, 1_000),
+    ];
+
+    expect(yearlyIncomeFromMonthly(months)).toEqual([
+      { year: '2025', revenue: 5_000, profit: 1_000 },
+      { year: '2026', revenue: 13_000, profit: 5_000 },
+    ]);
+  });
+
+  it('пустой ряд даёт пустой результат', () => {
+    expect(yearlyIncomeFromMonthly([])).toEqual([]);
+  });
+
+  it('убыточный год сохраняет знак прибыли', () => {
+    const [year] = yearlyIncomeFromMonthly([
+      point('2026-01-01', 10_000, -3_000),
+      point('2026-02-01', 5_000, -4_000),
+    ]);
+
+    expect(year).toMatchObject({ year: '2026', revenue: 15_000, profit: -7_000 });
+  });
+});
+
+/**
+ * Визуальный гейт EDIT-30: границы листания для базы `payment_date` должны
+ * учитывать месяц ЛЮБОЙ оплаты заказа (проходит платежи), иначе месяц с
+ * промежуточной оплатой выпал бы из диапазона.
+ */
+describe('salesMonthBounds с платежами (EDIT-30, визуальный гейт)', () => {
+  it('месяц промежуточной оплаты расширяет границы по payment_date', () => {
+    const orders = [order({ id: '1', dueDate: '2027-01-15', paidOn: '2026-12-20' })];
+    const payments = [payment('1', 30_000, '2026-11-10'), payment('1', 70_000, '2026-12-20')];
+
+    // Без платежей — только месяц последней оплаты (декабрь).
+    expect(salesMonthBounds(orders, 'payment_date')).toEqual({
+      first: '2026-12-01',
+      last: '2026-12-01',
+    });
+    // С платежами — ноябрь (промежуточная оплата) и декабрь.
+    expect(salesMonthBounds(orders, 'payment_date', payments)).toEqual({
+      first: '2026-11-01',
+      last: '2026-12-01',
+    });
+  });
+
+  it('для базы due_date платежи границы не меняют', () => {
+    const orders = [order({ id: '1', dueDate: '2026-12-15' })];
+    const payments = [payment('1', 100_000, '2026-11-10')];
+
+    expect(salesMonthBounds(orders, 'due_date', payments)).toEqual({
+      first: '2026-12-01',
+      last: '2026-12-01',
+    });
+  });
+});
+
+/**
+ * Визуальный гейт EDIT-30: месяц ряда «доход» равен сводке того же месяца, а
+ * последний месяц НЕ обнуляется (раньше диапазон обрезался его началом).
+ */
+describe('monthlyIncomeSeries (EDIT-30, визуальный гейт)', () => {
+  it('значения месяца совпадают со сводкой месяца и не обнуляются', () => {
+    const orders = [
+      order({ id: '1', itemsAmount: 100_000, dueDate: '2026-12-20' }),
+      order({ id: '2', itemsAmount: 50_000, dueDate: '2026-11-10' }),
+    ];
+    const input = inputWithMonths({ orders, period: { from: '2026-11-01', to: '2026-12-31' } });
+
+    const series = monthlyIncomeSeries(
+      input,
+      { from: '2026-11-01', to: '2026-12-31' },
+      'due_date',
+    );
+    const december = series.find((point) => point.month === '2026-12-01');
+    const direct = financeSummary({
+      orders,
+      payments: [],
+      expenses: [],
+      period: { from: '2026-12-01', to: '2026-12-31' },
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: input.taxSettings,
+      taxInNetProfit: input.taxInNetProfit,
+    });
+
+    // Последний месяц не обнуляется и совпадает со сводкой месяца.
+    expect(december?.revenue).toBe(100_000);
+    expect(december?.revenue).toBe(direct.revenue.total);
+    expect(december?.profit).toBe(direct.profit.netProfit);
+  });
+});
+
+/**
+ * Визуальный гейт EDIT-30: год считается ОДНОЙ сводкой, а не суммой месяцев,
+ * поэтому при `payment_date` заказ с платежами в разных месяцах не задваивается
+ * и год совпадает с годовой сводкой.
+ */
+describe('yearlyIncomeSeries (EDIT-30, визуальный гейт)', () => {
+  it('год = годовая сводка, а не сумма месяцев при payment_date', () => {
+    const orders = [order({ id: '1', itemsAmount: 100_000, dueDate: '2027-01-15' })];
+    const payments = [payment('1', 50_000, '2026-11-10'), payment('1', 50_000, '2026-12-20')];
+    const input = inputWithMonths({
+      orders,
+      payments,
+      period: { from: '2026-01-01', to: '2026-12-31' },
+      basis: 'payment_date',
+    });
+
+    const months = monthlyIncomeSeries(
+      input,
+      { from: '2026-01-01', to: '2026-12-31' },
+      'payment_date',
+    );
+    const years = yearlyIncomeSeries(
+      input,
+      { from: '2026-01-01', to: '2026-12-31' },
+      'payment_date',
+    );
+
+    // Сумма месяцев задваивает заказ (ноябрь + декабрь = 200 000).
+    const monthSum = months.reduce((sum, point) => sum + point.revenue, 0);
+    expect(monthSum).toBe(200_000);
+    // Год считает заказ один раз — как годовая сводка.
+    expect(years).toHaveLength(1);
+    expect(years[0]).toMatchObject({ year: '2026', revenue: 100_000 });
   });
 });

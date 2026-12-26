@@ -26,6 +26,8 @@ import {
   type FinancePeriod,
   type FinancePeriodKind,
   type FinanceSummary,
+  type IncomeSeries,
+  type IncomeYearPoint,
   type MonthlyProfitPoint,
   type MonthlyRevenuePoint,
   type RevenueBasis,
@@ -347,6 +349,176 @@ export function profitChartMinValue(points: readonly ProfitChartPoint[]): number
 /** Есть ли в ряду прибыли хоть одна ненулевая точка: иначе график бессмысленен. */
 export function hasProfit(points: readonly ProfitChartPoint[]): boolean {
   return points.some((point) => point.profit !== 0);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * Диаграмма «Мои доходы» (правка №3, EDIT-30 §5.1)
+ *
+ * Единый блок выручки и прибыли: пара столбцов на месяц/год. Модель не
+ * считает ни одной суммы — только переводит готовые доменные значения
+ * ([`IncomeSeries`](../../domain/finance.ts:847)/[`IncomeYearPoint`](../../domain/finance.ts:856))
+ * в рубли для `BarChart` и в подписи для доступности. Второй формулы нет.
+ * ───────────────────────────────────────────────────────────────────────── */
+
+/** Видимость рядов диаграммы: обе кнопки-тумблера независимы (§5.2). */
+export interface IncomeVisibility {
+  revenue: boolean;
+  profit: boolean;
+}
+
+/**
+ * Пара столбцов одного месяца/года: выручка и прибыль в рублях.
+ *
+ * `key` — опознавательный знак точки (`YYYY-MM-01` для месяца, `YYYY` для
+ * года): по нему сравнивается выбранный столбец, поэтому он не зависит от
+ * подписи оси и остаётся стабильным при смене подписи.
+ */
+export interface IncomeBarPair {
+  /** `YYYY-MM-01` (месяц) или `YYYY` (год). */
+  key: string;
+  /** Короткая подпись оси: «дек» или «2026». */
+  label: string;
+  /** Выручка, рубли (для `BarChart`). */
+  revenueRub: number;
+  /** Прибыль, рубли (знак сохранён). */
+  profitRub: number;
+  /** Подпись для скринридера: «Декабрь 2026: выручка 12 000 ₽, прибыль −3 000 ₽». */
+  accessibilityLabel: string;
+}
+
+/**
+ * Пары столбцов по месяцам ряда «доход».
+ *
+ * Месяцы без продаж приходят из домена точками с нулями (непрерывный ряд
+ * `first..last`), поэтому разрывов в диаграмме нет: ноль честно значит «не было».
+ */
+export function incomeBarsForMonths(series: IncomeSeries): IncomeBarPair[] {
+  return series.months.map((point) => ({
+    key: point.month,
+    label: monthShortLabel(point.month),
+    revenueRub: kopecksToRubles(point.revenue),
+    profitRub: kopecksToRubles(point.profit),
+    accessibilityLabel: `${formatMonthTitle(point.month)}: выручка ${formatKopecks(
+      point.revenue,
+    )}, прибыль ${formatKopecks(point.profit)}`,
+  }));
+}
+
+/** Пары столбцов по годам: подпись оси — сам год, сумма года — из домена. */
+export function incomeBarsForYears(years: readonly IncomeYearPoint[]): IncomeBarPair[] {
+  return years.map((point) => ({
+    key: point.year,
+    label: point.year,
+    revenueRub: kopecksToRubles(point.revenue),
+    profitRub: kopecksToRubles(point.profit),
+    accessibilityLabel: `${point.year}: выручка ${formatKopecks(
+      point.revenue,
+    )}, прибыль ${formatKopecks(point.profit)}`,
+  }));
+}
+
+/**
+ * Верх шкалы диаграммы: максимум по ВИДИМЫМ рядам.
+ *
+ * Выручка и положительная прибыль поднимают верх; убыток вниз не тянет —
+ * его считает [`incomeMinValue`](financeView.ts:1) через `mostNegativeValue`.
+ */
+export function incomeMaxValue(pairs: readonly IncomeBarPair[], visible: IncomeVisibility): number {
+  let max = 0;
+  for (const pair of pairs) {
+    if (visible.revenue && pair.revenueRub > max) max = pair.revenueRub;
+    if (visible.profit && pair.profitRub > max) max = pair.profitRub;
+  }
+  return max;
+}
+
+/** Нижняя граница диаграммы: минимум прибыли по видимым рядам, но не выше нуля. */
+export function incomeMinValue(pairs: readonly IncomeBarPair[], visible: IncomeVisibility): number {
+  if (!visible.profit) return 0;
+  let min = 0;
+  for (const pair of pairs) {
+    if (pair.profitRub < min) min = pair.profitRub;
+  }
+  return min;
+}
+
+/** Есть ли в ВИДИМЫХ рядах хоть одна ненулевая точка: иначе диаграмма бессмысленна. */
+export function incomeHasData(pairs: readonly IncomeBarPair[], visible: IncomeVisibility): boolean {
+  return pairs.some(
+    (pair) => (visible.revenue && pair.revenueRub > 0) || (visible.profit && pair.profitRub !== 0),
+  );
+}
+
+/**
+ * Округляет шаг оси до «красивого» числа (1, 2 или 5 на разряд): подписи оси
+ * читаются как «−2 000 ₽», а не «−1 857 ₽». Нечисло/ноль даёт `0`.
+ */
+function niceAxisStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  const power = Math.pow(10, Math.floor(Math.log10(raw)));
+  const normalized = raw / power;
+  const multiplier = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  return multiplier * power;
+}
+
+/** Готовая шкала диаграммы: верх, низ и шаги осей (в рублях). */
+export interface IncomeAxis {
+  /** Верх шкалы (положительная часть), рубли. */
+  maxValue: number;
+  /** Низ шкалы (отрицательная часть прибыли), рубли, ≤ 0. */
+  mostNegativeValue: number;
+  /** Шаг одной секции оси, рубли. */
+  stepValue: number;
+  /** Число секций выше нуля. */
+  noOfSections: number;
+  /** Число секций ниже нуля — от фактического минимума, чтобы столбцы не обрезались. */
+  noOfSectionsBelowXAxis: number;
+}
+
+/**
+ * Считает шкалу диаграммы так, чтобы НИ положительные, ни отрицательные
+ * столбцы не обрезались (§5.1).
+ *
+ * Один общий шаг оси для обоих знаков (иначе убыток и выручка были бы
+ * несравнимы), шаг округлён до «красивого» числа. Число секций ниже нуля —
+ * `ceil(|минимум| / шаг)`: ровно столько, сколько нужно самому глубокому
+ * убытку, а не фиксированные две секции.
+ */
+export function incomeAxis(pairs: readonly IncomeBarPair[], visible: IncomeVisibility): IncomeAxis {
+  const positive = Math.max(incomeMaxValue(pairs, visible), 0);
+  const negative = Math.max(-incomeMinValue(pairs, visible), 0);
+  // Ориентир — 4 секции для доминирующей стороны, шаг округлён до «красивого».
+  const stepValue = niceAxisStep(Math.max(positive, negative) / 4);
+
+  if (stepValue === 0) {
+    return { maxValue: 1, mostNegativeValue: 0, stepValue: 1, noOfSections: 1, noOfSectionsBelowXAxis: 0 };
+  }
+
+  // `maxValue` и `mostNegativeValue` кратны шагу: `maxValue / noOfSections`
+  // совпадает с переданным `stepValue`, поэтому шкала рисуется ровно,
+  // а число секций — ровно столько, сколько нужно столбцам.
+  const noOfSections = Math.max(Math.ceil(positive / stepValue), positive > 0 ? 1 : 0);
+  const noOfSectionsBelowXAxis = negative > 0 ? Math.ceil(negative / stepValue) : 0;
+
+  return {
+    maxValue: stepValue * noOfSections,
+    mostNegativeValue: -stepValue * noOfSectionsBelowXAxis,
+    stepValue,
+    noOfSections: Math.max(noOfSections, 1),
+    noOfSectionsBelowXAxis,
+  };
+}
+
+/** Что выбрано под диаграммой: режим и знак точки (месяц или год). */
+export interface IncomeSelection {
+  mode: 'month' | 'year';
+  /** `YYYY-MM-01` для месяца, `YYYY` для года — как `key` пары. */
+  key: string;
+}
+
+/** Подпись выбранного месяца/года для блока под графиком. */
+export function incomeSelectionTitle(selection: IncomeSelection): string {
+  return selection.mode === 'month' ? formatMonthTitle(selection.key) : selection.key;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

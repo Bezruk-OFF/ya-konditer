@@ -16,10 +16,15 @@
 import { createTestContext, insertClient } from '@/data/__tests__/support/node-sqlite';
 import type { TestContext } from '@/data/__tests__/support/node-sqlite';
 
-import { financeSummary } from '@/domain/finance';
+import { financeSummary, monthlyProfitSeries, monthlyRevenueSeries } from '@/domain/finance';
 
 import type { FinanceService } from '../service';
-import { profitSeriesFromInputs, readFinanceInputs, selectPeriodOrders } from '../service';
+import {
+  incomeSeriesFromInputs,
+  profitSeriesFromInputs,
+  readFinanceInputs,
+  selectPeriodOrders,
+} from '../service';
 
 /** Период месяца декабрь 2026. */
 const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
@@ -260,5 +265,103 @@ describe('readFinanceInputs: costByOrder и expenseRows (EDIT-12)', () => {
     expect(december?.breakdown.cost).toBe(40_000);
     // Расходы декабря — только декабрьский расход.
     expect(december?.breakdown.expenses).toBe(3_000);
+  });
+});
+
+/**
+ * Правка №3 (EDIT-30), §4.1: ряд «доход» периодо-независим — диапазон берётся
+ * из фактических продаж, значения совпадают с существующими рядами выручки и
+ * прибыли (второй формулы нет). Пустой случай сворачивается к текущему месяцу.
+ */
+describe('incomeSeriesFromInputs: периодо-независимый ряд «доход»', () => {
+  it('строит диапазон по фактическим границам продаж и совпадает с рядами', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000, unitCost: 40_000 }],
+      dueDate: '2026-12-15',
+      fulfillment: 'pickup',
+    });
+    await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Пирожное', qty: 1, unit: 'pcs', unitPrice: 50_000, unitCost: 20_000 }],
+      dueDate: '2026-11-10',
+      fulfillment: 'pickup',
+    });
+
+    const service = makeService(ctx);
+    // Период чтения намеренно другой (декабрь) — ряд диапазон берёт из продаж.
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+    const series = incomeSeriesFromInputs(inputs, 'due_date', '2026-12-05');
+
+    // Диапазон — от ноября до декабря: непрерывные два месяца.
+    expect(series.firstMonth).toBe('2026-11-01');
+    expect(series.lastMonth).toBe('2026-12-01');
+    expect(series.months.map((point) => point.month)).toEqual(['2026-11-01', '2026-12-01']);
+
+    // Регрессия (визуальный гейт EDIT-30): выручка последнего месяца НЕ
+    // обнуляется. Раньше диапазон обрезался началом последнего месяца
+    // (`span.to = bounds.last`), и заказы последнего месяца выпадали.
+    expect(series.months.map((point) => point.revenue)).toEqual([50_000, 100_000]);
+
+    // Значения совпадают с существующими рядами на корректно выровненном
+    // диапазоне (граница последнего месяца — его КОНЕЦ, включительно).
+    const span = { from: '2026-11-01', to: '2026-12-31' };
+    const revenue = monthlyRevenueSeries(inputs.orders, span, 'due_date');
+    const profit = profitSeriesFromInputs(inputs, span, 'due_date');
+
+    expect(series.months.map((point) => point.revenue)).toEqual(revenue.map((p) => p.revenue));
+    expect(series.months.map((point) => point.profit)).toEqual(profit.map((p) => p.profit));
+  });
+
+  it('нет продаж → одна точка текущего месяца', async () => {
+    const ctx = createTestContext();
+    const service = makeService(ctx);
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+
+    const series = incomeSeriesFromInputs(inputs, 'due_date', '2026-12-05');
+
+    expect(series.firstMonth).toBe('2026-12-01');
+    expect(series.lastMonth).toBe('2026-12-01');
+    expect(series.months).toEqual([{ month: '2026-12-01', revenue: 0, profit: 0 }]);
+  });
+
+  it('прибыль ряда согласована с monthlyProfitSeries по тому же диапазону', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Торт', qty: 1, unit: 'pcs', unitPrice: 100_000, unitCost: 90_000 }],
+      dueDate: '2026-12-15',
+      fulfillment: 'pickup',
+    });
+    await ctx.expenses.create({ date: '2026-12-10', category: 'rent', amount: 20_000 });
+
+    const service = makeService(ctx);
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+    const series = incomeSeriesFromInputs(inputs, 'due_date', '2026-12-05');
+
+    const span = { from: '2026-12-01', to: '2026-12-31' };
+    const direct = monthlyProfitSeries(
+      {
+        orders: inputs.orders,
+        payments: inputs.payments,
+        expenses: inputs.expenses,
+        period: span,
+        basis: 'due_date',
+        cost: inputs.cost,
+        taxSettings: inputs.taxSettings,
+        taxInNetProfit: inputs.taxInNetProfit,
+        costByOrder: inputs.costByOrder,
+        expenseRows: inputs.expenseRows,
+      },
+      span,
+      'due_date',
+    );
+
+    expect(series.months[0]?.profit).toBe(direct[0]?.profit);
+    // Себестоимость 90 000 + расходы 20 000 при выручке 100 000 → убыток.
+    expect(series.months[0]?.profit).toBeLessThan(0);
   });
 });

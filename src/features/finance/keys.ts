@@ -13,6 +13,8 @@
  * - `finance|series|<период>|<база>|profit` — ряд чистой прибыли по месяцам
  *   (правка №7, EDIT-12): отдельный ключ рядом с выручкой, под тем же префиксом,
  *   чтобы инвалидация ряда покрывала обе выборки;
+ * - `finance|income|<база>` — ряд «доход» диаграммы «Мои доходы» (EDIT-30):
+ *   периодо-независимый (в ключе только база), выручка и прибыль вместе;
  * - `finance|tops|<период>|<лимит>` — топ изделий и клиентов;
  * - `expenses|order|<orderId>` — затраты конкретного заказа (блок карточки).
  *
@@ -35,6 +37,15 @@ export const FINANCE_SUMMARY_PREFIX = 'finance|summary|';
 
 /** Префикс ключей ряда выручки по месяцам. */
 export const FINANCE_SERIES_PREFIX = 'finance|series|';
+
+/**
+ * Префикс ключей ряда «доход» — диаграмма «Мои доходы» (правка №3, EDIT-30).
+ *
+ * Отдельная ветка под общим [`FINANCE_PREFIX`](keys.ts:31): ряд не зависит от
+ * периода экрана (в ключ входит только база), поэтому его нельзя держать под
+ * `finance|series|` — иначе смена периода плодила бы записи.
+ */
+export const FINANCE_INCOME_PREFIX = 'finance|income|';
 
 /** Префикс ключей топов изделий и клиентов. */
 export const FINANCE_TOPS_PREFIX = 'finance|tops|';
@@ -87,6 +98,19 @@ export function financeSeriesKey(period: FinancePeriod, basis: RevenueBasis): st
  */
 export function financeProfitSeriesKey(period: FinancePeriod, basis: RevenueBasis): string {
   return `${FINANCE_SERIES_PREFIX}${canonicalPeriod(period)}|${basis}|profit`;
+}
+
+/**
+ * Ключ ряда «доход» (правка №3, EDIT-30).
+ *
+ * Включает **только базу** (`due_date`/`payment_date`), но **не период**: шкала
+ * диаграммы свободна от выбранного периода, поэтому смена периода экрана не
+ * перечитывает ряд, а смена базы — перечитывает. Ключ начинается с
+ * [`FINANCE_PREFIX`](keys.ts:31), поэтому инвалидация всей финансовой группы его
+ * уже покрывает.
+ */
+export function financeIncomeKey(basis: RevenueBasis): string {
+  return `${FINANCE_INCOME_PREFIX}${basis}`;
 }
 
 /** Ключ топов изделий и клиентов периода. */

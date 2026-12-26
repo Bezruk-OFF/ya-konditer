@@ -20,16 +20,24 @@ import type {
   FinanceOrder,
   FinancePeriod,
   FinanceSummaryInputWithMonthSource,
+  IncomeSeries,
   MonthlyProfitPoint,
   RevenueBasis,
   RevenuePayment,
 } from '@/domain/finance';
-import { isFinanceCountedOrder, isWithinPeriod, monthlyProfitSeries } from '@/domain/finance';
+import {
+  isFinanceCountedOrder,
+  isWithinPeriod,
+  monthlyIncomeSeries,
+  monthlyProfitSeries,
+  salesMonthBounds,
+  yearlyIncomeSeries,
+} from '@/domain/finance';
 import type { Kopecks } from '@/domain/money';
 import { sumKopecks } from '@/domain/money';
 import type { TaxSettings } from '@/domain/tax';
 import type { DateOnly, IsoDateTime } from '@/lib/dates';
-import { toDateOnly } from '@/lib/dates';
+import { startOfMonthDateOnly, toDateOnly } from '@/lib/dates';
 
 import type { ExpenseView, ExpensesRepository } from '@/data/repositories/expenses';
 import type { OrdersRepository } from '@/data/repositories/orders';
@@ -241,18 +249,18 @@ function assembleInputs(
 }
 
 /**
- * Месячный ряд прибыли за период: разложение ТОГО ЖЕ входа финансов по
- * месяцам (`financeSummary` на каждый месяц). Никакой второй формулы:
- * арифметика целиком в домене ([`finance.ts`](../../domain/finance.ts:1)),
- * сервис лишь адаптирует [`FinanceInputs`](service.ts:1) к входу домена
- * [`FinanceSummaryInputWithMonthSource`](../../domain/finance.ts:1).
+ * Адаптер входа финансов к домену по месяцам — ЕДИНСТВЕННАЯ сборка
+ * [`FinanceSummaryInputWithMonthSource`](../../domain/finance.ts:1) в сервисе.
+ * Её переиспользуют и ряд прибыли периода ([`profitSeriesFromInputs`](service.ts:1)),
+ * и периодо-независимый ряд «доход» ([`incomeSeriesFromInputs`](service.ts:1)):
+ * второй сборки входа нет, формула остаётся единственной в домене.
  */
-export function profitSeriesFromInputs(
+function toMonthSourceInput(
   inputs: FinanceInputs,
   period: FinancePeriod,
   basis: RevenueBasis,
-): MonthlyProfitPoint[] {
-  const input: FinanceSummaryInputWithMonthSource = {
+): FinanceSummaryInputWithMonthSource {
+  return {
     orders: inputs.orders,
     payments: inputs.payments,
     expenses: inputs.expenses,
@@ -264,8 +272,65 @@ export function profitSeriesFromInputs(
     costByOrder: inputs.costByOrder,
     expenseRows: inputs.expenseRows,
   };
+}
 
-  return monthlyProfitSeries(input, period, basis);
+/**
+ * Месячный ряд прибыли за период: разложение ТОГО ЖЕ входа финансов по
+ * месяцам (`financeSummary` на каждый месяц). Никакой второй формулы:
+ * арифметика целиком в домене ([`finance.ts`](../../domain/finance.ts:1)),
+ * сервис лишь адаптирует [`FinanceInputs`](service.ts:1) к входу домена
+ * [`FinanceSummaryInputWithMonthSource`](../../domain/finance.ts:1).
+ */
+export function profitSeriesFromInputs(
+  inputs: FinanceInputs,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): MonthlyProfitPoint[] {
+  return monthlyProfitSeries(toMonthSourceInput(inputs, period, basis), period, basis);
+}
+
+/**
+ * Ряд «доход» для диаграммы, НЕЗАВИСИМЫЙ от периода экрана (EDIT-30).
+ *
+ * Диапазон берётся из фактических продаж ([`salesMonthBounds`](../../domain/finance.ts:1))
+ * либо сворачивается к текущему месяцу, если продаж нет. Выручка и прибыль
+ * одного месяца берутся из ОДНОГО разбиения входа и ОДНОЙ сводки месяца
+ * ([`monthlyIncomeSeries`](../../domain/finance.ts:1)) — второй формулы нет.
+ *
+ * ПЕРЕСМОТР (визуальный гейт EDIT-30). Прежняя версия сшивала ДВА разных ряда:
+ * [`monthlyRevenueSeries`](../../domain/finance.ts:1) для выручки и
+ * [`monthlyProfitSeries`](../../domain/finance.ts:1) для прибыли. У них разные
+ * правила привязки заказа к месяцу по базе `payment_date` (месяц ПОСЛЕДНЕЙ
+ * оплаты против «любого платежа месяца» в сводке), поэтому выручка и прибыль
+ * одного месяца расходились, а выручка могла обнуляться. Теперь обе величины
+ * идут из одной сводки — согласованно при обеих базах.
+ */
+export function incomeSeriesFromInputs(
+  inputs: FinanceInputs,
+  basis: RevenueBasis,
+  today: DateOnly,
+): IncomeSeries {
+  // Платежи передаются в границы: при базе `payment_date` месяц ЛЮБОЙ оплаты
+  // заказа расширяет диапазон, согласуясь со сводкой месяца (визуальный гейт).
+  const bounds = salesMonthBounds(inputs.orders, basis, inputs.payments);
+  const currentMonth = startOfMonthDateOnly(today);
+  const span: FinancePeriod =
+    bounds.first !== null && bounds.last !== null
+      ? { from: bounds.first, to: bounds.last }
+      : { from: currentMonth, to: currentMonth };
+
+  const monthSource = toMonthSourceInput(inputs, span, basis);
+  const months = monthlyIncomeSeries(monthSource, span, basis);
+  // Годы считаются ОТДЕЛЬНЫМИ сводками (не суммой месяцев): при `payment_date`
+  // это совпадает с «Разложением выручки» за период «Год».
+  const years = yearlyIncomeSeries(monthSource, span, basis);
+
+  return {
+    months,
+    years,
+    firstMonth: months[0]?.month ?? currentMonth,
+    lastMonth: months[months.length - 1]?.month ?? currentMonth,
+  };
 }
 
 /**

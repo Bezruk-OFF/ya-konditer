@@ -573,6 +573,16 @@ function normalizeLimit(limit: number): number {
 // Ряд выручки по месяцам
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Дата привязки заказа к месяцу по базе выручки — ЕДИНСТВЕННОЕ выражение правила
+ * (§5, вариант 1): `payment_date` → последняя оплата `paidOn`, `due_date` → срок
+ * выдачи `dueDate`. Его переиспользуют ряд выручки, разбиение по месяцам и
+ * границы листания [`salesMonthBounds`](finance.ts:1); второй «копии» логики нет.
+ */
+export function orderBasisDate(order: FinanceOrder, basis: RevenueBasis): DateOnly | null {
+  return basis === 'payment_date' ? order.paidOn : order.dueDate;
+}
+
 /** Точка ряда выручки: месяц и его выручка. */
 export interface MonthlyRevenuePoint {
   /** Первое число месяца, `YYYY-MM-01`. */
@@ -605,7 +615,7 @@ export function monthlyRevenueSeries(
   for (const order of orders) {
     if (!isFinanceCountedOrder(order)) continue;
 
-    const sourceDate = basis === 'payment_date' ? order.paidOn : order.dueDate;
+    const sourceDate = orderBasisDate(order, basis);
     if (sourceDate === null || !isWithinPeriod(sourceDate, period)) continue;
 
     const month = startOfMonthDateOnly(sourceDate);
@@ -720,7 +730,7 @@ export function splitInputsByMonth(
   // тем же выражением, что и в `monthlyRevenueSeries` (§5, вариант 1).
   const orderMonth = new Map<string, DateOnly>();
   for (const order of countedOrders) {
-    const sourceDate = basis === 'payment_date' ? order.paidOn : order.dueDate;
+    const sourceDate = orderBasisDate(order, basis);
     if (sourceDate === null || !isWithinPeriod(sourceDate, period)) continue;
     orderMonth.set(order.id, startOfMonthDateOnly(sourceDate));
   }
@@ -775,6 +785,233 @@ export function monthlyProfitSeries(
     const summary = financeSummary(monthInput);
     return { month, profit: summary.profit.netProfit, breakdown: summary.profit };
   });
+}
+
+/**
+ * Выручка и чистая прибыль произвольного календарного периода как ОДНА сводка.
+ *
+ * Период подаётся целиком (`financeSummary` отбирает заказы и платежи сама),
+ * поэтому результат тождествен блоку «Сводка»/«Разложение выручки» для того же
+ * периода. Себестоимость — сумма снимков заказов, отобранных ТЕМ ЖЕ правилом,
+ * что и в сводке ([`isOrderInPeriod`](finance.ts:365)); расходы — по дате.
+ * Ни одна формула не переписывается — арифметика целиком в
+ * [`financeSummary`](finance.ts:987).
+ */
+function incomeTotalsForPeriod(
+  input: FinanceSummaryInputWithMonthSource,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): { revenue: Kopecks; profit: Kopecks } {
+  const periodOrders = input.orders.filter(
+    (order) => isFinanceCountedOrder(order) && isOrderInPeriod(order, input.payments, period, basis),
+  );
+  const cost = sumKopecks(periodOrders.map((order) => input.costByOrder[order.id] ?? 0));
+  const expenses = input.expenseRows
+    .filter((row) => isWithinPeriod(row.date, period))
+    .map((row) => ({ category: row.category, amount: row.amount }));
+
+  const summary = financeSummary({
+    orders: input.orders,
+    payments: input.payments,
+    expenses,
+    period,
+    basis,
+    cost,
+    taxSettings: input.taxSettings,
+    taxInNetProfit: input.taxInNetProfit,
+  });
+
+  return { revenue: summary.revenue.total, profit: summary.profit.netProfit };
+}
+
+/**
+ * Ряд «доход» по месяцам: выручка и прибыль ОДНОГО месяца вместе (EDIT-30).
+ *
+ * ПЕРЕСМОТР (визуальный гейт EDIT-30). Каждый месяц — отдельная
+ * [`financeSummary`](finance.ts:987) на ПОЛНЫХ границах месяца (`01…последнее
+ * число`), поэтому значения совпадают с блоком «Разложение выручки»/«Сводка»
+ * за тот же месяц при обеих базах. Раньше ряд обрезался НАЧАЛОМ последнего
+ * месяца (`span.to = bounds.last`) и заказы последнего месяца выпадали —
+ * выручка последнего месяца была нулевой; плюс выручку и прибыль считали два
+ * разных ряда с разными правилами месяца по `payment_date`.
+ */
+export function monthlyIncomeSeries(
+  input: FinanceSummaryInputWithMonthSource,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): IncomeMonthPoint[] {
+  const firstMonth = startOfMonthDateOnly(period.from);
+  const lastMonth = startOfMonthDateOnly(period.to);
+  const result: IncomeMonthPoint[] = [];
+
+  for (let month = firstMonth; month <= lastMonth; month = addMonthsToDateOnly(month, 1)) {
+    const monthPeriod: FinancePeriod = { from: month, to: endOfMonthDateOnly(month) };
+    const totals = incomeTotalsForPeriod(input, monthPeriod, basis);
+    result.push({ month, revenue: totals.revenue, profit: totals.profit });
+  }
+
+  return result;
+}
+
+/**
+ * Ряд «доход» по годам: выручка и прибыль ОДНОГО года вместе (EDIT-30).
+ *
+ * ПЕРЕСМОТР (визуальный гейт EDIT-30). Год считается ОДНОЙ сводкой на полных
+ * границах года (`01-01…12-31`), как «Разложение выручки» за период «Год», а
+ * НЕ суммой месячных сводок: при базе `payment_date` заказ с платежами в
+ * нескольких месяцах попал бы в каждый такой месяц, и сумма месяцев была бы
+ * больше годовой выручки. Так год согласован с годовой сводкой при обеих базах.
+ */
+export function yearlyIncomeSeries(
+  input: FinanceSummaryInputWithMonthSource,
+  period: FinancePeriod,
+  basis: RevenueBasis,
+): IncomeYearPoint[] {
+  const firstYear = Number(period.from.slice(0, 4));
+  const lastYear = Number(period.to.slice(0, 4));
+  const result: IncomeYearPoint[] = [];
+
+  for (let year = firstYear; year <= lastYear; year += 1) {
+    const yearPeriod: FinancePeriod = { from: `${year}-01-01`, to: `${year}-12-31` };
+    const totals = incomeTotalsForPeriod(input, yearPeriod, basis);
+    result.push({ year: String(year), revenue: totals.revenue, profit: totals.profit });
+  }
+
+  return result;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ряд «доход» (выручка + прибыль вместе) — диаграмма «Мои доходы» (EDIT-30)
+//
+// Периодо-независимое представление: границы шкалы берутся из фактических
+// продаж ([`salesMonthBounds`](finance.ts:1)), а значения — из уже посчитанных
+// `monthlyRevenueSeries`/`monthlyProfitSeries`. Второй формулы здесь нет:
+// сервис лишь сшивает две существующие точки по одному и тому же месяцу.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Границы месяцев с фактическими продажами (для листания диаграммы). */
+export interface SalesMonthBounds {
+  /** Первый месяц с продажами, `YYYY-MM-01`; `null` — продаж нет. */
+  first: DateOnly | null;
+  /** Последний месяц с продажами, `YYYY-MM-01`; `null` — продаж нет. */
+  last: DateOnly | null;
+}
+
+/**
+ * Первый и последний месяцы, в которые попадает хотя бы один заказ по базе.
+ *
+ * Правило привязки месяца — то же, что у ряда выручки: дату заказа даёт
+ * [`orderBasisDate`](finance.ts:1), отменённые исключает
+ * [`isFinanceCountedOrder`](finance.ts:1). Диапазон всегда `first ≤ last`
+ * (первое число месяца); нет считаемых заказов → `{ first: null, last: null }`.
+ *
+ * ПЕРЕСМОТР (визуальный гейт EDIT-30). Для базы `payment_date` переданные
+ * `payments` расширяют границы до месяцев ЛЮБОГО платежа заказа, а не только
+ * месяца последней оплаты: иначе месяц с одной лишь промежуточной оплатой не
+ * попал бы в диапазон, и ряд «доход» разошёлся бы со сводкой того же месяца.
+ * Без `payments` поведение прежнее — месяц [`orderBasisDate`](finance.ts:1)
+ * (месяц последней оплаты); существующие вызовы и тесты не меняются.
+ */
+export function salesMonthBounds(
+  orders: readonly FinanceOrder[],
+  basis: RevenueBasis,
+  payments: readonly RevenuePayment[] = [],
+): SalesMonthBounds {
+  let first: DateOnly | null = null;
+  let last: DateOnly | null = null;
+
+  const include = (date: DateOnly | null): void => {
+    if (date === null || !isDateOnly(date)) return;
+    const month = startOfMonthDateOnly(date);
+    if (first === null || month < first) first = month;
+    if (last === null || month > last) last = month;
+  };
+
+  for (const order of orders) {
+    if (!isFinanceCountedOrder(order)) continue;
+
+    if (basis === 'payment_date') {
+      const own = payments.filter((payment) => payment.orderId === order.id);
+      if (own.length > 0) {
+        for (const payment of own) include(payment.paidAt);
+      } else {
+        // Заказ без платёжных записей: дату даёт прежнее правило.
+        include(orderBasisDate(order, basis));
+      }
+      continue;
+    }
+
+    include(orderBasisDate(order, basis));
+  }
+
+  return { first, last };
+}
+
+/** Месяц диаграммы «Мои доходы»: выручка и чистая прибыль вместе. */
+export interface IncomeMonthPoint {
+  /** Первое число месяца, `YYYY-MM-01`. */
+  month: DateOnly;
+  /** Выручка месяца, копейки (из `monthlyRevenueSeries`). */
+  revenue: Kopecks;
+  /** Чистая прибыль месяца, копейки (из `monthlyProfitSeries`; может быть < 0). */
+  profit: Kopecks;
+}
+
+/** Ряд «доход»: месячные точки, годовые точки и фактический диапазон шкалы. */
+export interface IncomeSeries {
+  months: IncomeMonthPoint[];
+  /**
+   * Годовые точки — ОТДЕЛЬНЫЕ сводки по годам (не сумма месяцев), чтобы при базе
+   * `payment_date` год совпадал с «Разложением выручки» за период «Год».
+   */
+  years: IncomeYearPoint[];
+  /** Первый месяц показанной шкалы (граница или текущий месяц, если данных нет). */
+  firstMonth: DateOnly;
+  /** Последний месяц показанной шкалы. */
+  lastMonth: DateOnly;
+}
+
+/** Год диаграммы «Мои доходы»: сумма года по месяцам. */
+export interface IncomeYearPoint {
+  /** Календарный год, `YYYY`. */
+  year: string;
+  /** Выручка года, копейки. */
+  revenue: Kopecks;
+  /** Чистая прибыль года, копейки (может быть < 0). */
+  profit: Kopecks;
+}
+
+/**
+ * Сворачивает месячные точки в годы.
+ *
+ * Ни одна формула не пересчитывается: складываются УЖЕ посчитанные месячные
+ * значения тем же [`sumKopecks`](money.ts:102), что и везде. Годы идут по
+ * возрастанию, месяцы без данных (нули) на результат не влияют, а сумма
+ * годовых значений по построению равна сумме месячных.
+ */
+export function yearlyIncomeFromMonthly(
+  months: readonly IncomeMonthPoint[],
+): IncomeYearPoint[] {
+  const buckets = new Map<string, { revenue: Kopecks[]; profit: Kopecks[] }>();
+
+  for (const point of months) {
+    const year = point.month.slice(0, 4);
+    const bucket = buckets.get(year);
+    if (bucket === undefined) {
+      buckets.set(year, { revenue: [point.revenue], profit: [point.profit] });
+      continue;
+    }
+    bucket.revenue.push(point.revenue);
+    bucket.profit.push(point.profit);
+  }
+
+  return [...buckets.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([year, bucket]) => ({
+      year,
+      revenue: sumKopecks(bucket.revenue),
+      profit: sumKopecks(bucket.profit),
+    }));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
