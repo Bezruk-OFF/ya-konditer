@@ -205,27 +205,26 @@ export function quantityUnitLabel(unit: Unit): string {
 export function summaryLines(summary: FinanceSummary): MoneyLine[] {
   const { revenue, averageTicket } = summary;
 
+  // ПЕРЕСМОТР (правка №3, EDIT-32 §4.3): расшифровка остаётся только у строки
+  // «Получено» — у остальных пунктов доходов подсказка убрана.
   const lines: MoneyLine[] = [
     {
       key: 'items',
       label: 'Выручка изделий',
       value: revenue.itemsRevenue,
       tone: 'default',
-      hint: 'Стоимость изделий за вычетом скидок',
     },
     {
       key: 'delivery',
       label: 'Выручка доставки',
       value: revenue.deliveryRevenue,
       tone: 'muted',
-      hint: 'Считается отдельно от изделий',
     },
     {
       key: 'total',
       label: 'Выручка всего',
       value: revenue.total,
       tone: 'default',
-      hint: 'Изделия + доставка',
     },
     {
       key: 'paid',
@@ -239,14 +238,12 @@ export function summaryLines(summary: FinanceSummary): MoneyLine[] {
       label: 'Остаток к получению',
       value: revenue.due,
       tone: revenue.due > 0 ? 'danger' : 'muted',
-      hint: 'Выручка − получено',
     },
     {
       key: 'average',
       label: 'Средний чек',
       value: averageTicket,
       tone: 'default',
-      hint: 'Выручка ÷ число заказов',
     },
   ];
 
@@ -968,18 +965,19 @@ export interface BreakdownLine extends MoneyLine {
  */
 export function taxLines(tax: TaxBreakdown): BreakdownLine[] {
   const { base, rates } = tax;
+  const isNpd = tax.mode === 'npd';
 
   return [
     {
       key: 'base-individual',
-      label: `Получено от физлиц (${rates.individualPercent} %)`,
+      label: isNpd ? `Получено от физлиц (${rates.individualPercent} %)` : 'Получено от физлиц',
       value: base.individual,
       tone: 'muted',
       hint: 'Налоговая база по ставке для физлиц',
     },
     {
       key: 'base-legal',
-      label: `Получено от юрлиц (${rates.legalPercent} %)`,
+      label: isNpd ? `Получено от юрлиц (${rates.legalPercent} %)` : 'Получено от юрлиц',
       value: base.legal,
       tone: 'muted',
       hint: 'Налоговая база по ставке для юрлиц и ИП',

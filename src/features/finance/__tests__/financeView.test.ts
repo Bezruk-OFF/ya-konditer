@@ -27,8 +27,6 @@ import {
   monthShortLabel,
   orderExpenseLines,
   ordersCountLabel,
-  periodOptionLabel,
-  periodRangeLabel,
   profitChartMaxValue,
   quantityUnitLabel,
   profitChartMinValue,
@@ -63,20 +61,10 @@ function order(overrides: Partial<FinanceOrder> = {}): FinanceOrder {
 
 const PERIOD = { from: '2026-12-01', to: '2026-12-31' };
 
-describe('подписи периода', () => {
-  it('помечает неизвестный вариант как «Период»', () => {
-    expect(periodOptionLabel('month')).toBe('Месяц');
-    expect(periodOptionLabel('custom')).toBe('Период');
-  });
-
-  it('показывает один день словами, диапазон — через тире', () => {
-    expect(periodRangeLabel({ from: '2026-12-05', to: '2026-12-05' })).toBe('5 декабря 2026');
-    // Диапазон отдаётся доменным formatDateRange: месяц у обеих границ не сокращается.
-    expect(periodRangeLabel({ from: '2026-12-01', to: '2026-12-31' })).toBe(
-      '1 декабря — 31 декабря 2026',
-    );
-  });
-
+// Подписи периода/сдвиг опоры (`periodOptionLabel`, `periodRangeLabel`,
+// `shiftPeriodAnchor`) относятся к блоку «Период» и проверяются в `EDIT-38`,
+// а не в чистке блоков «Финансы» (`EDIT-32`).
+describe('подпись базы выручки', () => {
   it('подписывает базу выручки человеческим языком', () => {
     expect(basisLabel('due_date')).toBe('по сроку выдачи');
     expect(basisLabel('payment_date')).toBe('по датам оплат');
@@ -123,10 +111,11 @@ describe('строки сводки', () => {
     expect(lines.find((line) => line.key === 'total')?.value).toBe(110_000);
   });
 
-  it('каждая строка идёт с расшифровкой', () => {
-    for (const line of summaryLines(summary)) {
-      expect(line.hint !== undefined && line.hint !== '').toBe(true);
-    }
+  it('расшифровка остаётся только у строки «Получено» (EDIT-32)', () => {
+    const lines = summaryLines(summary);
+    const withHint = lines.filter((line) => line.hint !== undefined && line.hint !== '');
+    expect(withHint.map((line) => line.key)).toEqual(['paid']);
+    expect(withHint[0]?.hint).toBe('Деньги, фактически принятые за период');
   });
 
   it('показывает получено и остаток из доменной сводки', () => {
@@ -218,7 +207,12 @@ describe('график прибыли по месяцам (EDIT-12 §6.1)', () =
 describe('топы', () => {
   it('подписывает строки изделий количеством с единицей и суммой', () => {
     const rows = topProductRows([
-      { productId: 'p1', name: 'Торт', revenue: 100_000, quantities: [{ unit: 'kg', quantity: 1.5 }] },
+      {
+        productId: 'p1',
+        name: 'Торт',
+        revenue: 100_000,
+        quantities: [{ unit: 'kg', quantity: 1.5 }],
+      },
     ]);
     expect(rows[0]?.title).toBe('Торт');
     expect(rows[0]?.details).toEqual(['Продано: 1,5 кг']);
@@ -241,9 +235,7 @@ describe('топы', () => {
   });
 
   it('пустой quantities даёт пустой список details (EDIT-31)', () => {
-    const rows = topProductRows([
-      { productId: null, name: 'Торт', revenue: 0, quantities: [] },
-    ]);
+    const rows = topProductRows([{ productId: null, name: 'Торт', revenue: 0, quantities: [] }]);
     expect(rows[0]?.details).toEqual([]);
   });
 
@@ -339,6 +331,55 @@ describe('налог и прибыль', () => {
     ]);
     // 60 000 получено от физлица → 4 % = 2 400.
     expect(lines.find((line) => line.key === 'tax-total')?.value).toBe(2_400);
+  });
+
+  it('подставляет проценты баз динамически из настроек (EDIT-32)', () => {
+    const lines = taxLines(summary.tax);
+    expect(lines.find((line) => line.key === 'base-individual')?.label).toBe(
+      'Получено от физлиц (4 %)',
+    );
+    expect(lines.find((line) => line.key === 'base-legal')?.label).toBe('Получено от юрлиц (6 %)');
+
+    const custom = financeSummary({
+      orders: [order()],
+      payments: [{ orderId: 'o1', amount: 60_000, paidAt: '2026-12-05' }],
+      expenses: [],
+      period: PERIOD,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: { mode: 'npd', rates: { individualPercent: 5, legalPercent: 7 } },
+      taxInNetProfit: true,
+    });
+    const customLines = taxLines(custom.tax);
+    expect(customLines.find((line) => line.key === 'base-individual')?.label).toContain('(5 %)');
+    expect(customLines.find((line) => line.key === 'base-legal')?.label).toContain('(7 %)');
+  });
+
+  it('не показывает процент при выключенном налоге (EDIT-32)', () => {
+    const none = financeSummary({
+      orders: [order()],
+      payments: [{ orderId: 'o1', amount: 60_000, paidAt: '2026-12-05' }],
+      expenses: [],
+      period: PERIOD,
+      basis: 'due_date',
+      cost: 0,
+      taxSettings: { mode: 'none', rates: { individualPercent: 4, legalPercent: 6 } },
+      taxInNetProfit: true,
+    });
+    const lines = taxLines(none.tax);
+
+    expect(lines.map((line) => line.key)).toEqual([
+      'base-individual',
+      'base-legal',
+      'tax-individual',
+      'tax-legal',
+      'tax-total',
+    ]);
+    expect(lines.find((line) => line.key === 'base-individual')?.label).toBe('Получено от физлиц');
+    expect(lines.find((line) => line.key === 'base-legal')?.label).toBe('Получено от юрлиц');
+    for (const line of lines) {
+      expect(line.label).not.toContain('%');
+    }
   });
 
   it('возвращает оговорку только при ненулевом налоге', () => {

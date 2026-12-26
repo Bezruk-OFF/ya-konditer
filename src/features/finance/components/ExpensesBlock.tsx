@@ -60,11 +60,7 @@ export function ExpensesBlock({
         <Text style={styles.title}>Расходы периода</Text>
         <MoneyText value={total} tone={total > 0 ? 'default' : 'muted'} size="title" />
       </View>
-      <Text style={styles.hint}>
-        Включая затраты заказов (упаковка, декор). Здесь вы добавляете только общие расходы —
-        например, аренду или рекламу.
-      </Text>
-
+      {/* ПЕРЕСМОТР (правка №3, EDIT-32 §4.5): текст-подсказка под заголовком убран. */}
       <View style={styles.categories}>
         {categoryRows.map((row) => (
           <View key={row.category} style={styles.categoryRow}>
@@ -146,12 +142,6 @@ const createStyles = (theme: ThemeValue) =>
       gap: spacing.md,
     },
     title: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.cocoa900 },
-    hint: {
-      marginTop: spacing.xs,
-      fontSize: fontSize.small,
-      color: theme.palette.textMuted,
-      lineHeight: 20,
-    },
     categories: { marginTop: spacing.md, gap: spacing.xs },
     categoryRow: {
       flexDirection: 'row',

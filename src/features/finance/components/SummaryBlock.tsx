@@ -28,9 +28,8 @@ export function SummaryBlock({ summary }: SummaryBlockProps) {
   return (
     <Card>
       <Text style={styles.title}>Сводка</Text>
-      <Text style={styles.hint}>
-        Период считается {basisLabel(summary.basis)}. Изделия и доставка показаны отдельно.
-      </Text>
+      {/* ПЕРЕСМОТР (правка №3, EDIT-32 §4.3): второе предложение убрано. */}
+      <Text style={styles.hint}>Период считается {basisLabel(summary.basis)}.</Text>
 
       <View style={styles.lines}>
         {summaryLines(summary).map((line) => (

@@ -59,10 +59,13 @@ export default function FinanceScreen() {
   if (!isDatabaseSupported()) {
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-        <ScrollView contentContainerStyle={styles.content}>
+        {/* Шапка — над прокруткой, тем же видом, что и в рабочей ветке. */}
+        <View style={styles.header}>
           <Text accessibilityRole="header" style={styles.title}>
             Финансы
           </Text>
+        </View>
+        <ScrollView contentContainerStyle={styles.content}>
           <EmptyState
             title="Данные недоступны в этом режиме"
             description="Финансы считаются по локальной базе на Android: Expo Go, эмулятор или установленная сборка. Web — режим предпросмотра вёрстки."
@@ -172,14 +175,19 @@ function FinanceContent() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {/*
+        ПЕРЕСМОТР (правка №3, EDIT-32 §4.1): заголовок вынесен из `ScrollView`
+        в фиксированную шапку над прокруткой (образец EDIT-15/EDIT-16) — он не
+        уезжает. Подзаголовок «Сколько заработали…» удалён: у остальных
+        таб-экранов заголовок идёт без поясняющей строки.
+      */}
+      <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.title}>
           Финансы
         </Text>
-        <Text style={styles.subtitle}>
-          Сколько заработали, сколько должны и что осталось на руки
-        </Text>
+      </View>
 
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <PeriodSelector
           kind={kind}
           period={period}
@@ -291,9 +299,17 @@ function FinanceContent() {
 const createStyles = (theme: ThemeValue) =>
   StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.palette.background },
+    /** Фиксированная шапка над прокруткой: фон и нижняя линия отделяют её от списка. */
+    header: {
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.lg,
+      paddingBottom: spacing.md,
+      backgroundColor: theme.palette.background,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.palette.border,
+    },
     content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
     title: { fontSize: fontSize.display, fontWeight: '700', color: theme.palette.cocoa900 },
-    subtitle: { marginTop: spacing.xs, fontSize: fontSize.body, color: theme.palette.textMuted },
     centered: { alignItems: 'center', paddingVertical: spacing.xxl, gap: spacing.md },
     stateText: { fontSize: fontSize.body, color: theme.palette.textMuted, lineHeight: 22 },
     errorTitle: { fontSize: fontSize.subtitle, fontWeight: '600', color: theme.palette.danger },
