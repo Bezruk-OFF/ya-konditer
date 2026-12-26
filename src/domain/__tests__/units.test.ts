@@ -11,6 +11,7 @@ import {
   baseUnitOf,
   baseUnitPriceKopecks,
   convertQuantity,
+  displayUnit,
   isUnit,
   toBaseUnits,
   unitDimension,
@@ -134,5 +135,29 @@ describe('isUnit', () => {
     expect(isUnit('kg')).toBe(true);
     expect(isUnit('t')).toBe(false);
     expect(isUnit(42)).toBe(false);
+  });
+});
+
+/**
+ * Правка №3 (EDIT-31), §2, п. 2: единица отображения — единственная точка
+ * нормализации `г/кг → кг`, `мл/л → л`, `шт → шт`; пересчёт — существующим
+ * `convertQuantity`, второй таблицы коэффициентов не создаётся.
+ */
+describe('displayUnit (EDIT-31)', () => {
+  it('нормализует массу к кг, объём к л, штуки оставляет шт', () => {
+    expect(displayUnit('g')).toBe('kg');
+    expect(displayUnit('kg')).toBe('kg');
+    expect(displayUnit('ml')).toBe('l');
+    expect(displayUnit('l')).toBe('l');
+    expect(displayUnit('pcs')).toBe('pcs');
+  });
+
+  it('пересчёт через существующий convertQuantity даёт приёмочные значения', () => {
+    expect(convertQuantity(200, 'g', displayUnit('g'))).toBe(0.2);
+    expect(convertQuantity(500, 'ml', displayUnit('ml'))).toBe(0.5);
+    expect(convertQuantity(3, 'pcs', displayUnit('pcs'))).toBe(3);
+    // Уже крупные единицы не меняются.
+    expect(convertQuantity(1.5, 'kg', displayUnit('kg'))).toBe(1.5);
+    expect(convertQuantity(2, 'l', displayUnit('l'))).toBe(2);
   });
 });

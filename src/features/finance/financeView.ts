@@ -39,6 +39,7 @@ import {
 } from '@/domain/finance';
 import type { Kopecks } from '@/domain/money';
 import { formatKopecks, kopecksToRubles } from '@/domain/money';
+import type { Unit } from '@/domain/units';
 import type { ProfitBreakdown, TaxBreakdown } from '@/domain/tax';
 import { formatDateRange, formatMonthTitle } from '@/lib/dates';
 import type { DateOnly } from '@/lib/dates';
@@ -166,6 +167,28 @@ export function formatQuantityView(value: number): string {
   if (!Number.isFinite(value)) return '0';
   const rounded = Math.round(value * 1000) / 1000;
   return String(rounded).replace('.', ',');
+}
+
+/**
+ * Подписи единиц отображения топа: `kg → «кг»`, `l → «л»`, `pcs → «шт.»`.
+ *
+ * Локальная копия слов — как у уже существующих локальных копий
+ * ([`OrderCard.tsx:77`](../orders/components/OrderCard.tsx:77),
+ * [`WizardSteps.tsx:42`](../orders/components/wizard/WizardSteps.tsx:42)):
+ * общий реестр подписей поднимать вне объёма правки (§2, п. 7). Числовая
+ * нормализация при этом НЕ дублируется — она целиком в [`units.ts`](../../domain/units.ts:1).
+ */
+const QUANTITY_UNIT_LABELS: { readonly [U in Unit]: string } = {
+  kg: 'кг',
+  l: 'л',
+  pcs: 'шт.',
+  g: 'г',
+  ml: 'мл',
+};
+
+/** Подпись единицы отображения топа: `kg → «кг»`, `l → «л»`, `pcs → «шт.»`. */
+export function quantityUnitLabel(unit: Unit): string {
+  return QUANTITY_UNIT_LABELS[unit];
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -816,20 +839,34 @@ export function hasBreakdown(breakdown: RevenueBreakdown): boolean {
  * Топы
  * ───────────────────────────────────────────────────────────────────────── */
 
-/** Строка топа: название, подпись и сумма. */
+/** Строка топа: название, список подписей и сумма. */
 export interface TopRow {
   key: string;
   title: string;
-  subtitle: string;
+  /** Подписи под названием: у изделий — до трёх «Продано: …», у клиентов — одна. */
+  details: readonly string[];
+  /** Сумма строки, копейки (у изделий — общая по всем единицам). */
   value: Kopecks;
 }
 
-/** Строки топа изделий: название, проданное количество и выручка. */
+/**
+ * Строки топа изделий: название, записи «Продано» по единицам и общая выручка.
+ *
+ * Изделие показывается ОДИН раз, а подписей «Продано» может быть до трёх
+ * (масса, объём, штуки): каждой записи [`TopProduct.quantities`] соответствует
+ * своя строка «Продано: 1,5 кг». Порядок задан доменом (`kg → l → pcs`); пустой
+ * `quantities` даёт изделие без «Продано». Сумма — одна общая по всем единицам.
+ */
 export function topProductRows(products: readonly TopProduct[]): TopRow[] {
   return products.map((product) => ({
     key: product.productId ?? `name:${product.name}`,
     title: product.name.trim() === '' ? 'Без названия' : product.name,
-    subtitle: `Продано: ${formatQuantityView(product.quantity)}`,
+    details:
+      product.quantities.length === 0
+        ? []
+        : product.quantities.map(
+            (q) => `Продано: ${formatQuantityView(q.quantity)} ${quantityUnitLabel(q.unit)}`,
+          ),
     value: product.revenue,
   }));
 }
@@ -839,7 +876,7 @@ export function topClientRows(clients: readonly TopClient[]): TopRow[] {
   return clients.map((client) => ({
     key: client.clientId,
     title: client.name.trim() === '' ? 'Без имени' : client.name,
-    subtitle: ordersCountLabel(client.ordersCount),
+    details: [ordersCountLabel(client.ordersCount)],
     value: client.revenue,
   }));
 }

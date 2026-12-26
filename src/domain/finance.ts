@@ -44,6 +44,8 @@ import type {
   TaxableIncome,
 } from './tax';
 import type { OrderStatus } from './orderStatus';
+import { convertQuantity, displayUnit } from './units';
+import type { Unit } from './units';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Перечисления домена
@@ -175,6 +177,8 @@ export interface FinanceOrderItem {
   qty: number;
   /** Копейки за единицу. */
   unitPrice: Kopecks;
+  /** НОВОЕ (EDIT-31): единица позиции — снимок `order_items.unit`. */
+  unit: Unit;
 }
 
 /**
@@ -452,15 +456,33 @@ export function splitExpensesByOrder(expenses: readonly ExpenseLike[]): {
 // Топы
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Одна единица продажи изделия: нормализованная единица и её количество. */
+export interface TopProductQuantity {
+  /** Единица отображения: `kg` (масса), `l` (объём) или `pcs` (штуки). */
+  unit: Unit;
+  /** Продано в этой единице за период (дробное для веса/объёма). */
+  quantity: number;
+}
+
+/**
+ * Порядок единиц отображения в строке топа: масса → объём → штуки.
+ * Фиксирован, чтобы подписи «Продано» шли предсказуемо (§2, п. 4).
+ */
+export const TOP_QUANTITY_UNIT_ORDER: readonly Unit[] = ['kg', 'l', 'pcs'];
+
 /** Строка топа изделий. */
 export interface TopProduct {
   /** Изделие каталога; `null`, если изделие удалено. */
   productId: string | null;
   name: string;
-  /** Выручка изделия за период, копейки. */
+  /** Выручка изделия за период, копейки — ОДНА на изделие, по всем единицам. */
   revenue: Kopecks;
-  /** Проданное количество (может быть дробным для веса). */
-  quantity: number;
+  /**
+   * Продано по единицам: до трёх записей в порядке `kg`, `l`, `pcs`
+   * ([`TOP_QUANTITY_UNIT_ORDER`](finance.ts:1)); пустые (нулевые) опущены.
+   * Нормализация `g → kg`, `ml → l` — через [`displayUnit()`](units.ts:1).
+   */
+  quantities: readonly TopProductQuantity[];
 }
 
 /** Строка топа клиентов. */
@@ -485,7 +507,12 @@ export function topProducts(
   orders: readonly FinanceOrder[],
   limit: number = DEFAULT_TOP_LIMIT,
 ): TopProduct[] {
-  const buckets = new Map<string, TopProduct>();
+  // Аккумулятор: ключ изделия → выручка (одна на изделие) и количества по
+  // единицам отображения. Второй формулы денег нет — только `lineTotalKopecks`.
+  const buckets = new Map<
+    string,
+    { productId: string | null; name: string; revenue: Kopecks; quantities: Map<Unit, number> }
+  >();
 
   for (const order of orders) {
     if (!isFinanceCountedOrder(order)) continue;
@@ -493,20 +520,24 @@ export function topProducts(
     for (const item of order.items) {
       const key = item.productId ?? `name:${item.name}`;
       const revenue = lineTotalKopecks(item.qty, item.unitPrice);
-      const existing = buckets.get(key);
 
-      if (existing === undefined) {
-        buckets.set(key, {
-          productId: item.productId,
-          name: item.name,
-          revenue,
-          quantity: Number.isFinite(item.qty) ? item.qty : 0,
-        });
-        continue;
+      let bucket = buckets.get(key);
+      if (bucket === undefined) {
+        bucket = { productId: item.productId, name: item.name, revenue: 0, quantities: new Map() };
+        buckets.set(key, bucket);
       }
 
-      existing.revenue += revenue;
-      existing.quantity += Number.isFinite(item.qty) ? item.qty : 0;
+      // Выручка — ОДНА на изделие по всем единицам (§2, п. 3).
+      bucket.revenue += revenue;
+
+      // Единица отображения и количество в ней: `g → kg`, `ml → l`, `pcs → pcs`.
+      // Единственная точка нормализации — `displayUnit` + существующий
+      // `convertQuantity` (второй таблицы коэффициентов нет, §2, п. 2).
+      const unit = displayUnit(item.unit);
+      const quantity = convertQuantity(item.qty, item.unit, unit) ?? 0;
+      if (quantity !== 0) {
+        bucket.quantities.set(unit, (bucket.quantities.get(unit) ?? 0) + quantity);
+      }
     }
   }
 
@@ -518,7 +549,17 @@ export function topProducts(
       const rightKey = right.productId ?? right.name;
       return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
     })
-    .slice(0, normalizeLimit(limit));
+    .slice(0, normalizeLimit(limit))
+    .map((bucket) => ({
+      productId: bucket.productId,
+      name: bucket.name,
+      revenue: bucket.revenue,
+      // Порядок фиксирован: `kg → l → pcs`; пустые (нулевые) записи опущены.
+      quantities: TOP_QUANTITY_UNIT_ORDER.flatMap<TopProductQuantity>((unit) => {
+        const quantity = bucket.quantities.get(unit);
+        return quantity === undefined || quantity === 0 ? [] : [{ unit, quantity }];
+      }),
+    }));
 }
 
 /**

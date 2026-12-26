@@ -49,6 +49,17 @@ export const BASE_UNITS: { readonly [D in UnitDimension]: Unit } = {
   pieces: 'pcs',
 };
 
+/**
+ * Единица отображения каждой величины: масса показывается в кг, объём — в л,
+ * штуки — в шт. Это НЕ базовая единица хранения (`g`/`ml`/`pcs`): хранение и
+ * цена остаются в базовых единицах (см. заголовок модуля), меняется только показ.
+ */
+const DISPLAY_UNITS: { readonly [D in UnitDimension]: Unit } = {
+  mass: 'kg',
+  volume: 'l',
+  pieces: 'pcs',
+};
+
 /** Величина, к которой относится единица. */
 const DIMENSION_BY_UNIT: { readonly [U in Unit]: UnitDimension } = {
   g: 'mass',
@@ -91,6 +102,21 @@ export function baseUnitOf(unit: Unit): Unit {
 /** Совместимы ли единицы: относятся к одной величине. */
 export function areUnitsCompatible(from: Unit, to: Unit): boolean {
   return unitDimension(from) === unitDimension(to);
+}
+
+/**
+ * Единица отображения для величины: массу показываем в `kg`, объём — в `l`,
+ * штуки — в `pcs`. Это НЕ базовая единица хранения (`g`/`ml`/`pcs`) — хранение и
+ * цена остаются в базовых единицах (см. заголовок модуля), меняется только показ.
+ *
+ * Пересчёт в неё выполняется существующим
+ * [`convertQuantity(value, unit, displayUnit(unit))`](units.ts:115): второй
+ * таблицы коэффициентов не создаётся (прецедент EDIT-26). Так «`г`/`кг` всегда к
+ * `кг`, `мл`/`л` всегда к `л`» выполняется буквально: `200 г` → `0,2 кг`,
+ * `500 мл` → `0,5 л`.
+ */
+export function displayUnit(unit: Unit): Unit {
+  return DISPLAY_UNITS[unitDimension(unit)];
 }
 
 /**

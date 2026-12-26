@@ -101,6 +101,7 @@ function financeOrderFromDetail(detail: OrderDetail): {
       name: item.name,
       qty: item.qty,
       unitPrice: item.unitPrice,
+      unit: item.unit, // НОВОЕ (EDIT-31): единица из снимка order_items.unit.
     })),
   };
 

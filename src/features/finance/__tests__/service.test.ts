@@ -210,6 +210,24 @@ describe('readFinanceInputs: costByOrder и expenseRows (EDIT-12)', () => {
     expect(inputs.cost).toBe(40_000);
   });
 
+  it('прокидывает единицу позиции из снимка order_items.unit (EDIT-31)', async () => {
+    const ctx = createTestContext();
+    const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });
+    await ctx.orders.create({
+      clientId,
+      items: [{ name: 'Крем', qty: 1.5, unit: 'kg', unitPrice: 33_333, unitCost: 10_000 }],
+      dueDate: '2026-12-15',
+      fulfillment: 'pickup',
+    });
+
+    const service = makeService(ctx);
+    const inputs = await readFinanceInputs(service, DECEMBER, 'due_date');
+
+    // Единица дошла до `FinanceOrderItem.unit` без второго доступа к БД.
+    expect(inputs.orders).toHaveLength(1);
+    expect(inputs.orders[0]?.items[0]).toMatchObject({ name: 'Крем', qty: 1.5, unit: 'kg' });
+  });
+
   it('отдаёт расходы с датой, сохраняя месяц расхода', async () => {
     const ctx = createTestContext();
     const clientId = insertClient(ctx, { id: 'c1', name: 'Мария' });

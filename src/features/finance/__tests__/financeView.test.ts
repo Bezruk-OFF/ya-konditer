@@ -30,6 +30,7 @@ import {
   periodOptionLabel,
   periodRangeLabel,
   profitChartMaxValue,
+  quantityUnitLabel,
   profitChartMinValue,
   profitChartPoints,
   profitLines,
@@ -55,7 +56,7 @@ function order(overrides: Partial<FinanceOrder> = {}): FinanceOrder {
     paidOn: '2026-12-05',
     customerType: 'individual',
     status: 'delivered',
-    items: [{ productId: 'p1', name: 'Торт', qty: 1, unitPrice: 100_000 }],
+    items: [{ productId: 'p1', name: 'Торт', qty: 1, unitPrice: 100_000, unit: 'pcs' }],
     ...overrides,
   };
 }
@@ -215,24 +216,52 @@ describe('график прибыли по месяцам (EDIT-12 §6.1)', () =
 });
 
 describe('топы', () => {
-  it('подписывает строки изделий количеством и суммой', () => {
+  it('подписывает строки изделий количеством с единицей и суммой', () => {
     const rows = topProductRows([
-      { productId: 'p1', name: 'Торт', revenue: 100_000, quantity: 1.5 },
+      { productId: 'p1', name: 'Торт', revenue: 100_000, quantities: [{ unit: 'kg', quantity: 1.5 }] },
     ]);
     expect(rows[0]?.title).toBe('Торт');
-    expect(rows[0]?.subtitle).toBe('Продано: 1,5');
+    expect(rows[0]?.details).toEqual(['Продано: 1,5 кг']);
     expect(rows[0]?.value).toBe(100_000);
   });
 
-  it('подписывает строки клиентов числом заказов', () => {
+  it('изделие с двумя единицами даёт две строки details (EDIT-31)', () => {
+    const rows = topProductRows([
+      {
+        productId: 'p1',
+        name: 'Торт',
+        revenue: 100_000,
+        quantities: [
+          { unit: 'kg', quantity: 1.5 },
+          { unit: 'pcs', quantity: 3 },
+        ],
+      },
+    ]);
+    expect(rows[0]?.details).toEqual(['Продано: 1,5 кг', 'Продано: 3 шт.']);
+  });
+
+  it('пустой quantities даёт пустой список details (EDIT-31)', () => {
+    const rows = topProductRows([
+      { productId: null, name: 'Торт', revenue: 0, quantities: [] },
+    ]);
+    expect(rows[0]?.details).toEqual([]);
+  });
+
+  it('подписывает строки клиентов числом заказов одной строкой details', () => {
     const rows = topClientRows([{ clientId: 'c1', name: 'Анна', revenue: 90_000, ordersCount: 3 }]);
-    expect(rows[0]?.subtitle).toBe('3 заказа');
+    expect(rows[0]?.details).toEqual(['3 заказа']);
   });
 
   it('пустое название показывается человеческой заглушкой', () => {
     expect(
-      topProductRows([{ productId: null, name: '  ', revenue: 0, quantity: 0 }])[0]?.title,
+      topProductRows([{ productId: null, name: '  ', revenue: 0, quantities: [] }])[0]?.title,
     ).toBe('Без названия');
+  });
+
+  it('подпись единицы отображения: кг, л, шт. (EDIT-31)', () => {
+    expect(quantityUnitLabel('kg')).toBe('кг');
+    expect(quantityUnitLabel('l')).toBe('л');
+    expect(quantityUnitLabel('pcs')).toBe('шт.');
   });
 });
 

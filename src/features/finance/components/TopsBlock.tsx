@@ -2,9 +2,14 @@
  * Топы изделий и клиентов (этап 5, фаза 5.4, §7.2).
  *
  * Два списка — топ-5 изделий и топ-5 клиентов по выручке периода. Строки
- * считает чистая модель [`topProductRows()`](../financeView.ts:275) и
- * [`topClientRows()`](../financeView.ts:285) из готовых доменных топов: второй
+ * считает чистая модель [`topProductRows()`](../financeView.ts:860) и
+ * [`topClientRows()`](../financeView.ts:875) из готовых доменных топов: второй
  * формулы группировки нет.
+ *
+ * ПЕРЕСМОТР (EDIT-31, §5.2): под названием изделия — СПИСОК подписей
+ * `row.details` (до трёх «Продано: 1,5 кг» по единицам отображения), а не одна
+ * строка. Изделие показывается один раз, сумма справа — одна общая по всем
+ * единицам; порядок и нормализация единиц — целиком в домене.
  *
  * Пустые топы не молчат: объясняют, что покажут, и предлагают выбрать период
  * или оформить заказ (правило §7.2).
@@ -83,7 +88,15 @@ function TopList({
               <Text style={styles.rank}>{index + 1}</Text>
               <View style={styles.info}>
                 <Text style={styles.name}>{row.title}</Text>
-                <Text style={styles.subtitle}>{row.subtitle}</Text>
+                {row.details.length > 0 ? (
+                  <View style={styles.details}>
+                    {row.details.map((line) => (
+                      <Text key={line} numberOfLines={1} style={styles.subtitle}>
+                        {line}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
               </View>
               <MoneyText value={row.value} tone="default" />
             </View>
@@ -101,7 +114,10 @@ const createStyles = (theme: ThemeValue) =>
     list: { marginTop: spacing.md, gap: spacing.sm },
     row: {
       flexDirection: 'row',
-      alignItems: 'center',
+      // Выравнивание по верхней линии: номер, название изделия и сумма читаются
+      // ОДНОЙ строкой, а подписи «Продано» уходят под них. При `center` номер и
+      // сумма «плавали» по центру блока «название + подписи» (визуальный гейт).
+      alignItems: 'flex-start',
       gap: spacing.md,
       paddingVertical: spacing.xs,
     },
@@ -114,5 +130,8 @@ const createStyles = (theme: ThemeValue) =>
     },
     info: { flex: 1, minWidth: 0, gap: 2 },
     name: { fontSize: fontSize.body, color: theme.palette.cocoa900 },
+    // Подписи «Продано» идут одним блоком вплотную: длинное название
+    // переносится само, а строки единиц читаются как связка (§5.2).
+    details: { gap: 2 },
     subtitle: { fontSize: fontSize.caption, color: theme.palette.textMuted },
   });

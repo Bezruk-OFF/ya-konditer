@@ -50,18 +50,20 @@ import type {
   RevenueBasis,
   RevenuePayment,
 } from '@/domain/finance';
+import type { Unit } from '@/domain/units';
 
 /** Настройки НПД с действующими ставками. */
 const NPD = { mode: 'npd', rates: DEFAULT_TAX_RATES } as const;
 
-/** Позиция заказа: изделие, название, цена за единицу, количество. */
+/** Позиция заказа: изделие, название, цена за единицу, количество, единица. */
 function item(
   productId: string | null,
   name: string,
   unitPrice: number,
   qty = 1,
+  unit: Unit = 'pcs',
 ): FinanceOrderItem {
-  return { productId, name, qty, unitPrice };
+  return { productId, name, qty, unitPrice, unit };
 }
 
 /** Заказ с разумными значениями по умолчанию. Статус по умолчанию — выдан. */
@@ -401,8 +403,18 @@ describe('topProducts', () => {
     ];
     const top = topProducts(orders);
 
-    expect(top[0]).toEqual({ productId: 'p1', name: 'Торт', revenue: 200_000, quantity: 2 });
-    expect(top[1]).toEqual({ productId: 'p2', name: 'Пирожное', revenue: 50_000, quantity: 1 });
+    expect(top[0]).toEqual({
+      productId: 'p1',
+      name: 'Торт',
+      revenue: 200_000,
+      quantities: [{ unit: 'pcs', quantity: 2 }],
+    });
+    expect(top[1]).toEqual({
+      productId: 'p2',
+      name: 'Пирожное',
+      revenue: 50_000,
+      quantities: [{ unit: 'pcs', quantity: 1 }],
+    });
   });
 
   it('суммирует одно изделие по нескольким заказам', () => {
@@ -413,7 +425,10 @@ describe('topProducts', () => {
     const top = topProducts(orders);
 
     expect(top).toHaveLength(1);
-    expect(top[0]).toMatchObject({ revenue: 200_000, quantity: 2 });
+    expect(top[0]).toMatchObject({
+      revenue: 200_000,
+      quantities: [{ unit: 'pcs', quantity: 2 }],
+    });
   });
 
   it('ограничивает результат лимитом', () => {
@@ -446,6 +461,87 @@ describe('topProducts', () => {
     const top = topProducts(orders);
 
     expect(top[0]).toMatchObject({ productId: null, name: 'Разовое' });
+  });
+
+  // ─── EDIT-31: агрегация по единицам отображения и нормализация ─────────────
+
+  it('изделие, проданное в кг, даёт одну запись { kg, quantity }', () => {
+    const orders = [order({ id: '1', items: [item('p1', 'Торт', 100_000, 1.5, 'kg')] })];
+    const top = topProducts(orders);
+
+    expect(top[0]).toMatchObject({
+      revenue: 150_000,
+      quantities: [{ unit: 'kg', quantity: 1.5 }],
+    });
+  });
+
+  it('нормализует граммы к килограммам: 500 г + 500 г → 1 кг', () => {
+    const orders = [
+      order({ id: '1', items: [item('p1', 'Крем', 10_000, 500, 'g')] }),
+      order({ id: '2', items: [item('p1', 'Крем', 10_000, 500, 'g')] }),
+    ];
+    const top = topProducts(orders);
+
+    expect(top).toHaveLength(1);
+    expect(top[0]?.quantities).toEqual([{ unit: 'kg', quantity: 1 }]);
+  });
+
+  it('нормализует миллилитры к литрам: 500 мл + 500 мл → 1 л', () => {
+    const orders = [
+      order({ id: '1', items: [item('p1', 'Сироп', 10_000, 500, 'ml')] }),
+      order({ id: '2', items: [item('p1', 'Сироп', 10_000, 500, 'ml')] }),
+    ];
+    const top = topProducts(orders);
+
+    expect(top).toHaveLength(1);
+    expect(top[0]?.quantities).toEqual([{ unit: 'l', quantity: 1 }]);
+  });
+
+  it('смешанные единицы кг и шт: изделие не дублируется, две записи', () => {
+    const orders = [
+      order({
+        id: '1',
+        items: [item('p1', 'Торт', 100_000, 1, 'pcs'), item('p1', 'Торт', 100_000, 0.5, 'kg')],
+      }),
+    ];
+    const top = topProducts(orders);
+
+    expect(top).toHaveLength(1);
+    // Порядок фиксирован: масса → штуки.
+    expect(top[0]?.quantities).toEqual([
+      { unit: 'kg', quantity: 0.5 },
+      { unit: 'pcs', quantity: 1 },
+    ]);
+  });
+
+  it('три единицы: записи в порядке кг → л → шт, общая сумма одна', () => {
+    const orders = [
+      order({
+        id: '1',
+        items: [
+          item('p1', 'Набор', 10_000, 1, 'pcs'),
+          item('p1', 'Набор', 10_000, 1, 'l'),
+          item('p1', 'Набор', 10_000, 1, 'kg'),
+        ],
+      }),
+    ];
+    const top = topProducts(orders);
+
+    expect(top).toHaveLength(1);
+    expect(top[0]?.quantities).toEqual([
+      { unit: 'kg', quantity: 1 },
+      { unit: 'l', quantity: 1 },
+      { unit: 'pcs', quantity: 1 },
+    ]);
+    // Одна общая сумма по всем единицам = сумма lineTotalKopecks всех позиций.
+    expect(top[0]?.revenue).toBe(30_000);
+  });
+
+  it('пустые записи опускаются; изделие без ненулевых позиций — quantities []', () => {
+    const orders = [order({ id: '1', items: [item('p1', 'Торт', 100_000, 0, 'pcs')] })];
+    const top = topProducts(orders);
+
+    expect(top[0]?.quantities).toEqual([]);
   });
 });
 
